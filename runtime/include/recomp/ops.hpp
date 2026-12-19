@@ -1,0 +1,185 @@
+// Everything recompiled game code needs: the ARM9 register state, inline helpers for flags,
+// shifts and saturation, and the entry points into the runtime (memory, dispatch, BIOS, CP15).
+//
+// The runtime (or a test harness) defines the functions declared at the bottom.
+#pragma once
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+
+namespace recomp {
+
+// ARM9 register state as seen by recompiled code.
+struct Cpu {
+    uint32_t r[16] = {};
+    // Condition flags as separate 0/1 words: cheaper to set and test in generated code than CPSR bits.
+    uint32_t n = 0, z = 0, c = 0, v = 0, q = 0;
+    // CPSR control bits: mode [4:0], T [5], F [6], I [7]. The flags live in n/z/c/v/q above.
+    uint32_t cpsr_ctrl = 0x1F;
+    uint32_t spsr = 0;
+    // Set by the runtime when an interrupt, a thread switch or the frame pacer needs the game thread.
+    // Checked at backward branches (RECOMP_POLL) and in waits.
+    uint32_t poll_pending = 0;
+};
+
+using GameFunction = void (*)(Cpu&);
+
+// One entry of a module's function table, sorted by address (generated per module).
+struct FunctionEntry {
+    uint32_t addr;
+    GameFunction fn;
+};
+
+// ---- Memory (defined by the runtime) --------------------------------------------------------------
+// Word and halfword accesses use the aligned address, as the ARM9 bus does.
+uint8_t read8(Cpu& cpu, uint32_t addr);
+uint16_t read16(Cpu& cpu, uint32_t addr);
+uint32_t read32(Cpu& cpu, uint32_t addr);
+void write8(Cpu& cpu, uint32_t addr, uint8_t value);
+void write16(Cpu& cpu, uint32_t addr, uint16_t value);
+void write32(Cpu& cpu, uint32_t addr, uint32_t value);
+
+// ---- Control flow that leaves the statically known call graph --------------------------------------
+// Indirect call (BLX reg, function pointers). Bit 0 of target selects Thumb.
+void call(Cpu& cpu, uint32_t target);
+// Indirect jump that leaves the current function (BX reg to a non-return, tail calls through pointers).
+// The generated code returns right after it.
+void jump(Cpu& cpu, uint32_t target);
+// Data processing with S and PC as destination (SUBS PC, LR, #4), or LDM {..., PC}^.
+void exception_return(Cpu& cpu, uint32_t target);
+void poll(Cpu& cpu);
+void swi(Cpu& cpu, uint32_t number);
+// An instruction the recompiler could not translate. Does not return.
+[[noreturn]] void undefined(Cpu& cpu, uint32_t addr, uint32_t instr);
+
+// ---- Status registers and CP15 -----------------------------------------------------------------------
+uint32_t read_cpsr(Cpu& cpu);
+void write_cpsr(Cpu& cpu, uint32_t value, uint32_t mask);
+uint32_t read_spsr(Cpu& cpu);
+void write_spsr(Cpu& cpu, uint32_t value, uint32_t mask);
+uint32_t cp15_read(Cpu& cpu, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2);
+void cp15_write(Cpu& cpu, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint32_t value);
+
+// ---- Inline helpers used by generated code -------------------------------------------------------------
+
+// ARMv5 LDR from an unaligned address returns the aligned word rotated right by 8 * (addr & 3).
+inline uint32_t ldr_rot(Cpu& cpu, uint32_t addr) {
+    return std::rotr(read32(cpu, addr & ~3u), static_cast<int>((addr & 3u) * 8));
+}
+
+inline void set_nz(Cpu& cpu, uint32_t result) {
+    cpu.n = result >> 31;
+    cpu.z = result == 0;
+}
+
+inline uint32_t adds(Cpu& cpu, uint32_t a, uint32_t b) {
+    const uint32_t r = a + b;
+    cpu.c = r < a;
+    cpu.v = ((a ^ r) & (b ^ r)) >> 31;
+    set_nz(cpu, r);
+    return r;
+}
+
+inline uint32_t adcs(Cpu& cpu, uint32_t a, uint32_t b) {
+    const uint64_t sum = uint64_t{a} + b + cpu.c;
+    const uint32_t r = static_cast<uint32_t>(sum);
+    cpu.c = static_cast<uint32_t>(sum >> 32);
+    cpu.v = ((a ^ r) & (b ^ r)) >> 31;
+    set_nz(cpu, r);
+    return r;
+}
+
+inline uint32_t subs(Cpu& cpu, uint32_t a, uint32_t b) {
+    const uint32_t r = a - b;
+    cpu.c = a >= b;
+    cpu.v = ((a ^ b) & (a ^ r)) >> 31;
+    set_nz(cpu, r);
+    return r;
+}
+
+inline uint32_t sbcs(Cpu& cpu, uint32_t a, uint32_t b) {
+    const uint32_t borrow = cpu.c ^ 1u;
+    const uint32_t r = a - b - borrow;
+    cpu.c = uint64_t{a} >= uint64_t{b} + borrow;
+    cpu.v = ((a ^ b) & (a ^ r)) >> 31;
+    set_nz(cpu, r);
+    return r;
+}
+
+// Shifts by a register amount (already masked to 0..255), without carry out.
+inline uint32_t lsl_reg(uint32_t v, uint32_t a) { return a >= 32 ? 0 : v << a; }
+inline uint32_t lsr_reg(uint32_t v, uint32_t a) { return a >= 32 ? 0 : v >> a; }
+inline uint32_t asr_reg(uint32_t v, uint32_t a) {
+    return static_cast<uint32_t>(static_cast<int32_t>(v) >> (a >= 32 ? 31 : a));
+}
+inline uint32_t ror_reg(uint32_t v, uint32_t a) { return std::rotr(v, static_cast<int>(a & 31)); }
+
+// The same with carry out into cpu.c; an amount of 0 leaves the carry unchanged.
+inline uint32_t lsl_reg_c(Cpu& cpu, uint32_t v, uint32_t a) {
+    if (a == 0) return v;
+    if (a < 32) {
+        cpu.c = (v >> (32 - a)) & 1u;
+        return v << a;
+    }
+    cpu.c = a == 32 ? (v & 1u) : 0u;
+    return 0;
+}
+inline uint32_t lsr_reg_c(Cpu& cpu, uint32_t v, uint32_t a) {
+    if (a == 0) return v;
+    if (a < 32) {
+        cpu.c = (v >> (a - 1)) & 1u;
+        return v >> a;
+    }
+    cpu.c = a == 32 ? (v >> 31) : 0u;
+    return 0;
+}
+inline uint32_t asr_reg_c(Cpu& cpu, uint32_t v, uint32_t a) {
+    if (a == 0) return v;
+    if (a < 32) {
+        cpu.c = (v >> (a - 1)) & 1u;
+        return static_cast<uint32_t>(static_cast<int32_t>(v) >> a);
+    }
+    cpu.c = v >> 31;
+    return static_cast<uint32_t>(static_cast<int32_t>(v) >> 31);
+}
+inline uint32_t ror_reg_c(Cpu& cpu, uint32_t v, uint32_t a) {
+    if (a == 0) return v;
+    a &= 31;
+    if (a == 0) {
+        cpu.c = v >> 31;
+        return v;
+    }
+    cpu.c = (v >> (a - 1)) & 1u;
+    return std::rotr(v, static_cast<int>(a));
+}
+
+// Saturating arithmetic (QADD family); sets Q on saturation.
+inline uint32_t sat_add(Cpu& cpu, uint32_t a, uint32_t b) {
+    const int64_t s = int64_t{static_cast<int32_t>(a)} + static_cast<int32_t>(b);
+    if (s > INT32_MAX) { cpu.q = 1; return 0x7FFFFFFFu; }
+    if (s < INT32_MIN) { cpu.q = 1; return 0x80000000u; }
+    return static_cast<uint32_t>(s);
+}
+inline uint32_t sat_sub(Cpu& cpu, uint32_t a, uint32_t b) {
+    const int64_t s = int64_t{static_cast<int32_t>(a)} - static_cast<int32_t>(b);
+    if (s > INT32_MAX) { cpu.q = 1; return 0x7FFFFFFFu; }
+    if (s < INT32_MIN) { cpu.q = 1; return 0x80000000u; }
+    return static_cast<uint32_t>(s);
+}
+// Plain addition that sets Q on signed overflow (SMLAxy, SMLAWy).
+inline uint32_t add_q(Cpu& cpu, uint32_t a, uint32_t b) {
+    const uint32_t r = a + b;
+    if (((a ^ r) & (b ^ r)) >> 31) cpu.q = 1;
+    return r;
+}
+
+inline int32_t half_lo(uint32_t v) { return static_cast<int16_t>(v & 0xFFFF); }
+inline int32_t half_hi(uint32_t v) { return static_cast<int16_t>(v >> 16); }
+
+}  // namespace recomp
+
+#define RECOMP_POLL(cpu)                       \
+    do {                                       \
+        if ((cpu).poll_pending) recomp::poll(cpu); \
+    } while (0)

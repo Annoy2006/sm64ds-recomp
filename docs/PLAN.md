@@ -5,14 +5,15 @@
 - **Spiel:** *Super Mario 64 DS*, EU-Version (Spielcode `ASMP`), eigener Dump.
 - **Ziele:** nativ spielen, Verbesserungen (Auflösung, Widescreen, 60 FPS, Gamepad/Maus), Mods über benannte
   Funktionen und Hooks, und dabei verstehen, wie statische Recompilation funktioniert.
-- **Ansatz:** wie [Egg of Time](https://github.com/power-pudu/egg-of-time): `dsd` liefert Funktionsgrenzen,
-  ein Python-Recompiler erzeugt C11, eine Runtime in C11 mit SDL3 bildet die Hardware nach.
+- **Ansatz:** ähnlich wie [Egg of Time](https://github.com/power-pudu/egg-of-time), aber durchgehend in
+  **C++20**: `dsd` liefert Funktionsgrenzen, ein Recompiler in C++ erzeugt C++-Code (eine Funktion je
+  Spielfunktion), eine Runtime in C++ mit SDL3 bildet die Hardware nach. Gebaut wird mit CMake.
 
 ## Hardware, die das Spiel nutzt
 
 | Teil | Was zu tun ist |
 |---|---|
-| ARM9 (ARMv5TE, ARM + Thumb) | statisch nach C übersetzen: Hauptprogramm, ITCM/DTCM, 103 Overlays |
+| ARM9 (ARMv5TE, ARM + Thumb) | statisch nach C++ übersetzen: Hauptprogramm, ITCM/DTCM, 103 Overlays |
 | ARM7 (Sound, Touch, Uhr, Firmware) | zunächst HLE der IPC-Schnittstelle (PXI), nicht übersetzen |
 | BIOS (`swi`) | HLE: Div, Sqrt, CpuSet, Dekompression, IntrWait, VBlankIntrWait |
 | Interrupts, Timer, DMA, IPC-FIFO, Divider | auf Registerebene nachbilden |
@@ -29,12 +30,15 @@
       mit `dsd init` erzeugen und Namen übertragen (siehe `config/README.md`).
 
 ### 1. Recompiler
-- [ ] Konfiguration einlesen: `symbols.txt`, `relocs.txt`, Overlays.
-- [ ] Disassembler für ARM und Thumb (ARMv5TE).
-- [ ] C-Ausgabe: CPU-Kontext (`r[16]`, Flags, CPSR, Bankregister), eine C-Funktion je Spielfunktion,
-      Sprünge als `goto`, Aufrufe direkt bzw. über Dispatch, Rücksprünge als `return`.
-- [ ] Sonderfälle: Sprungtabellen, Literal-Pools, Sprünge in fremde Funktionen, Overlay-Mehrdeutigkeit.
-- [ ] Test mit einem selbst kompilierten DS-Homebrew-Programm.
+- [x] Konfiguration einlesen: `symbols.txt`.
+- [ ] Konfiguration einlesen: `relocs.txt`, `config.yaml` mit allen Modulen und Overlays.
+- [x] Dekodierung von ARM und Thumb (ARMv5TE).
+- [x] C++-Ausgabe: CPU-Kontext (`r[16]`, Flags), eine C++-Funktion je Spielfunktion, Sprünge als `goto`,
+      Aufrufe direkt bzw. über Dispatch, Rücksprünge als `return`.
+- [x] Sonderfälle: Sprungtabellen (beide CodeWarrior-Formen in ARM), Literal-Pools.
+- [ ] Sonderfälle: Sprünge in fremde Funktionen, Overlay-Mehrdeutigkeit, Thumb-Switch-Form.
+- [x] Differenztests gegen Unicorn (zufällige Befehlsfolgen und Kontrollfluss-Tests), siehe
+      [RECOMPILER.md](RECOMPILER.md).
 
 ### 2. Runtime-Grundlage
 - [ ] Speicherkarte: Main-RAM, ITCM, DTCM, I/O, VRAM, Paletten, OAM.
@@ -61,7 +65,7 @@
 ### 6. Verbesserungen und Mods
 - [ ] Höhere Auflösung, Widescreen (über die Kamera-Funktionen), 60 FPS.
 - [ ] Gamepad mit Analogstick, freie Kamera.
-- [ ] Hooks: Spielfunktionen durch eigene C-Funktionen ersetzen oder umschließen.
+- [ ] Hooks: Spielfunktionen durch eigene C++-Funktionen ersetzen oder umschließen.
 
 ## Offene Fragen
 

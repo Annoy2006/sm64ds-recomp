@@ -1,8 +1,8 @@
 # sm64ds-recomp
 
 Ein privates Experiment: eine **statische Recompilation** von *Super Mario 64 DS* (EU-Version) zu einem
-nativen PC-Programm. Der ARM9-Maschinencode des Spiels wird vorab in C übersetzt und zusammen mit einer
-Runtime kompiliert, die die DS-Hardware nachbildet.
+nativen PC-Programm. Der ARM9-Maschinencode des Spiels wird vorab in C++ übersetzt und zusammen mit einer
+Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code und Runtime sind C++20.
 
 > [!IMPORTANT]
 > Dieses Repository enthält **kein ROM, keinen Spielcode und keine Spieldaten**. Das Spiel wird lokal aus
@@ -11,15 +11,46 @@ Runtime kompiliert, die die DS-Hardware nachbildet.
 
 ## Stand
 
-Projektgerüst angelegt. Noch kein Code.
+- **Recompiler (Phase 1, Kern):** liest Funktionsgrenzen aus einer dsd-`symbols.txt`, analysiert jede
+  Funktion (erreichbarer Code, Literal-Pools, Sprungtabellen) und übersetzt ARM- und Thumb-Befehle des
+  ARM946E-S (ARMv5TE) in C++. Wie der erzeugte Code aufgebaut ist: [docs/RECOMPILER.md](docs/RECOMPILER.md).
+- **Differenztests:** zufällige ARM- und Thumb-Befehlsfolgen und handgeschriebene Kontrollfluss-Tests
+  laufen recompiliert und im Emulator Unicorn (ARM926, ebenfalls ARMv5TE); Register, Flags und Speicher
+  müssen übereinstimmen. Ein Standardlauf hat rund 5.000 Fälle, alle identisch.
+- **Noch nicht:** Overlays und Relokationen, die Runtime (Speicherkarte, Hardware, Grafik, Sound) und
+  das Entpacken des ROMs mit dsd.
+
+## Bauen und testen
+
+Voraussetzungen: CMake ≥ 3.20, ein C++20-Compiler (clang, GCC oder MSVC). Für die Tests zusätzlich LLVM
+(`clang`, `ld.lld`, `llvm-objcopy`, `llvm-readelf`, `llvm-mc`) und Python 3.
+
+```bash
+cmake -S . -B build -G Ninja
+```
+
+```bash
+cmake --build build
+```
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install unicorn
+```
+
+```bash
+.venv/bin/python tests/difftest.py
+```
+
+`tests/difftest.py --help` zeigt die Optionen (Seed, Anzahl der Funktionen und Fälle, einzelne Suites).
 
 ## Aufbau
 
 | Ordner | Inhalt |
 |---|---|
 | `rom/` | dein ROM-Dump (`sm64ds.nds`), nur lokal |
-| `tools/recomp/` | der Recompiler: ARM/Thumb-Maschinencode → C |
-| `runtime/` | die Runtime in C: Speicher, Interrupts, DMA, 2D/3D-Grafik, Sound, Eingabe |
+| `tools/recomp/` | der Recompiler (C++): ARM/Thumb-Maschinencode → C++ |
+| `runtime/` | die Runtime (C++): Speicher, Interrupts, DMA, 2D/3D-Grafik, Sound, Eingabe; bisher nur die Schnittstelle `runtime/include/recomp/ops.hpp` |
+| `tests/` | Differenztests gegen Unicorn |
 | `config/` | Funktionsgrenzen und Symbole für den Recompiler (lokal erzeugt bzw. geholt) |
 | `docs/` | Plan und Designnotizen |
 
@@ -28,8 +59,8 @@ Projektgerüst angelegt. Noch kein Code.
 ```
 rom/sm64ds.nds ──dsd rom extract──> extract/        (ARM9, Overlays, ITCM/DTCM, Dateien)
                ──dsd init/delink──> config/arm9/    (Funktionsgrenzen, ARM/Thumb, Relokationen)
-extract/ + config/ ──tools/recomp──> gen/*.c         (eine C-Funktion je Spielfunktion)
-gen/*.c + runtime/*.c ──CMake + clang──> sm64ds-recomp (natives Programm)
+extract/ + config/ ──tools/recomp──> gen/*.cpp       (eine C++-Funktion je Spielfunktion)
+gen/*.cpp + runtime/*.cpp ──CMake──> sm64ds-recomp (natives Programm)
 ```
 
 Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).
