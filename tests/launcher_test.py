@@ -110,7 +110,7 @@ def main():
     dsd = ROOT / "tools/bin/dsd"
     if not dsd.exists():
         sys.exit("tools/bin/dsd missing: run python3 tools/fetch_dsd.py")
-    difftest.run(["cmake", "--build", str(difftest.BUILD), "--target", "launcher"])
+    difftest.run(["cmake", "--build", str(difftest.BUILD), "--target", "launcher", "recomp_runtime_core"])
     if WORK.exists():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)

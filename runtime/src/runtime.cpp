@@ -1,0 +1,20 @@
+#include "runtime.hpp"
+
+#include "io.hpp"
+#include "memory.hpp"
+#include "pxi.hpp"
+
+namespace ds {
+
+void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
+    memory_reset();
+    hw_reset(mode);
+    io::reset();
+    pxi_reset();
+    cp15_reset();
+    cpu = {};
+    cpu.cpsr_ctrl = 0xDF;  // system mode, IRQs and FIQs off
+    if (mode == ClockMode::Virtual) request_poll(cpu);
+}
+
+}  // namespace ds

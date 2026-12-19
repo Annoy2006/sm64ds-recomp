@@ -4,9 +4,11 @@
 // The runtime (or a test harness) defines the functions declared at the bottom.
 #pragma once
 
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace recomp {
 
@@ -53,14 +55,62 @@ struct ModuleInfo {
 constexpr uint32_t kFnvOffset = 0x811C9DC5u, kFnvPrime = 0x01000193u;
 constexpr uint32_t fnv1a_step(uint32_t h, uint8_t byte) { return (h ^ byte) * kFnvPrime; }
 
-// ---- Memory (defined by the runtime) --------------------------------------------------------------
-// Word and halfword accesses use the aligned address, as the ARM9 bus does.
-uint8_t read8(Cpu& cpu, uint32_t addr);
-uint16_t read16(Cpu& cpu, uint32_t addr);
-uint32_t read32(Cpu& cpu, uint32_t addr);
-void write8(Cpu& cpu, uint32_t addr, uint8_t value);
-void write16(Cpu& cpu, uint32_t addr, uint16_t value);
-void write32(Cpu& cpu, uint32_t addr, uint32_t value);
+// ---- Memory ----------------------------------------------------------------------------------------
+// The runtime keeps page tables over the 4 GiB address space (16 KiB pages). A page that is plain memory
+// for an access points at its bytes; everything else (I/O, unmapped space, VRAM pages two banks share) is
+// null and goes to the runtime's slow path. Byte writes have their own table: the ARM9 ignores them to
+// VRAM, palettes and OAM. Word and halfword accesses use the aligned address, as the ARM9 bus does.
+static_assert(std::endian::native == std::endian::little, "the runtime assumes a little-endian host");
+constexpr unsigned kPageShift = 14;
+constexpr uint32_t kPageMask = (1u << kPageShift) - 1;
+constexpr size_t kPageCount = size_t{1} << (32 - kPageShift);
+extern uint8_t* page_read[kPageCount];
+extern uint8_t* page_write[kPageCount];   // halfword and word writes
+extern uint8_t* page_write8[kPageCount];  // byte writes
+
+uint8_t read8_slow(Cpu& cpu, uint32_t addr);
+uint16_t read16_slow(Cpu& cpu, uint32_t addr);
+uint32_t read32_slow(Cpu& cpu, uint32_t addr);
+void write8_slow(Cpu& cpu, uint32_t addr, uint8_t value);
+void write16_slow(Cpu& cpu, uint32_t addr, uint16_t value);
+void write32_slow(Cpu& cpu, uint32_t addr, uint32_t value);
+
+inline uint8_t read8(Cpu& cpu, uint32_t addr) {
+    if (const uint8_t* p = page_read[addr >> kPageShift]) return p[addr & kPageMask];
+    return read8_slow(cpu, addr);
+}
+inline uint16_t read16(Cpu& cpu, uint32_t addr) {
+    addr &= ~1u;
+    if (const uint8_t* p = page_read[addr >> kPageShift]) {
+        uint16_t v;
+        std::memcpy(&v, p + (addr & kPageMask), 2);
+        return v;
+    }
+    return read16_slow(cpu, addr);
+}
+inline uint32_t read32(Cpu& cpu, uint32_t addr) {
+    addr &= ~3u;
+    if (const uint8_t* p = page_read[addr >> kPageShift]) {
+        uint32_t v;
+        std::memcpy(&v, p + (addr & kPageMask), 4);
+        return v;
+    }
+    return read32_slow(cpu, addr);
+}
+inline void write8(Cpu& cpu, uint32_t addr, uint8_t value) {
+    if (uint8_t* p = page_write8[addr >> kPageShift]) p[addr & kPageMask] = value;
+    else write8_slow(cpu, addr, value);
+}
+inline void write16(Cpu& cpu, uint32_t addr, uint16_t value) {
+    addr &= ~1u;
+    if (uint8_t* p = page_write[addr >> kPageShift]) std::memcpy(p + (addr & kPageMask), &value, 2);
+    else write16_slow(cpu, addr, value);
+}
+inline void write32(Cpu& cpu, uint32_t addr, uint32_t value) {
+    addr &= ~3u;
+    if (uint8_t* p = page_write[addr >> kPageShift]) std::memcpy(p + (addr & kPageMask), &value, 4);
+    else write32_slow(cpu, addr, value);
+}
 
 // ---- Control flow that leaves the statically known call graph --------------------------------------
 // Indirect call (BLX reg, function pointers). Bit 0 of target selects Thumb.
@@ -201,7 +251,8 @@ inline int32_t half_hi(uint32_t v) { return static_cast<int16_t>(v >> 16); }
 
 }  // namespace recomp
 
-#define RECOMP_POLL(cpu)                       \
-    do {                                       \
-        if ((cpu).poll_pending) recomp::poll(cpu); \
+// poll_pending is also set from the runtime's timer thread, hence the atomic (relaxed: a plain load).
+#define RECOMP_POLL(cpu)                                                                                 \
+    do {                                                                                                 \
+        if (std::atomic_ref<uint32_t>((cpu).poll_pending).load(std::memory_order_relaxed)) recomp::poll(cpu); \
     } while (0)

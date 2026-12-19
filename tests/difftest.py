@@ -457,10 +457,11 @@ def disassemble(code, base, addr, size, thumb):
 
 
 def build_harness(work, gen, harness_flags):
+    """The generated code plus tests/harness.cpp, linked with the runtime (without its BIOS)."""
     harness = work / "harness"
     run(["clang++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", *harness_flags,
-         "-I", str(ROOT / "runtime/include"), str(ROOT / "tests/harness.cpp"), str(ROOT / "runtime/src/dispatch.cpp"),
-         *map(str, sorted(gen.glob("*.cpp"))), "-o", str(harness)])
+         "-I", str(ROOT / "runtime/include"), "-I", str(ROOT / "runtime/src"), str(ROOT / "tests/harness.cpp"),
+         *map(str, sorted(gen.glob("*.cpp"))), str(BUILD / "librecomp_runtime_core.a"), "-o", str(harness)])
     return harness
 
 
@@ -728,7 +729,7 @@ def main():
     ap.add_argument("--no-sanitize", action="store_true", help="build the harness without UBSan")
     args = ap.parse_args()
 
-    run(["cmake", "--build", str(BUILD), "--target", "recomp"])
+    run(["cmake", "--build", str(BUILD), "--target", "recomp", "recomp_runtime_core"])
     # UBSan in trap mode: needs no runtime library, stops the harness on undefined behaviour.
     flags = [] if args.no_sanitize else ["-fsanitize=undefined", "-fsanitize-trap=undefined"]
     wanted = set(args.suite or ["arm", "thumb", "asm", "overlay"])

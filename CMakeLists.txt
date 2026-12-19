@@ -18,6 +18,27 @@ endif()
 add_library(recomp_headers INTERFACE)
 target_include_directories(recomp_headers INTERFACE runtime/include)
 
+# The runtime: memory map, hardware, dispatcher. "core" leaves out the BIOS (recomp::swi), which the
+# differential test harness replaces with its own convention.
+add_library(recomp_runtime_core STATIC
+  runtime/src/cpu.cpp
+  runtime/src/dispatch.cpp
+  runtime/src/dma.cpp
+  runtime/src/io.cpp
+  runtime/src/irq.cpp
+  runtime/src/log.cpp
+  runtime/src/math.cpp
+  runtime/src/memory.cpp
+  runtime/src/pxi.cpp
+  runtime/src/runtime.cpp
+  runtime/src/sched.cpp
+  runtime/src/timers.cpp)
+target_include_directories(recomp_runtime_core PUBLIC runtime/include PRIVATE runtime/src)
+
+add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/memory_test.cpp tests/runtime/hw_test.cpp)
+target_include_directories(runtime_tests PRIVATE runtime/src)
+target_link_libraries(runtime_tests PRIVATE recomp_runtime_core)
+
 # The recompiler: a library (also linked into the launcher) and a command-line tool.
 add_library(recomp_lib STATIC
   tools/recomp/config.cpp

@@ -9,7 +9,6 @@
 // Each output line: <r0..r14> <flags nzcvq> <crc32 of data + stack>                          (hex)
 // Memory layout and fill pattern must match tests/difftest.py.
 
-#include <algorithm>
 #include <array>
 #include <cinttypes>
 #include <cstdio>
@@ -19,20 +18,21 @@
 #include <string>
 #include <vector>
 
+#include "memory.hpp"
 #include "recomp/dispatch.hpp"
+#include "runtime.hpp"
 
 extern const recomp::ModuleInfo* const recomp_modules[];
 extern const size_t recomp_module_count;
 
+// The runtime's memory system (runtime/src) backs everything; only SWI follows the tests' convention.
 namespace {
 
-constexpr uint32_t kRamBase = 0x02000000, kRamSize = 0x00400000;
-constexpr uint32_t kItcmBase = 0x01FF8000, kItcmSize = 0x00008000;
+constexpr uint32_t kRamBase = 0x02000000;
 constexpr uint32_t kDataBase = 0x02100000, kDataSize = 0x00040000;
 constexpr uint32_t kStackBase = 0x02200000, kStackSize = 0x00004000;
 
-std::vector<uint8_t> ram(kRamSize);
-std::vector<uint8_t> itcm(kItcmSize);
+recomp::Cpu cpu;
 uint32_t current_function = 0;
 
 [[noreturn]] void fail(const char* what, uint32_t a) {
@@ -41,33 +41,7 @@ uint32_t current_function = 0;
     std::exit(3);
 }
 
-uint8_t* at(uint32_t a, uint32_t len) {
-    if (a >= kRamBase && uint64_t{a} + len <= uint64_t{kRamBase} + kRamSize) return &ram[a - kRamBase];
-    if (a >= kItcmBase && uint64_t{a} + len <= uint64_t{kItcmBase} + kItcmSize) return &itcm[a - kItcmBase];
-    fail("access", a);
-}
-
-struct Image {
-    uint32_t addr;
-    std::vector<uint8_t> bytes;
-};
-
-Image read_image(uint32_t addr, const char* path) {
-    FILE* f = std::fopen(path, "rb");
-    if (!f) {
-        std::perror(path);
-        std::exit(2);
-    }
-    Image img{addr, {}};
-    uint8_t buf[4096];
-    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) img.bytes.insert(img.bytes.end(), buf, buf + n);
-    std::fclose(f);
-    return img;
-}
-
-void place(const Image& img) {
-    if (!img.bytes.empty()) std::memcpy(at(img.addr, static_cast<uint32_t>(img.bytes.size())), img.bytes.data(), img.bytes.size());
-}
+uint8_t* ram(uint32_t addr) { return &ds::mem.main_ram[addr - kRamBase]; }
 
 uint32_t fill_word(uint32_t i, uint32_t seed) {
     uint32_t x = i * 0x9E3779B1u + seed * 0x85EBCA77u;
@@ -92,48 +66,35 @@ uint32_t crc32(const uint8_t* p, size_t n, uint32_t crc) {
     return ~crc;
 }
 
+struct Image {
+    uint32_t addr;
+    std::vector<uint8_t> bytes;
+};
+
+Image read_image(uint32_t addr, const char* path) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) {
+        std::perror(path);
+        std::exit(2);
+    }
+    Image img{addr, {}};
+    uint8_t buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) img.bytes.insert(img.bytes.end(), buf, buf + n);
+    std::fclose(f);
+    return img;
+}
+
+void place(const Image& img) {
+    for (size_t i = 0; i < img.bytes.size(); ++i) recomp::write8(cpu, img.addr + static_cast<uint32_t>(i), img.bytes[i]);
+}
+
 [[noreturn]] void dispatch_failed(recomp::Cpu&, uint32_t target) { fail("call", target); }
 
 }  // namespace
 
 namespace recomp {
 
-uint8_t read8(Cpu&, uint32_t a) { return *at(a, 1); }
-uint16_t read16(Cpu&, uint32_t a) {
-    uint16_t v;
-    std::memcpy(&v, at(a & ~1u, 2), 2);
-    return v;
-}
-uint32_t read32(Cpu&, uint32_t a) {
-    uint32_t v;
-    std::memcpy(&v, at(a & ~3u, 4), 4);
-    return v;
-}
-void write8(Cpu&, uint32_t a, uint8_t v) { *at(a, 1) = v; }
-void write16(Cpu&, uint32_t a, uint16_t v) { std::memcpy(at(a & ~1u, 2), &v, 2); }
-void write32(Cpu&, uint32_t a, uint32_t v) { std::memcpy(at(a & ~3u, 4), &v, 4); }
-
-void exception_return(Cpu&, uint32_t target) { fail("exception_return", target); }
-void poll(Cpu&) {}
-void swi(Cpu& cpu, uint32_t number) { cpu.r[0] += number; }  // test convention, mirrored in difftest.py
-void undefined(Cpu&, uint32_t addr, uint32_t) { fail("undefined", addr); }
-
-uint32_t read_cpsr(Cpu& cpu) {
-    return (cpu.n << 31) | (cpu.z << 30) | (cpu.c << 29) | (cpu.v << 28) | (cpu.q << 27) | cpu.cpsr_ctrl;
-}
-void write_cpsr(Cpu& cpu, uint32_t value, uint32_t mask) {
-    if (mask & 0xFF000000u) {
-        cpu.n = value >> 31;
-        cpu.z = (value >> 30) & 1;
-        cpu.c = (value >> 29) & 1;
-        cpu.v = (value >> 28) & 1;
-        cpu.q = (value >> 27) & 1;
-    }
-}
-uint32_t read_spsr(Cpu& cpu) { return cpu.spsr; }
-void write_spsr(Cpu& cpu, uint32_t value, uint32_t mask) { cpu.spsr = (cpu.spsr & ~mask) | (value & mask); }
-uint32_t cp15_read(Cpu&, uint32_t, uint32_t crn, uint32_t, uint32_t) { fail("cp15_read", crn); }
-void cp15_write(Cpu&, uint32_t, uint32_t crn, uint32_t, uint32_t, uint32_t) { fail("cp15_write", crn); }
+void swi(Cpu& c, uint32_t number) { c.r[0] += number; }  // test convention, mirrored in difftest.py
 
 }  // namespace recomp
 
@@ -147,6 +108,7 @@ int main(int argc, char** argv) {
         std::perror(argv[1]);
         return 2;
     }
+    ds::runtime_reset(cpu, ds::ClockMode::Virtual);  // ITCM at 0x01FF8000 as the SDK has it
     std::map<uint32_t, Image> variants;
     char line[1024];
     while (std::fgets(line, sizeof line, setup)) {
@@ -177,7 +139,8 @@ int main(int argc, char** argv) {
         }
 
         current_function = v[0];
-        recomp::Cpu cpu;
+        cpu = {};
+        cpu.cpsr_ctrl = 0x1F;  // system mode, as Unicorn starts
         for (int i = 0; i < 15; ++i) cpu.r[i] = v[1 + i];
         const uint32_t flags = v[16];
         cpu.n = (flags >> 4) & 1;
@@ -187,16 +150,16 @@ int main(int argc, char** argv) {
         cpu.q = flags & 1;
         for (uint32_t i = 0; i < kDataSize / 4; ++i) {
             const uint32_t w = fill_word(i, v[17]);
-            std::memcpy(&ram[kDataBase - kRamBase + 4 * i], &w, 4);
+            std::memcpy(ram(kDataBase + 4 * i), &w, 4);
         }
-        std::memset(&ram[kStackBase - kRamBase], 0, kStackSize);
+        std::memset(ram(kStackBase), 0, kStackSize);
 
         recomp::GameFunction f = recomp::find_function(cpu, v[0]);
         if (!f) fail("no function", v[0]);
         f(cpu);
 
-        uint32_t crc = crc32(&ram[kDataBase - kRamBase], kDataSize, 0);
-        crc = crc32(&ram[kStackBase - kRamBase], kStackSize, crc);
+        uint32_t crc = crc32(ram(kDataBase), kDataSize, 0);
+        crc = crc32(ram(kStackBase), kStackSize, crc);
         for (int i = 0; i < 15; ++i) std::printf("%08x ", cpu.r[i]);
         std::printf("%02x %08x\n", (cpu.n << 4) | (cpu.z << 3) | (cpu.c << 2) | (cpu.v << 1) | cpu.q, crc);
     }
