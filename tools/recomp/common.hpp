@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,24 +26,45 @@ inline std::string dec(uint32_t v) { return std::to_string(v); }
 
 struct Function {
     std::string name;   // symbol name from the config (may be a generated func_xxxxxxxx)
-    std::string cname;  // name of the generated C++ function
     std::string module;
     uint32_t addr = 0;
     uint32_t size = 0;
     bool thumb = false;
+    // Addresses inside the function that other code jumps to directly (dsd labels, branches from other
+    // functions). Each gets its own C++ entry function.
+    std::set<uint32_t> extra_entries;
 
     uint32_t end() const { return addr + size; }
     bool contains(uint32_t a) const { return a >= addr && a < end(); }
 };
 
+inline std::string entry_cname(const std::string& module, uint32_t addr) {
+    return "f_" + module + "_" + hex8(addr);
+}
+
+// Destination of a relocation (dsd relocs.txt).
+struct Reloc {
+    enum class Dest { None, Main, Itcm, Dtcm, Overlay, Overlays, Other };
+    uint32_t from = 0;
+    uint32_t to = 0;
+    std::string kind;            // arm_call, thumb_call, arm_call_thumb, thumb_call_arm, arm_branch, load, ...
+    Dest dest = Dest::None;
+    std::vector<int> overlays;   // for Overlay (one id) and Overlays (several)
+};
+
+enum class ModuleKind { Main, Itcm, Dtcm, Overlay, Other };
+
 // A code module as loaded in memory: main ARM9 binary, ITCM, DTCM or one overlay.
 struct Module {
     std::string name;
+    ModuleKind kind = ModuleKind::Main;
+    int overlay_id = -1;
     uint32_t base = 0;
     std::vector<uint8_t> bytes;
     std::map<uint32_t, Function> functions;  // by address
-    bool resident = false;                   // always in memory (main, ITCM, DTCM), unlike overlays
+    std::map<uint32_t, Reloc> relocs;        // by source address
 
+    bool resident() const { return kind != ModuleKind::Overlay; }
     bool contains(uint32_t a, uint32_t len = 1) const {
         return a >= base && uint64_t{a} + len <= uint64_t{base} + bytes.size();
     }
@@ -56,28 +78,66 @@ struct Module {
         const uint8_t* p = &bytes[a - base];
         return uint32_t{p[0]} | (uint32_t{p[1]} << 8) | (uint32_t{p[2]} << 16) | (uint32_t{p[3]} << 24);
     }
-    const Function* function_at(uint32_t a) const {
-        auto it = functions.find(a);
-        return it == functions.end() ? nullptr : &it->second;
+    // The function whose range contains `a`.
+    const Function* function_containing(uint32_t a) const {
+        auto it = functions.upper_bound(a);
+        if (it == functions.begin()) return nullptr;
+        --it;
+        return it->second.contains(a) ? &it->second : nullptr;
+    }
+    Function* function_containing(uint32_t a) {
+        return const_cast<Function*>(static_cast<const Module*>(this)->function_containing(a));
     }
 };
 
-// All modules the recompiler knows. Calls are resolved against the calling module first, then the
-// resident modules.
+// Where a direct branch or call lands.
+struct Target {
+    const Module* module = nullptr;      // null: unknown or ambiguous, dispatched at run time
+    const Function* function = nullptr;  // function containing the target
+    uint32_t addr = 0;
+    std::string cname() const { return entry_cname(module->name, addr); }
+    bool is_entry() const { return function && (addr == function->addr || function->extra_entries.count(addr)); }
+};
+
 struct Program {
     std::vector<Module> modules;
 
-    const Function* resolve(const Module& from, uint32_t target) const {
-        if (const Function* f = from.function_at(target)) return f;
+    const Module* module_by_kind(ModuleKind kind) const {
         for (const Module& m : modules)
-            if (m.resident && &m != &from)
-                if (const Function* f = m.function_at(target)) return f;
+            if (m.kind == kind) return &m;
         return nullptr;
     }
-};
+    const Module* overlay(int id) const {
+        for (const Module& m : modules)
+            if (m.kind == ModuleKind::Overlay && m.overlay_id == id) return &m;
+        return nullptr;
+    }
 
-inline std::string function_cname(const std::string& module, uint32_t addr) {
-    return "f_" + module + "_" + hex8(addr);
-}
+    // Resolves a direct branch or call at `from` in module `m`. A relocation names the destination
+    // module; without one, the calling module and then the resident modules are searched.
+    Target resolve(const Module& m, uint32_t from, uint32_t target) const {
+        target &= ~1u;
+        std::vector<const Module*> candidates;
+        if (auto it = m.relocs.find(from); it != m.relocs.end() && it->second.dest != Reloc::Dest::None) {
+            const Reloc& r = it->second;
+            switch (r.dest) {
+                case Reloc::Dest::Main: candidates.push_back(module_by_kind(ModuleKind::Main)); break;
+                case Reloc::Dest::Itcm: candidates.push_back(module_by_kind(ModuleKind::Itcm)); break;
+                case Reloc::Dest::Dtcm: candidates.push_back(module_by_kind(ModuleKind::Dtcm)); break;
+                case Reloc::Dest::Overlay: candidates.push_back(overlay(r.overlays.at(0))); break;
+                default: return {};  // several overlays possible: the runtime picks the loaded one
+            }
+        } else {
+            candidates.push_back(&m);
+            for (const Module& other : modules)
+                if (other.resident() && &other != &m) candidates.push_back(&other);
+        }
+        for (const Module* c : candidates) {
+            if (!c) continue;
+            if (const Function* f = c->function_containing(target)) return {c, f, target};
+        }
+        return {};
+    }
+};
 
 }  // namespace rc

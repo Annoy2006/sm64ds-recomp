@@ -1,10 +1,12 @@
-// Test runtime for the differential tests: a flat memory, the runtime functions recompiled code needs,
-// and a loop that runs test cases read from stdin.
+// Test runtime for the differential tests: a flat memory, the runtime functions recompiled code needs
+// (the dispatcher comes from runtime/src/dispatch.cpp), and a loop that runs test cases read from stdin.
 //
-//   harness CODE.bin < cases
+//   harness SETUP < cases
 //
-// Each input line:  <function addr|thumb> <r0..r14> <flags nzcvq> <memory seed>    (hex)
-// Each output line: <r0..r14> <flags nzcvq> <crc32 of data + stack>                (hex)
+// SETUP lines:      load <addr> <file>           loaded once at start
+//                   variant <k> <addr> <file>    loaded before every case that selects variant k
+// Each input line:  <function addr|thumb> <r0..r14> <flags nzcvq> <memory seed> [<variant>]    (hex)
+// Each output line: <r0..r14> <flags nzcvq> <crc32 of data + stack>                          (hex)
 // Memory layout and fill pattern must match tests/difftest.py.
 
 #include <algorithm>
@@ -13,20 +15,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 #include <vector>
 
-#include "recomp/ops.hpp"
+#include "recomp/dispatch.hpp"
 
-extern const recomp::FunctionEntry recomp_table_test[];
-extern const size_t recomp_table_test_size;
+extern const recomp::ModuleInfo* const recomp_modules[];
+extern const size_t recomp_module_count;
 
 namespace {
 
 constexpr uint32_t kRamBase = 0x02000000, kRamSize = 0x00400000;
+constexpr uint32_t kItcmBase = 0x01FF8000, kItcmSize = 0x00008000;
 constexpr uint32_t kDataBase = 0x02100000, kDataSize = 0x00040000;
 constexpr uint32_t kStackBase = 0x02200000, kStackSize = 0x00004000;
 
 std::vector<uint8_t> ram(kRamSize);
+std::vector<uint8_t> itcm(kItcmSize);
 uint32_t current_function = 0;
 
 [[noreturn]] void fail(const char* what, uint32_t a) {
@@ -36,8 +42,31 @@ uint32_t current_function = 0;
 }
 
 uint8_t* at(uint32_t a, uint32_t len) {
-    if (a < kRamBase || uint64_t{a} + len > uint64_t{kRamBase} + kRamSize) fail("access", a);
-    return &ram[a - kRamBase];
+    if (a >= kRamBase && uint64_t{a} + len <= uint64_t{kRamBase} + kRamSize) return &ram[a - kRamBase];
+    if (a >= kItcmBase && uint64_t{a} + len <= uint64_t{kItcmBase} + kItcmSize) return &itcm[a - kItcmBase];
+    fail("access", a);
+}
+
+struct Image {
+    uint32_t addr;
+    std::vector<uint8_t> bytes;
+};
+
+Image read_image(uint32_t addr, const char* path) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) {
+        std::perror(path);
+        std::exit(2);
+    }
+    Image img{addr, {}};
+    uint8_t buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) img.bytes.insert(img.bytes.end(), buf, buf + n);
+    std::fclose(f);
+    return img;
+}
+
+void place(const Image& img) {
+    if (!img.bytes.empty()) std::memcpy(at(img.addr, static_cast<uint32_t>(img.bytes.size())), img.bytes.data(), img.bytes.size());
 }
 
 uint32_t fill_word(uint32_t i, uint32_t seed) {
@@ -63,13 +92,7 @@ uint32_t crc32(const uint8_t* p, size_t n, uint32_t crc) {
     return ~crc;
 }
 
-recomp::GameFunction lookup(uint32_t target) {
-    const uint32_t a = target & ~1u;
-    const recomp::FunctionEntry* end = recomp_table_test + recomp_table_test_size;
-    const recomp::FunctionEntry* it =
-        std::lower_bound(recomp_table_test, end, a, [](const recomp::FunctionEntry& e, uint32_t v) { return e.addr < v; });
-    return it != end && it->addr == a ? it->fn : nullptr;
-}
+[[noreturn]] void dispatch_failed(recomp::Cpu&, uint32_t target) { fail("call", target); }
 
 }  // namespace
 
@@ -90,12 +113,6 @@ void write8(Cpu&, uint32_t a, uint8_t v) { *at(a, 1) = v; }
 void write16(Cpu&, uint32_t a, uint16_t v) { std::memcpy(at(a & ~1u, 2), &v, 2); }
 void write32(Cpu&, uint32_t a, uint32_t v) { std::memcpy(at(a & ~3u, 4), &v, 4); }
 
-void call(Cpu& cpu, uint32_t target) {
-    GameFunction f = lookup(target);
-    if (!f) fail("call", target);
-    f(cpu);
-}
-void jump(Cpu& cpu, uint32_t target) { call(cpu, target); }
 void exception_return(Cpu&, uint32_t target) { fail("exception_return", target); }
 void poll(Cpu&) {}
 void swi(Cpu& cpu, uint32_t number) { cpu.r[0] += number; }  // test convention, mirrored in difftest.py
@@ -122,25 +139,42 @@ void cp15_write(Cpu&, uint32_t, uint32_t crn, uint32_t, uint32_t, uint32_t) { fa
 
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::fprintf(stderr, "usage: harness CODE.bin < cases\n");
+        std::fprintf(stderr, "usage: harness SETUP < cases\n");
         return 2;
     }
-    FILE* code = std::fopen(argv[1], "rb");
-    if (!code) {
+    FILE* setup = std::fopen(argv[1], "r");
+    if (!setup) {
         std::perror(argv[1]);
         return 2;
     }
-    const size_t code_size = std::fread(ram.data(), 1, kDataBase - kRamBase, code);
-    std::fclose(code);
-    (void)code_size;
+    std::map<uint32_t, Image> variants;
+    char line[1024];
+    while (std::fgets(line, sizeof line, setup)) {
+        char kind[16], path[900];
+        unsigned k = 0, addr = 0;
+        if (std::sscanf(line, "load %x %899s", &addr, path) == 2) place(read_image(addr, path));
+        else if (std::sscanf(line, "variant %x %x %899s", &k, &addr, path) == 3) variants[k] = read_image(addr, path);
+        else if (std::sscanf(line, "%15s", kind) == 1) {
+            std::fprintf(stderr, "bad setup line: %s", line);
+            return 2;
+        }
+    }
+    std::fclose(setup);
 
-    char line[512];
+    recomp::register_modules(recomp_modules, recomp_module_count);
+    recomp::set_dispatch_failed(dispatch_failed);
+
     while (std::fgets(line, sizeof line, stdin)) {
-        uint32_t v[18];
+        uint32_t v[19];
         int n = 0;
-        for (char* p = std::strtok(line, " \n"); p && n < 18; p = std::strtok(nullptr, " \n"))
+        for (char* p = std::strtok(line, " \n"); p && n < 19; p = std::strtok(nullptr, " \n"))
             v[n++] = static_cast<uint32_t>(std::strtoul(p, nullptr, 16));
-        if (n != 18) continue;
+        if (n != 18 && n != 19) continue;
+        if (n == 19) {
+            auto it = variants.find(v[18]);
+            if (it == variants.end()) fail("no variant", v[18]);
+            place(it->second);
+        }
 
         current_function = v[0];
         recomp::Cpu cpu;
@@ -157,7 +191,7 @@ int main(int argc, char** argv) {
         }
         std::memset(&ram[kStackBase - kRamBase], 0, kStackSize);
 
-        recomp::GameFunction f = lookup(v[0]);
+        recomp::GameFunction f = recomp::find_function(cpu, v[0]);
         if (!f) fail("no function", v[0]);
         f(cpu);
 

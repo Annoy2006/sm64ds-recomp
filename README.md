@@ -11,14 +11,19 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 
 ## Stand
 
-- **Recompiler (Phase 1, Kern):** liest Funktionsgrenzen aus einer dsd-`symbols.txt`, analysiert jede
-  Funktion (erreichbarer Code, Literal-Pools, Sprungtabellen) und übersetzt ARM- und Thumb-Befehle des
-  ARM946E-S (ARMv5TE) in C++. Wie der erzeugte Code aufgebaut ist: [docs/RECOMPILER.md](docs/RECOMPILER.md).
-- **Differenztests:** zufällige ARM- und Thumb-Befehlsfolgen und handgeschriebene Kontrollfluss-Tests
-  laufen recompiliert und im Emulator Unicorn (ARM926, ebenfalls ARMv5TE); Register, Flags und Speicher
-  müssen übereinstimmen. Ein Standardlauf hat rund 5.000 Fälle, alle identisch.
-- **Noch nicht:** Overlays und Relokationen, die Runtime (Speicherkarte, Hardware, Grafik, Sound) und
-  das Entpacken des ROMs mit dsd.
+- **Recompiler (Phase 1):** liest ein ganzes dsd-Projekt (`config.yaml`: Hauptprogramm, ITCM, DTCM und
+  alle Overlays mit `symbols.txt` und `relocs.txt`) samt dem von `dsd rom extract` entpackten ROM,
+  analysiert jede Funktion (erreichbarer Code, Literal-Pools, Sprungtabellen, Einsprünge mitten in
+  Funktionen) und übersetzt ARM- und Thumb-Befehle des ARM946E-S (ARMv5TE) in C++. Wie der erzeugte Code
+  aufgebaut ist: [docs/RECOMPILER.md](docs/RECOMPILER.md).
+- **Dispatcher (Runtime):** findet zur Laufzeit die Funktion zu einer Adresse (Funktionszeiger, Aufrufe
+  in Overlays). Teilen sich mehrere Overlays eine Adresse, entscheidet ein Vergleich mit den Bytes im
+  Speicher, welches gerade geladen ist.
+- **Differenztests:** zufällige ARM- und Thumb-Befehlsfolgen, handgeschriebene Kontrollfluss-Tests und
+  ein kleines Overlay-Projekt laufen recompiliert und im Emulator Unicorn (ARM926, ebenfalls ARMv5TE);
+  Register, Flags und Speicher müssen übereinstimmen. Ein Standardlauf hat rund 5.600 Fälle, alle identisch.
+- **Noch nicht:** die Runtime für Hardware, Grafik und Sound, das Entpacken des ROMs mit dsd und das
+  Starterprogramm, das nach dem ROM fragt.
 
 ## Bauen und testen
 
@@ -49,7 +54,7 @@ python3 -m venv .venv && .venv/bin/pip install unicorn
 |---|---|
 | `rom/` | dein ROM-Dump (`sm64ds.nds`), nur lokal |
 | `tools/recomp/` | der Recompiler (C++): ARM/Thumb-Maschinencode → C++ |
-| `runtime/` | die Runtime (C++): Speicher, Interrupts, DMA, 2D/3D-Grafik, Sound, Eingabe; bisher nur die Schnittstelle `runtime/include/recomp/ops.hpp` |
+| `runtime/` | die Runtime (C++): Speicher, Interrupts, DMA, 2D/3D-Grafik, Sound, Eingabe; bisher die Schnittstelle `runtime/include/recomp/` und der Dispatcher `runtime/src/dispatch.cpp` |
 | `tests/` | Differenztests gegen Unicorn |
 | `config/` | Funktionsgrenzen und Symbole für den Recompiler (lokal erzeugt bzw. geholt) |
 | `docs/` | Plan und Designnotizen |

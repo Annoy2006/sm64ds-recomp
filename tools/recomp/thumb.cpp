@@ -169,7 +169,7 @@ void long_branch(E& e, const Insn& in) {
     const uint16_t ins = in.raw & 0xFFFF;
     const uint32_t addr = in.addr;
     if (in.flow.size == 4) {  // BL / BLX pair
-        e.call(*in.flow.target, (addr + 4) | 1u);
+        e.call(addr, *in.flow.target, (addr + 4) | 1u);
     } else if (thumb_is_bl_prefix(ins)) {  // lone prefix
         e.line("cpu.r[14] = " + hex32(addr + 4 + static_cast<uint32_t>(sign_extend(ins & 0x7FF, 11) << 12)) + ";");
     } else if ((ins & 0xF800) == 0xF800) {  // lone BL suffix

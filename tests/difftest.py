@@ -34,6 +34,7 @@ RAM_BASE, RAM_SIZE = 0x02000000, 0x00400000
 CODE_BASE = 0x02000000
 DATA_BASE, DATA_SIZE = 0x02100000, 0x00040000
 STACK_BASE, STACK_SIZE = 0x02200000, 0x00004000
+ITCM_BASE, ITCM_SIZE = 0x01FF8000, 0x00008000
 SENTINEL = 0x02300000  # initial LR: execution ends when it returns there
 DATA_MID = DATA_BASE + DATA_SIZE // 2
 MEM_SEEDS = 4
@@ -379,11 +380,16 @@ def make_cases(suite, rng, per_function):
 class Reference:
     """Runs cases in Unicorn."""
 
-    def __init__(self, code):
+    def __init__(self, loads, variants=None):
+        """loads: [(addr, bytes)] written once; variants: {k: (addr, bytes)} written for cases that select k."""
         self.uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         self.uc.ctl_set_cpu_model(UC_CPU_ARM_926)
         self.uc.mem_map(RAM_BASE, RAM_SIZE)
-        self.uc.mem_write(CODE_BASE, code)
+        self.uc.mem_map(ITCM_BASE, ITCM_SIZE)
+        for addr, data in loads:
+            self.uc.mem_write(addr, data)
+        self.variants = variants or {}
+        self.loaded_variant = None
         self.images = [memory_image(s) for s in range(MEM_SEEDS)]
         self.zero_stack = bytes(STACK_SIZE)
         self.uc.hook_add(UC_HOOK_INTR, self._interrupt)
@@ -401,9 +407,14 @@ class Reference:
         uc.reg_write(UC_ARM_REG_R0, (uc.reg_read(UC_ARM_REG_R0) + number) & M32)
 
     def run(self, case):
-        target, regs, flags, seed = case
+        target, regs, flags, seed = case[:4]
         uc = self.uc
         self.error = None
+        if len(case) > 4 and case[4] != self.loaded_variant:
+            addr, data = self.variants[case[4]]
+            uc.mem_write(addr, data)
+            uc.ctl_remove_cache(addr, addr + len(data))  # Unicorn keeps translated blocks of the old code
+            self.loaded_variant = case[4]
         uc.mem_write(DATA_BASE, self.images[seed])
         uc.mem_write(STACK_BASE, self.zero_stack)
         cpsr = ((flags >> 4 & 1) << 31) | ((flags >> 3 & 1) << 30) | ((flags >> 2 & 1) << 29) | ((flags >> 1 & 1) << 28)
@@ -426,16 +437,16 @@ class Reference:
         return " ".join(f"{v:08x}" for v in out) + f" {f:02x} {crc:08x}"
 
 
-def disassemble(code, addr, size, thumb):
+def disassemble(code, base, addr, size, thumb):
     """One line per instruction; each is disassembled on its own so addresses stay aligned."""
     triple = "thumbv5te-none-eabi" if thumb else "armv5te-none-eabi"
     lines, a, end = [], addr, addr + size
     while a < end:
         n = 2 if thumb else 4
-        raw = code[a - CODE_BASE: a - CODE_BASE + n]
+        raw = code[a - base: a - base + n]
         if thumb and (raw[1] & 0xF8) == 0xF0:  # BL/BLX prefix: disassemble the pair
             n = 4
-            raw = code[a - CODE_BASE: a - CODE_BASE + n]
+            raw = code[a - base: a - base + n]
         p = subprocess.run(["llvm-mc", "--disassemble", f"-triple={triple}"], input=" ".join(f"0x{b:02x}" for b in raw),
                            capture_output=True, text=True)
         text = " ".join(l.strip() for l in p.stdout.splitlines() if l.strip() and not l.strip().startswith(".")) or "<invalid>"
@@ -443,6 +454,52 @@ def disassemble(code, addr, size, thumb):
         lines.append(f"    {a:08x}: {word:0{2 * n}x}  {text}")
         a += n
     return "\n".join(lines)
+
+
+def build_harness(work, gen, harness_flags):
+    harness = work / "harness"
+    run(["clang++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", *harness_flags,
+         "-I", str(ROOT / "runtime/include"), str(ROOT / "tests/harness.cpp"), str(ROOT / "runtime/src/dispatch.cpp"),
+         *map(str, sorted(gen.glob("*.cpp"))), "-o", str(harness)])
+    return harness
+
+
+def case_line(case):
+    t, r, fl, seed = case[:4]
+    line = f"{t:x} " + " ".join(f"{v:x}" for v in r) + f" {fl:x} {seed:x}"
+    return line + (f" {case[4]:x}\n" if len(case) > 4 else "\n")
+
+
+def compare(name, cases, harness, setup, ref, describe):
+    """Runs the cases natively and in Unicorn; describe(case) returns (title, listing) for a mismatch."""
+    native = subprocess.run([str(harness), str(setup)], input="".join(map(case_line, cases)), capture_output=True,
+                            text=True)
+    native_out = native.stdout.splitlines()
+    failures = 0
+    for i, case in enumerate(cases):
+        expected = ref.run(case)
+        got = native_out[i] if i < len(native_out) else f"ERROR harness stopped: {native.stderr.strip()}"
+        if got == expected:
+            continue
+        failures += 1
+        if failures <= 5:
+            title, listing = describe(case)
+            print(f"\nMISMATCH in {title} case {i}")
+            variant = f" variant {case[4]}" if len(case) > 4 else ""
+            print("  input   ", " ".join(f"{v:08x}" for v in case[1]), f"flags {case[2]:02x} seed {case[3]}{variant}")
+            print("  unicorn ", expected)
+            print("  recomp  ", got)
+            if not got.startswith("ERROR") and not expected.startswith("ERROR"):
+                e, g = expected.split(), got.split()
+                names = [f"r{n}" for n in range(15)] + ["flags", "memory"]
+                print("  differs:", ", ".join(n for n, a, b in zip(names, e, g) if a != b))
+            if listing:
+                print(listing)
+        if got.startswith("ERROR harness"):
+            break
+    status = "ok" if failures == 0 else f"{failures} FAILED"
+    print(f"{name}: {len(cases)} cases, {status}")
+    return failures == 0
 
 
 def check(suite, cases, harness_flags):
@@ -457,40 +514,209 @@ def check(suite, cases, harness_flags):
             f.write(f"{name} kind:function({'thumb' if thumb else 'arm'},size={size:#x}) addr:{addr:#010x}\n")
 
     print(run([str(BUILD / "recomp"), "--module", "test", "--binary", str(work / "code.bin"), "--base", hex(CODE_BASE),
-               "--symbols", str(work / "symbols.txt"), "--resident", "--out", str(gen)]).strip())
-    harness = work / "harness"
-    run(["clang++", "-std=c++20", "-O1", "-g", *harness_flags, "-I", str(ROOT / "runtime/include"),
-         str(ROOT / "tests/harness.cpp"), *map(str, sorted(gen.glob("*.cpp"))), "-o", str(harness)])
+               "--symbols", str(work / "symbols.txt"), "--out", str(gen)]).strip())
+    (work / "setup.txt").write_text(f"load {CODE_BASE:x} {work / 'code.bin'}\n")
+    harness = build_harness(work, gen, harness_flags)
 
-    lines = "".join(f"{t:x} " + " ".join(f"{v:x}" for v in r) + f" {fl:x} {s:x}\n" for t, r, fl, s in cases)
-    native = subprocess.run([str(harness), str(work / "code.bin")], input=lines, capture_output=True, text=True)
-    native_out = native.stdout.splitlines()
-
-    ref = Reference(suite.code)
     by_addr = {addr: (name, size, thumb) for name, addr, size, thumb in suite.functions}
-    failures = 0
-    for i, case in enumerate(cases):
-        expected = ref.run(case)
-        got = native_out[i] if i < len(native_out) else f"ERROR harness stopped: {native.stderr.strip()}"
-        if got == expected:
+
+    def describe(case):
+        name, size, thumb = by_addr[case[0] & ~1]
+        return f"{name} ({'thumb' if thumb else 'arm'})", disassemble(suite.code, CODE_BASE, case[0] & ~1, size, thumb)
+
+    return compare(suite.name, cases, harness, work / "setup.txt", Reference([(CODE_BASE, suite.code)]), describe)
+
+
+# --------------------------------------------------------------------------------------------------------
+# Overlay suite: a small dsd project built from tests/asm/overlay. Main module, ITCM and three overlays;
+# ov0 and ov1 share 0x02080000. Each case runs with ov0 or ov1 loaded (the case's variant). Checks the
+# project reader, relocations, extra entry points (mid-function calls, dsd labels) and the dispatcher.
+
+OVERLAY_SRC = ROOT / "tests/asm/overlay"
+OVERLAY_MODULES = [  # name, source, base, overlay id (None: resident)
+    ("main", "main.s", 0x02000000, None),
+    ("itcm", "itcm.s", ITCM_BASE, None),
+    ("ov000", "ov0.s", 0x02080000, 0),
+    ("ov001", "ov1.s", 0x02080000, 1),
+    ("ov002", "ov2.s", 0x02090000, 2),
+]
+RELOC_DEST = {"main": "main", "itcm": "itcm", "ov2": "overlay(2)", "ov01": "overlays(0,1)"}
+SLOT_BASE, SLOT_OVERLAYS = 0x02080000, {0: "ov000", 1: "ov001"}  # variant k loads overlay k into the slot
+
+
+def elf_symbols(path):
+    """(name, value, size, type, bind, section) of every named symbol."""
+    out = []
+    for line in run(["llvm-readelf", "-sW", str(path)]).splitlines():
+        f = line.split()
+        if len(f) >= 8 and f[0].endswith(":") and f[0][:-1].isdigit():
+            out.append((f[7], int(f[1], 16), int(f[2], 0), f[3], f[4], f[6]))
+    return out
+
+
+def build_overlay_project(work):
+    """Assembles and links the modules (twice: the second link knows every module's addresses), then writes
+    the extracted-ROM layout and the dsd config the recompiler reads. Returns {name: (base, bytes, symbols)}."""
+    objs = {}
+    for name, src, base, _ in OVERLAY_MODULES:
+        obj = work / f"{name}.o"
+        run(["clang", "--target=armv5te-none-eabi", "-c", f"-Wa,-I{OVERLAY_SRC}", str(OVERLAY_SRC / src), "-o", str(obj)])
+        objs[name] = obj
+
+    def link(addresses):
+        result = {}
+        for name, _, base, _ in OVERLAY_MODULES:
+            undefined = [s[0] for s in elf_symbols(objs[name]) if s[5] == "UND"]
+            elf = work / f"{name}.elf"
+            defsyms = [f"--defsym={u}={addresses.get(u, base):#x}" for u in undefined]
+            run(["ld.lld", f"-Ttext={base:#x}", "-e", "0", *defsyms, str(objs[name]), "-o", str(elf)])
+            result[name] = elf
+        return result
+
+    elfs = link({})
+    addresses = {}
+    for name, elf in elfs.items():
+        for sym, value, size, typ, bind, sec in elf_symbols(elf):
+            if typ == "FUNC" and bind == "GLOBAL":
+                addresses[sym] = value
+    elfs = link(addresses)
+
+    modules = {}
+    for name, _, base, _ in OVERLAY_MODULES:
+        binary = work / f"{name}.bin"
+        run(["llvm-objcopy", "-O", "binary", str(elfs[name]), str(binary)])
+        modules[name] = (base, binary.read_bytes(), elf_symbols(elfs[name]))
+
+    # Extracted ROM, as `dsd rom extract` (ds-rom) writes it.
+    rom = work / "extract"
+    (rom / "arm9").mkdir(parents=True, exist_ok=True)
+    (rom / "arm9_overlays").mkdir(parents=True, exist_ok=True)
+    (rom / "config.yaml").write_text(
+        "header: header.yaml\narm9_bin: arm9/arm9.bin\narm9_config: arm9/arm9.yaml\n"
+        "arm7_bin: arm7/arm7.bin\narm7_config: arm7/arm7.yaml\n"
+        "itcm:\n  bin: arm9/itcm.bin\n  config: arm9/itcm.yaml\n"
+        "dtcm:\n  bin: arm9/dtcm.bin\n  config: arm9/dtcm.yaml\n"
+        "unknown_autoloads: []\narm9_overlays: arm9_overlays/overlays.yaml\nbanner: banner/banner.yaml\n")
+    (rom / "arm9/arm9.bin").write_bytes(modules["main"][1])
+    (rom / "arm9/arm9.yaml").write_text(
+        f"base_address: {modules['main'][0]}\nentry_function: {modules['main'][0]}\n"
+        "build_info:\n  bss_start: 0\nencrypted: false\ncompressed: false\n")
+    (rom / "arm9/itcm.bin").write_bytes(modules["itcm"][1])
+    (rom / "arm9/itcm.yaml").write_text(f"base_address: {ITCM_BASE}\ncode_size: {len(modules['itcm'][1])}\n"
+                                         "bss_size: 0\nkind: Itcm\n")
+    lines = ["table_signed: false", "overlays:"]
+    for name, _, base, ov in OVERLAY_MODULES:
+        if ov is None:
             continue
-        failures += 1
-        if failures <= 5:
-            name, size, thumb = by_addr[case[0] & ~1]
-            print(f"\nMISMATCH in {name} ({'thumb' if thumb else 'arm'}) case {i}")
-            print("  input   ", " ".join(f"{v:08x}" for v in case[1]), f"flags {case[2]:02x} seed {case[3]}")
-            print("  unicorn ", expected)
-            print("  recomp  ", got)
-            if not got.startswith("ERROR") and not expected.startswith("ERROR"):
-                e, g = expected.split(), got.split()
-                names = [f"r{n}" for n in range(15)] + ["flags", "memory"]
-                print("  differs:", ", ".join(n for n, a, b in zip(names, e, g) if a != b))
-            print(disassemble(suite.code, case[0] & ~1, size, thumb))
-        if got.startswith("ERROR harness"):
-            break
-    status = "ok" if failures == 0 else f"{failures} FAILED"
-    print(f"{suite.name}: {len(cases)} cases, {status}")
-    return failures == 0
+        (rom / "arm9_overlays" / f"{name}.bin").write_bytes(modules[name][1])
+        lines += [f"- id: {ov}", f"  base_address: {base:#x}", f"  code_size: {len(modules[name][1])}",
+                  "  bss_size: 0", "  ctor_start: 0", "  ctor_end: 0", f"  file_id: {ov}", "  compressed: false",
+                  "  signed: false", f"  file_name: {name}.bin  # comment"]
+    (rom / "arm9_overlays/overlays.yaml").write_text("\n".join(lines) + "\n")
+
+    # dsd project config, symbols and relocations.
+    cfg = work / "config"
+    yaml = ["rom_config: ../extract/config.yaml", "build_path: ../build", "delinks_path: ../build/delinks"]
+    autoloads, overlays = [], []
+    for name, _, base, ov in OVERLAY_MODULES:
+        d = cfg if name == "main" else cfg / name if ov is None else cfg / "overlays" / name
+        d.mkdir(parents=True, exist_ok=True)
+        rel = d.relative_to(cfg)
+        prefix = "" if str(rel) == "." else f"{rel}/"
+        entry = [f"name: {name}", f"object: ../build/{name}.bin", "hash: 0000000000000000",
+                 f"delinks: {prefix}delinks.txt", f"symbols: {prefix}symbols.txt", f"relocations: {prefix}relocs.txt"]
+        if name == "main":
+            yaml += ["main_module:"] + [f"  {e}" for e in entry]
+        elif ov is None:
+            autoloads.append(["kind: Itcm"] + entry)
+        else:
+            overlays.append([f"id: {ov}"] + entry)
+
+        base_, code, syms = modules[name]
+        funcs = {v & ~1 for s, v, size, t, b, sec in syms if t == "FUNC" and b == "GLOBAL"}
+        thumb_at = {}
+        for s, v, size, t, b, sec in syms:
+            if t == "FUNC":
+                thumb_at[v & ~1] = bool(v & 1)
+        sym_lines, reloc_lines = ["// generated by tests/difftest.py"], []
+        for s, v, size, t, b, sec in syms:
+            if t == "FUNC" and b == "GLOBAL":
+                mode = "thumb" if v & 1 else "arm"
+                sym_lines.append(f"{s} kind:function({mode},size={size:#x}) addr:{v & ~1:#010x}")
+            elif s.startswith("E_"):
+                sym_lines.append(f"{s} kind:label(arm) addr:{v:#010x}  // entry only data refers to")
+            elif s.startswith("R_") or s.startswith("RL_"):
+                dest = RELOC_DEST[s.split("_")[1]]
+                if s.startswith("RL_"):
+                    to = int.from_bytes(code[v - base_: v - base_ + 4], "little")
+                    reloc_lines.append(f"from:{v:#010x} kind:load to:{to:#010x} module:{dest}")
+                else:
+                    host = max(a for a in funcs if a <= v)
+                    word = int.from_bytes(code[v - base_: v - base_ + 4], "little")
+                    kind = "thumb_call" if thumb_at[host] else ("arm_branch" if (word >> 24) & 0xF == 0xA else "arm_call")
+                    reloc_lines.append((v, kind, dest))
+        resolved = []
+        for item in reloc_lines:
+            if isinstance(item, str):
+                resolved.append(item)
+                continue
+            v, kind, dest = item
+            word = int.from_bytes(code[v - base_: v - base_ + 4], "little")
+            to = (v + 8 + (((word & 0xFFFFFF) ^ 0x800000) - 0x800000) * 4) & M32
+            resolved.append(f"from:{v:#010x} kind:{kind} to:{to:#010x} module:{dest}")
+        (d / "symbols.txt").write_text("\n".join(sym_lines) + "\n")
+        (d / "relocs.txt").write_text("\n".join(resolved) + ("\n" if resolved else ""))
+    yaml += ["autoloads:"] + ["  - " + "\n    ".join(a) for a in autoloads]
+    yaml += ["overlays:"] + ["  - " + "\n    ".join(o) for o in overlays]
+    (cfg / "config.yaml").write_text("\n".join(yaml) + "\n")
+    return modules
+
+
+def check_overlays(rng, per_function, harness_flags):
+    work = WORK / "overlay"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    modules = build_overlay_project(work)
+    gen = work / "gen"
+    print(run([str(BUILD / "recomp"), "--project", str(work / "config/config.yaml"), "--out", str(gen)]).strip())
+    harness = build_harness(work, gen, harness_flags)
+
+    # Variant images cover the whole slot, so no bytes of the other overlay stay behind.
+    slot_size = max(len(modules[n][1]) for n in SLOT_OVERLAYS.values())
+    variants = {k: (SLOT_BASE, modules[n][1].ljust(slot_size, b"\0")) for k, n in SLOT_OVERLAYS.items()}
+    resident = [(modules[n][0], modules[n][1]) for n in ("main", "itcm", "ov002")]
+    setup = [f"load {a:x} {work / (n + '.bin')}" for n, (a, _) in zip(("main", "itcm", "ov002"), resident)]
+    for k, (a, data) in variants.items():
+        (work / f"variant{k}.bin").write_bytes(data)
+        setup.append(f"variant {k} {a:x} {work / f'variant{k}.bin'}")
+    (work / "setup.txt").write_text("\n".join(setup) + "\n")
+
+    functions = []  # (module, name, addr, size, thumb)
+    for name, (base, code, syms) in modules.items():
+        for s, v, size, t, b, sec in syms:
+            if t == "FUNC" and b == "GLOBAL":
+                functions.append((name, s, v & ~1, size, bool(v & 1)))
+    cases = []
+    for module, name, addr, size, thumb in functions:
+        allowed = [k for k, n in SLOT_OVERLAYS.items() if n == module] or list(SLOT_OVERLAYS)
+        for _ in range(per_function):
+            r = [random_value(rng) for _ in range(15)]
+            r[13] = STACK_BASE + STACK_SIZE // 2
+            r[14] = SENTINEL
+            cases.append((addr | int(thumb), r, rng.randrange(32), rng.randrange(MEM_SEEDS), rng.choice(allowed)))
+
+    info = {addr: (module, name, size, thumb) for module, name, addr, size, thumb in functions}
+
+    def describe(case):
+        variant = case[4]
+        module, name, size, thumb = info[case[0] & ~1]
+        if module in SLOT_OVERLAYS.values():
+            module = SLOT_OVERLAYS[variant]
+        base, code, _ = modules[module]
+        return f"{module}:{name} ({'thumb' if thumb else 'arm'})", disassemble(code, base, case[0] & ~1, size, thumb)
+
+    return compare("overlay", cases, harness, work / "setup.txt", Reference(resident, variants), describe)
 
 
 def main():
@@ -498,14 +724,14 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--functions", type=int, default=300, help="random functions per fuzz suite")
     ap.add_argument("--cases", type=int, default=8, help="register states per function")
-    ap.add_argument("--suite", action="append", help="only these suites (arm, thumb, asm)")
+    ap.add_argument("--suite", action="append", help="only these suites (arm, thumb, asm, overlay)")
     ap.add_argument("--no-sanitize", action="store_true", help="build the harness without UBSan")
     args = ap.parse_args()
 
     run(["cmake", "--build", str(BUILD), "--target", "recomp"])
     # UBSan in trap mode: needs no runtime library, stops the harness on undefined behaviour.
     flags = [] if args.no_sanitize else ["-fsanitize=undefined", "-fsanitize-trap=undefined"]
-    wanted = set(args.suite or ["arm", "thumb", "asm"])
+    wanted = set(args.suite or ["arm", "thumb", "asm", "overlay"])
     rng = random.Random(args.seed)
     suites = []
     if "arm" in wanted:
@@ -517,6 +743,8 @@ def main():
     ok = True
     for suite in suites:
         ok &= check(suite, make_cases(suite, rng, args.cases), flags)
+    if "overlay" in wanted:
+        ok &= check_overlays(rng, 4 * args.cases, flags)
     sys.exit(0 if ok else 1)
 
 

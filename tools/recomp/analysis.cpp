@@ -96,6 +96,11 @@ FunctionAnalysis analyze(const Module& m, const Function& f) {
     FunctionAnalysis a;
     std::set<uint32_t> covered;  // second halfwords of Thumb BL pairs
     std::vector<uint32_t> work{f.addr};
+    // Extra entry points are reached from outside, so they are code and labels as well.
+    for (uint32_t e : f.extra_entries) {
+        work.push_back(e);
+        a.labels.insert(e);
+    }
 
     // Recursive descent from the entry: only reachable instructions are code, so literal pools between
     // functions' code are never decoded.

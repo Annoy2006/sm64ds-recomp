@@ -31,12 +31,14 @@
 
 ### 1. Recompiler
 - [x] Konfiguration einlesen: `symbols.txt`.
-- [ ] Konfiguration einlesen: `relocs.txt`, `config.yaml` mit allen Modulen und Overlays.
+- [x] Konfiguration einlesen: `relocs.txt`, `config.yaml` mit allen Modulen und Overlays, ROM-Layout von ds-rom.
 - [x] Dekodierung von ARM und Thumb (ARMv5TE).
 - [x] C++-Ausgabe: CPU-Kontext (`r[16]`, Flags), eine C++-Funktion je Spielfunktion, Sprünge als `goto`,
       Aufrufe direkt bzw. über Dispatch, Rücksprünge als `return`.
 - [x] Sonderfälle: Sprungtabellen (beide CodeWarrior-Formen in ARM), Literal-Pools.
-- [ ] Sonderfälle: Sprünge in fremde Funktionen, Overlay-Mehrdeutigkeit, Thumb-Switch-Form.
+- [x] Sonderfälle: Sprünge in die Mitte fremder Funktionen (zusätzliche Einsprünge), dsd-Labels.
+- [x] Overlay-Mehrdeutigkeit: Dispatcher mit Byte-Prüfung, Overlay-Testsuite gegen Unicorn.
+- [ ] Sonderfälle: Thumb-Switch-Form gezielt erkennen.
 - [x] Differenztests gegen Unicorn (zufällige Befehlsfolgen und Kontrollfluss-Tests), siehe
       [RECOMPILER.md](RECOMPILER.md).
 

@@ -327,7 +327,7 @@ void translate_arm(Emitter& e, const Insn& in) {
     const uint32_t ins = in.raw, addr = in.addr, cond = ins >> 28;
 
     if (cond == 0xF) {  // unconditional space: BLX imm, PLD
-        if (in.flow.kind == FlowKind::Call) e.call(*in.flow.target, addr + 4);
+        if (in.flow.kind == FlowKind::Call) e.call(addr, *in.flow.target, addr + 4);
         else if (in.flow.kind != FlowKind::Normal) e.undefined(addr, ins);
         return;
     }
@@ -365,7 +365,7 @@ void translate_arm(Emitter& e, const Insn& in) {
             break;
         case 4: block_transfer(e, in); break;
         case 5:
-            if (in.flow.kind == FlowKind::Call) e.call(*in.flow.target, addr + 4);
+            if (in.flow.kind == FlowKind::Call) e.call(addr, *in.flow.target, addr + 4);
             else e.branch(addr, *in.flow.target);
             break;
         case 6: e.undefined(addr, ins); break;

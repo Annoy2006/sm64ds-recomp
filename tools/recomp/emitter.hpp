@@ -15,9 +15,11 @@ public:
     Emitter(const Program& program, const Module& module, const Function& func, const FunctionAnalysis& analysis)
         : program_(program), module_(module), func_(func), analysis_(analysis) {}
 
-    // Returns the complete function definition.
+    // Returns the complete function definition: one C++ function per entry point (the start and every
+    // extra entry). With extra entries they share one body that starts with a switch to the entry's label.
     std::string emit_function();
-    const std::set<const Function*>& referenced() const { return referenced_; }
+    // Entry functions of other code this function calls directly (need declarations).
+    const std::set<std::string>& referenced() const { return referenced_; }
 
     // --- used by the translators ---
     void line(const std::string& s);
@@ -28,7 +30,7 @@ public:
     void end_cond();
 
     void branch(uint32_t from, uint32_t target);          // target bit 0 = Thumb
-    void call(uint32_t target, uint32_t return_addr);    // sets LR, target bit 0 = Thumb
+    void call(uint32_t from, uint32_t target, uint32_t return_addr);  // sets LR, target bit 0 = Thumb
     void call_indirect(const std::string& target, std::optional<uint32_t> return_addr);
     void computed_jump(uint32_t from, const std::string& target);  // jump table inside the function
     void jump_indirect(const std::string& target);
@@ -50,7 +52,10 @@ private:
     const Module& module_;
     const Function& func_;
     const FunctionAnalysis& analysis_;
-    std::set<const Function*> referenced_;
+    // A direct branch or call target as a C++ function name, if it is a known entry point of matching mode.
+    std::optional<std::string> direct_target(uint32_t from, uint32_t target);
+
+    std::set<std::string> referenced_;
     std::string out_;
     int indent_ = 1;
     int cond_depth_ = 0;

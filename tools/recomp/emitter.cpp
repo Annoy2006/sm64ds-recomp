@@ -1,6 +1,7 @@
 #include "emitter.hpp"
 
 #include <set>
+#include <vector>
 
 namespace rc {
 
@@ -69,6 +70,15 @@ void Emitter::end_cond() {
     line("}");
 }
 
+std::optional<std::string> Emitter::direct_target(uint32_t from, uint32_t target) {
+    const Target t = program_.resolve(module_, from, target);
+    // A mode mismatch (BL to Thumb code) would be a configuration error; the dispatcher reports it.
+    if (!t.module || !t.is_entry() || t.function->thumb != ((target & 1u) != 0)) return std::nullopt;
+    std::string name = t.cname();
+    if (t.function != &func_) referenced_.insert(name);
+    return name;
+}
+
 void Emitter::branch(uint32_t from, uint32_t target) {
     const uint32_t t = target & ~1u;
     if (analysis_.labels.count(t)) {
@@ -76,9 +86,8 @@ void Emitter::branch(uint32_t from, uint32_t target) {
         line("goto " + label(t) + ";");
         return;
     }
-    if (const Function* f = program_.resolve(module_, t)) {  // tail call
-        referenced_.insert(f);
-        line(f->cname + "(cpu);");
+    if (const std::optional<std::string> name = direct_target(from, target)) {  // tail call
+        line(*name + "(cpu);");
         line("return;");
         return;
     }
@@ -86,14 +95,10 @@ void Emitter::branch(uint32_t from, uint32_t target) {
     line("return;");
 }
 
-void Emitter::call(uint32_t target, uint32_t return_addr) {
+void Emitter::call(uint32_t from, uint32_t target, uint32_t return_addr) {
     line("cpu.r[14] = " + hex32(return_addr) + ";");
-    if (const Function* f = program_.resolve(module_, target & ~1u)) {
-        referenced_.insert(f);
-        line(f->cname + "(cpu);");
-    } else {
-        line("recomp::call(cpu, " + hex32(target) + ");");
-    }
+    if (const std::optional<std::string> name = direct_target(from, target)) line(*name + "(cpu);");
+    else line("recomp::call(cpu, " + hex32(target) + ");");
 }
 
 void Emitter::call_indirect(const std::string& target, std::optional<uint32_t> return_addr) {
@@ -150,11 +155,26 @@ void Emitter::translate(const Insn& in) {
 
 std::string Emitter::emit_function() {
     out_.clear();
+    const std::string cname = entry_cname(module_.name, func_.addr);
+    std::vector<uint32_t> extra;  // extra entries that are code (the analysis made them labels)
+    for (uint32_t e : func_.extra_entries)
+        if (analysis_.labels.count(e)) extra.push_back(e);
+
     out_ += "// " + func_.name + " (" + (func_.thumb ? "thumb" : "arm") + ", " + hex32(func_.addr) + ", size " +
             hex32(func_.size) + ")\n";
-    out_ += "void " + func_.cname + "(recomp::Cpu& cpu) {\n";
+    if (extra.empty()) {
+        out_ += "void " + cname + "(recomp::Cpu& cpu) {\n";
+    } else {
+        out_ += "static void " + cname + "_body(recomp::Cpu& cpu, uint32_t entry) {\n";
+    }
     line("[[maybe_unused]] uint32_t t0, t1, t2, t3, t4;");
     line("[[maybe_unused]] uint64_t u0;");
+    if (!extra.empty()) {
+        line("switch (entry) {");
+        for (uint32_t e : extra) line("case " + hex32(e) + ": goto " + label(e) + ";");
+        line("default: break;");
+        line("}");
+    }
 
     const uint32_t mode_bit = func_.thumb ? 1u : 0u;
     std::optional<uint32_t> fall;  // where the previous instruction continues, if it can
@@ -177,6 +197,12 @@ std::string Emitter::emit_function() {
     }
     if (fall) branch(prev, *fall | mode_bit);
     out_ += "}\n";
+    if (!extra.empty()) {
+        out_ += "void " + cname + "(recomp::Cpu& cpu) { " + cname + "_body(cpu, " + hex32(func_.addr) + "); }\n";
+        for (uint32_t e : extra)
+            out_ += "void " + entry_cname(module_.name, e) + "(recomp::Cpu& cpu) { " + cname + "_body(cpu, " +
+                    hex32(e) + "); }\n";
+    }
     return out_;
 }
 

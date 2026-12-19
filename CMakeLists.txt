@@ -22,6 +22,8 @@ target_include_directories(recomp_headers INTERFACE runtime/include)
 add_executable(recomp
   tools/recomp/main.cpp
   tools/recomp/config.cpp
+  tools/recomp/yaml.cpp
+  tools/recomp/program.cpp
   tools/recomp/analysis.cpp
   tools/recomp/emitter.cpp
   tools/recomp/arm.cpp

@@ -25,11 +25,33 @@ struct Cpu {
 
 using GameFunction = void (*)(Cpu&);
 
-// One entry of a module's function table, sorted by address (generated per module).
+// One entry point of a module's function table, sorted by address (generated per module). Overlays
+// share addresses, so an overlay entry carries a check: the FNV-1a hash of the check_len bytes at addr
+// as the overlay has them. The dispatcher takes the entry whose bytes are in memory right now.
+// Resident modules have check_len 0.
 struct FunctionEntry {
     uint32_t addr;
     GameFunction fn;
+    uint32_t check_len;
+    uint32_t check_hash;
 };
+
+enum class ModuleKind : uint32_t { Main, Itcm, Dtcm, Overlay, Other };
+
+// A recompiled code module (generated, one per module).
+struct ModuleInfo {
+    const char* name;
+    ModuleKind kind;
+    int overlay_id;  // -1 unless kind == Overlay
+    uint32_t base;
+    uint32_t size;
+    const FunctionEntry* functions;
+    size_t function_count;
+};
+
+// FNV-1a, 32 bit: the check hash of FunctionEntry.
+constexpr uint32_t kFnvOffset = 0x811C9DC5u, kFnvPrime = 0x01000193u;
+constexpr uint32_t fnv1a_step(uint32_t h, uint8_t byte) { return (h ^ byte) * kFnvPrime; }
 
 // ---- Memory (defined by the runtime) --------------------------------------------------------------
 // Word and halfword accesses use the aligned address, as the ARM9 bus does.

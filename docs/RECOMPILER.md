@@ -1,20 +1,67 @@
 # Der Recompiler
 
-`tools/recomp` übersetzt ein Code-Modul des Spiels (Hauptprogramm, ITCM, DTCM oder ein Overlay) in C++.
-Dieses Dokument erklärt, wie das geschieht und wie der erzeugte Code aussieht.
+`tools/recomp` übersetzt den ARM9-Code des Spiels in C++: das Hauptprogramm, ITCM, DTCM und alle
+Overlays. Dieses Dokument erklärt, wie das geschieht und wie der erzeugte Code aussieht.
 
 ## Ablauf
 
 ```
-symbols.txt ──config.cpp──> Funktionen (Adresse, Größe, ARM/Thumb)
+config.yaml (dsd) + extract/ (ds-rom) ──config.cpp, yaml.cpp──> Module (Binärdaten, Basisadresse)
+symbols.txt, relocs.txt ──config.cpp──> Funktionen, Labels, Relokationen je Modul
+alle Module ──program.cpp──> zusätzliche Einsprünge (Sprünge mitten in Funktionen)
 binary + Funktion ──analysis.cpp──> Code, Labels, Daten, Sprungtabellen
-Analyse ──arm.cpp / thumb.cpp über emitter.cpp──> C++-Funktion
-alle Funktionen ──main.cpp──> gen/<modul>_NNN.cpp + gen/<modul>_table.cpp
+Analyse ──arm.cpp / thumb.cpp über emitter.cpp──> C++-Funktion(en)
+alle Funktionen ──program.cpp──> gen/<modul>_NNN.cpp, gen/<modul>_table.cpp, gen/modules.cpp, gen/sources.cmake
 ```
 
 ```bash
-build/recomp --module main --binary arm9.bin --base 0x02000000 --symbols symbols.txt --resident --out gen/
+build/recomp --project config/arm9/config.yaml --out gen/
 ```
+
+Für Tests gibt es einen Einzelmodul-Modus:
+`recomp --module NAME --binary FILE --base ADDR --symbols FILE [--relocs FILE] --out DIR`.
+Dateien, deren Inhalt sich nicht geändert hat, werden nicht neu geschrieben; so baut der Compiler nach
+einem erneuten Lauf nur neu, was sich wirklich geändert hat.
+
+## Module, Relokationen und Overlays
+
+Der DS lädt Overlays zur Laufzeit an feste Adressen nach; mehrere Overlays teilen sich denselben
+Adressbereich. Ein `bl 0x020C1234` im Hauptprogramm kann deshalb je nach Spielsituation in
+verschiedenen Overlays landen. dsd hält in `relocs.txt` für jeden solchen Befehl fest, wohin er zeigt:
+`module:main`, `module:itcm`, `module:overlay(5)` oder `module:overlays(5,6,7)`.
+
+- Ein Ziel mit genau einem Modul wird zum **direkten C++-Aufruf** (`f_ov005_020c1234(cpu);`).
+- Ohne Relokation wird zuerst im eigenen Modul, dann in den residenten Modulen (Hauptprogramm, ITCM,
+  DTCM) gesucht.
+- Bei mehreren möglichen Overlays entscheidet die Runtime: `recomp::call(cpu, 0x020C1234u)`.
+
+**Zusätzliche Einsprünge:** Springt Code in die Mitte einer anderen Funktion (oder zeigt ein dsd-Label
+dorthin), bekommt diese Funktion einen weiteren Einsprungpunkt. Ihr Rumpf wird dann einmal erzeugt und
+beginnt mit einem `switch` auf den Einsprung; für jeden Einsprung gibt es eine kleine C++-Funktion:
+
+```cpp
+static void f_main_02000064_body(recomp::Cpu& cpu, uint32_t entry) {
+    switch (entry) {
+    case 0x02000068u: goto L_02000068;
+    default: break;
+    }
+    ...
+}
+void f_main_02000064(recomp::Cpu& cpu) { f_main_02000064_body(cpu, 0x02000064u); }
+void f_main_02000068(recomp::Cpu& cpu) { f_main_02000064_body(cpu, 0x02000068u); }
+```
+
+Neue Einsprünge machen eventuell weiteren Code erreichbar, deshalb wiederholt `find_extra_entries` die
+Analyse, bis sich nichts mehr ändert.
+
+**Funktionstabellen und Dispatcher:** Jedes Modul bekommt eine nach Adressen sortierte Tabelle aller
+Einsprünge und eine `recomp::ModuleInfo`; `gen/modules.cpp` listet alle Module. Der Dispatcher
+(`runtime/src/dispatch.cpp`) sucht darin bei Funktionszeigern und mehrdeutigen Aufrufen. Ein
+Overlay-Eintrag trägt eine Prüfung: den FNV-1a-Hash der ersten Bytes ab dem Einsprung, so wie das Overlay
+sie hat. Der Dispatcher nimmt den Eintrag, dessen Bytes gerade im Speicher stehen. Die Prüflänge ist
+mindestens 32 Bytes und reicht so weit, dass sich alle Overlays mit Code an derselben Adresse
+unterscheiden (höchstens bis zum Funktionsende). Sind zwei Funktionen bis zum Ende byte-gleich, verhalten
+sie sich auch gleich.
 
 ## Analyse einer Funktion (`analysis.cpp`)
 
@@ -87,6 +134,12 @@ exakt übereinstimmen.
   DSP-Befehle, alle Lade-/Speicherformen, LDM/STM, SWP, Literal-Loads, SWI, Vorwärtssprünge).
 - `asm`: handgeschriebene Funktionen in `tests/asm/control.s` (Schleifen, Rekursion, ARM↔Thumb-Aufrufe,
   beide Switch-Formen, Thumb-`add pc`, Tail-Calls, alle Rücksprungformen).
+- `overlay`: ein kleines dsd-Projekt aus `tests/asm/overlay/` mit Hauptprogramm, ITCM und drei Overlays,
+  von denen sich zwei die Adresse 0x02080000 teilen (ihre ersten 52 Bytes sind gleich). Der Test schreibt
+  das ROM-Layout und die dsd-Konfiguration (`config.yaml`, `symbols.txt`, `relocs.txt`) selbst und ruft
+  den Recompiler im Projektmodus auf. Jeder Fall läuft mit einem der beiden Overlays im Speicher. Geprüft
+  werden direkte und verteilte Aufrufe, Funktionszeiger, Tail-Calls zwischen Modulen, Einsprünge mitten
+  in Funktionen und dsd-Labels.
 
 Der Harness wird mit UBSan gebaut, undefiniertes Verhalten im erzeugten Code bricht den Test also ab.
 
@@ -97,8 +150,6 @@ halten Wortzugriffe deshalb ausgerichtet.
 
 ## Noch offen
 
-- Overlays: Aufrufe in Overlays über `relocs.txt` auflösen, mehrdeutige Ziele zur Laufzeit verteilen.
-- Sprünge in die Mitte fremder Funktionen (zusätzliche Einsprungpunkte).
 - Die CodeWarrior-Switch-Form in Thumb gezielt erkennen statt als „unaufgelöst“ zu behandeln.
 - `LDM`/`STM` mit User-Bank und Ausnahme-Rücksprünge kommen nur im System-Code vor und werden mit der
   Runtime umgesetzt.
