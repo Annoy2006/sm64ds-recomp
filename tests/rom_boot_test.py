@@ -92,7 +92,8 @@ def expected(first_run):
     ]
 
 
-def build(work):
+def assemble(work):
+    """Assembles the stand-in game: writes work/game.bin and work/symbols.txt (dsd format), returns the binary."""
     src = ROOT / "tests/asm/rom/game.s"
     obj, elf, binary = work / "game.o", work / "game.elf", work / "game.bin"
     run(["clang", "--target=armv5te-none-eabi", "-c", str(src), "-o", str(obj)])
@@ -101,6 +102,12 @@ def build(work):
     lines = [f"{sym} kind:function({'thumb' if value & 1 else 'arm'},size={size:#x}) addr:{value & ~1:#010x}"
              for sym, value, size, typ, bind, _ in elf_symbols(elf) if typ == "FUNC" and bind == "GLOBAL"]
     (work / "symbols.txt").write_text("\n".join(lines) + "\n")
+    return binary.read_bytes()
+
+
+def build(work):
+    assemble(work)
+    binary = work / "game.bin"
     gen = work / "gen"
     for f in gen.glob("*.cpp") if gen.exists() else []:
         f.unlink()
@@ -114,9 +121,9 @@ def build(work):
     return game, binary.read_bytes()
 
 
-def start(game, rom, save, extract=None):
+def start(game, rom, save, extract=None, extra=()):
     args = [str(game), "--rom", str(rom), "--virtual", "--frames", "40", "--status", "0", "--save", str(save),
-            "--dump", f"{RESULTS:x}", "28"]
+            "--dump", f"{RESULTS:x}", "28", *extra]
     if extract:
         args += ["--extract", str(extract)]
     p = subprocess.run(args, capture_output=True, text=True, timeout=120)
@@ -173,6 +180,15 @@ def main():
     save.unlink(missing_ok=True)
     code, values, log = start(game, encrypted, save, extract)
     ok &= check("encrypted secure area", code, values, log, expected(True))
+
+    # A hard crash (a fault, a stack overflow) ends with exit code 3 and says where the game was.
+    for kind in ("segv", "stack"):
+        code, _, log = start(game, rom, save, extra=("--crash-test", kind))
+        good = code == 3 and "CRASH:" in log and "last functions entered" in log and "main:02000800" in log
+        if not good:
+            print(log)
+        print(f"crash report ({kind}): {'ok' if good else f'FAILED (exit {code})'}")
+        ok &= good
     sys.exit(0 if ok else 1)
 
 

@@ -1,11 +1,12 @@
 // SM64DS-Recomp: the program the user starts. It asks for the ROM (the user's own dump), extracts it with
 // dsd, checks whether the configuration of the SM64DS decompilation project fits this ROM (otherwise
-// dsd init creates one), recompiles all game code to C++ and writes a report.
+// dsd init creates one), recompiles all game code to C++, builds the game program with a C++ compiler
+// (on Windows the pinned llvm-mingw, downloaded once), starts it for a test run and writes a report.
 //
 // Everything derived from the ROM stays in the data folder next to the program.
 //
 //   SM64DS-Recomp [--rom FILE] [--choose-rom] [--data DIR] [--dsd FILE] [--decomp-config FILE]
-//                 [--extracted DIR] [--yes]
+//                 [--extracted DIR] [--cxx FILE] [--runtime DIR] [--game-seconds N] [--no-build] [--yes]
 
 #include <chrono>
 #include <ctime>
@@ -16,6 +17,7 @@
 #include <set>
 #include <sstream>
 
+#include "build_game.hpp"
 #include "config.hpp"
 #include "platform.hpp"
 #include "program.hpp"
@@ -27,11 +29,14 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.2";
+constexpr const char* kVersion = "0.3";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
-    std::optional<fs::path> rom, data, dsd, decomp_config, extracted;
+    std::optional<fs::path> rom, data, dsd, decomp_config, extracted, cxx, runtime;
+    std::optional<std::string> fetch_toolchain;  // test hook: only download and unpack llvm-mingw from this URL
+    double game_seconds = 20;
+    bool no_build = false;  // stop after the recompilation
     bool choose_rom = false;
     bool yes = false;  // no questions, no pause: for tests and scripts
 };
@@ -317,6 +322,49 @@ void recompile(Report& r, const fs::path& config, const fs::path& rom_config, co
     for (const std::string& n : notes) r.line("  " + n);
 }
 
+// Starts the game for a few seconds (no picture yet) and puts what it logged into the report.
+void test_run(Report& r, const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
+              const fs::path& data, const fs::path& logs, const std::string& game_code) {
+    r.title("Testlauf");
+    const fs::path log = logs / "game.log";
+    fs::remove(log);
+    fs::create_directories(data / "saves");
+    const int seconds = static_cast<int>(opt.game_seconds);
+    r.line("Starte das Spiel für " + std::to_string(seconds) + " Sekunden (noch ohne Bild und Ton) ...");
+    const int code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", data / "saves" / (game_code + ".sav"),
+                                       "--seconds", std::to_string(seconds), "--status", "2"},
+                                 log);
+    switch (code) {
+        case 0: r.line("Ergebnis: Das Spiel lief bis zum Zeitlimit ohne Fehler der Runtime."); break;
+        case 1: r.line("Ergebnis: Das Spiel hat etwas getan, das die Runtime noch nicht kann (Details unten)."); break;
+        case 2: r.line("Ergebnis: Das Spiel ließ sich nicht starten (Details unten)."); break;
+        case 3: r.line("Ergebnis: Das Spiel ist abgestürzt; wo, steht unten nach \"CRASH\"."); break;
+        default: {
+            const auto u = static_cast<uint32_t>(code);
+            const std::string what = u == 0xC0000005u ? " (Speicherzugriffsfehler)"
+                                     : u == 0xC00000FDu ? " (Stapelüberlauf)"
+                                     : u == 0xC0000409u ? " (Abbruch)"
+                                                        : "";
+            r.line("Ergebnis: Das Spiel ist abgestürzt (Code 0x" + hex(u, 8) + what + ").");
+            break;
+        }
+    }
+    // The whole log if short, otherwise its start and end (the report section is at the end).
+    std::istringstream in(read_text(log));
+    std::vector<std::string> lines;
+    for (std::string l; std::getline(in, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        lines.push_back(l);
+    }
+    r.line("Protokoll (" + rc::path_text(log) + "):");
+    const size_t head = 40, tail = 120;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines.size() > head + tail && i == head) r.line("  [... " + std::to_string(lines.size() - head - tail) + " Zeilen ...]");
+        if (lines.size() > head + tail && i >= head && i < lines.size() - tail) continue;
+        r.line("  " + lines[i]);
+    }
+}
+
 Options parse(const std::vector<std::string>& args) {
     Options o;
     for (size_t i = 1; i < args.size(); ++i) {
@@ -331,10 +379,16 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--dsd") o.dsd = value();
         else if (a == "--decomp-config") o.decomp_config = value();
         else if (a == "--extracted") o.extracted = value();
+        else if (a == "--cxx") o.cxx = value();
+        else if (a == "--runtime") o.runtime = value();
+        else if (a == "--game-seconds") o.game_seconds = std::atof(rc::path_text(value()).c_str());
+        else if (a == "--no-build") o.no_build = true;
+        else if (a == "--fetch-toolchain") o.fetch_toolchain = rc::path_text(value());
         else if (a == "--yes") o.yes = true;
         else if (a == "--help" || a == "-h") {
             std::cout << "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
-                         "              [--decomp-config DATEI] [--extracted ORDNER] [--yes]\n";
+                         "              [--decomp-config DATEI] [--extracted ORDNER] [--cxx DATEI]\n"
+                         "              [--runtime ORDNER] [--game-seconds N] [--no-build] [--yes]\n";
             std::exit(0);
         } else throw Failure("Unbekannte Option: " + a);
     }
@@ -361,6 +415,10 @@ int main(int argc, char** argv) {
         const fs::path dsd = opt.dsd.value_or(base / "tools" / "dsd");
 #endif
 
+        if (opt.fetch_toolchain) {
+            fetch_llvm_mingw([](const std::string& l) { std::cout << l << "\n"; }, base / "tools", *opt.fetch_toolchain);
+            return 0;
+        }
         report.line(std::string("SM64DS-Recomp ") + kVersion + " - " + now_text());
         report.line("Alles, was aus dem ROM entsteht, bleibt in " + rc::path_text(data) + ".");
 
@@ -379,11 +437,18 @@ int main(int argc, char** argv) {
 
         const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
         recompile(report, config, rom_config, data / "gen", base / "overrides.txt");
+        if (!opt.no_build) {
+            const Say say = [&](const std::string& s) { report.line(s); };
+            report.title("Spiel bauen");
+            const Toolchain tc = ensure_toolchain(say, base / "tools", opt.yes, opt.cxx);
+            const BuildResult built = build_game(say, tc, opt.runtime.value_or(base / "runtime"), data / "gen",
+                                                 data / "build", logs);
+            if (opt.game_seconds > 0) test_run(report, opt, built.exe, rom, extract, data, logs, info.game_code);
+        }
 
         report.title("Wie es weitergeht");
-        report.line("Der gesamte Spielcode ist jetzt als C++ übersetzt. Spielbar ist es noch nicht: Es fehlt die Runtime,");
-        report.line("die Grafik, Sound und Eingabe des DS nachbildet. Sie kommt in den nächsten Versionen; dann baut");
-        report.line("dieses Programm das Spiel aus dem erzeugten Code und startet es.");
+        report.line("Das Spiel startet jetzt aus dem übersetzten Code, aber noch ohne Bild, Ton und Eingabe: dieser");
+        report.line("Testlauf zeigt, wie weit es kommt. Grafik, Eingabe und Ton kommen in den nächsten Versionen.");
     } catch (const std::exception& e) {
         report.line("");
         report.line(std::string("FEHLER: ") + e.what());

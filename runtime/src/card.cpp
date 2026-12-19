@@ -117,12 +117,12 @@ void backup_flush() {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(backup.data()), static_cast<std::streamsize>(backup.size()));
         if (!f) {
-            log("card: cannot write the save file " + tmp.string());
+            log("card: cannot write the save file " + path_text(tmp));
             return;
         }
     }
     std::filesystem::rename(tmp, save_path, ec);
-    if (ec) log("card: cannot replace the save file " + save_path.string() + ": " + ec.message());
+    if (ec) log("card: cannot replace the save file " + path_text(save_path) + ": " + ec.message());
 }
 
 }  // namespace

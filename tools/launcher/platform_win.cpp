@@ -5,6 +5,8 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <vector>
+
 #include "platform.hpp"
 
 namespace fs = std::filesystem;
@@ -114,14 +116,31 @@ int run_process(const fs::path& exe, const std::vector<fs::path>& args, const fs
     std::wstring cmd = quote(exe.wstring());
     for (const fs::path& a : args) cmd += L" " + quote(a.wstring());
 
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = in;
-    si.hStdOutput = out;
-    si.hStdError = out;
+    // Only this child's own handles are inherited: the build starts several children at once from different
+    // threads, and each would otherwise also inherit the log handles opened for the others.
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = in;
+    si.StartupInfo.hStdOutput = out;
+    si.StartupInfo.hStdError = out;
+    HANDLE inherit[2] = {out, in};
+    const DWORD inherit_count = in != INVALID_HANDLE_VALUE ? 2 : 1;
+    SIZE_T attr_size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+    std::vector<unsigned char> attr_buf(attr_size);
+    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+    DWORD flags = 0;
+    if (InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size) &&
+        UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, inherit_count * sizeof(HANDLE),
+                                  nullptr, nullptr)) {
+        si.lpAttributeList = attrs;
+        flags = EXTENDED_STARTUPINFO_PRESENT;
+    }
     PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+    const BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags, nullptr, nullptr,
+                                   &si.StartupInfo, &pi);
+    if (si.lpAttributeList) DeleteProcThreadAttributeList(attrs);
     DWORD code = static_cast<DWORD>(-1);
     if (ok) {
         WaitForSingleObject(pi.hProcess, INFINITE);
@@ -132,6 +151,38 @@ int run_process(const fs::path& exe, const std::vector<fs::path>& args, const fs
     CloseHandle(out);
     if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
     return ok ? static_cast<int>(code) : -1;
+}
+
+int run_process_console(const fs::path& exe, const std::vector<fs::path>& args) {
+    std::wstring cmd = quote(exe.wstring());
+    for (const fs::path& a : args) cmd += L" " + quote(a.wstring());
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    DWORD code = static_cast<DWORD>(-1);
+    if (ok) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    return ok ? static_cast<int>(code) : -1;
+}
+
+fs::path find_program(const std::string& name) {
+    std::wstring dir(MAX_PATH, L'\0');
+    const UINT n = GetSystemDirectoryW(dir.data(), MAX_PATH);
+    dir.resize(n);
+    for (const fs::path& candidate : {fs::path(dir) / widen(name), fs::path(dir) / L"WindowsPowerShell" / L"v1.0" / widen(name)}) {
+        std::error_code ec;
+        if (fs::exists(candidate, ec)) return candidate;
+    }
+    return {};
+}
+
+bool confirm(const std::string& title, const std::string& text) {
+    return MessageBoxW(GetConsoleWindow(), widen(text).c_str(), widen(title).c_str(), MB_YESNO | MB_ICONQUESTION) == IDYES;
 }
 
 void open_text_file(const fs::path& path) {

@@ -91,6 +91,68 @@ ein **Marker**, der seine Koroutine benennt (0xFFFE0000 + 16 × Nummer):
 **Overrides:** `config/overrides.txt` ersetzt Funktionen des Spiels nach Namen (aus der Decomp-
 Konfiguration) oder Adresse durch Funktionen der Runtime; der Recompiler erzeugt dann nur einen Aufruf.
 
+## Start vom ROM
+
+`rom.cpp` lädt die `.nds`-Datei und stellt den Zustand her, den die Firmware beim Start hinterlässt
+(`firmware_boot`):
+
+- Header-Kopie bei 0x027FFE00, ARM9-Programm aus dem ROM an seine Ladeadresse. Es bleibt komprimiert,
+  wie die Firmware es lädt: der recompilierte Startcode des Spiels entpackt es selbst und kopiert ITCM
+  und DTCM. Danach stimmt der Speicher mit dem entpackten `arm9.bin` überein, aus dem der Code übersetzt ist.
+- Ist die Secure Area verschlüsselt (sie beginnt dann nicht mit 0xE7FFDEFF), kommen die ersten 0x800 Bytes
+  aus dem entschlüsselten `arm9.bin`, das dsd beim Entpacken geschrieben hat.
+- Systemwerte: Chip-ID der Karte (0x027FF800/0x027FFC00), Boot-Flag, Benutzereinstellungen der Firmware
+  bei 0x027FFC80 (Sprache Deutsch, Name, Touch-Kalibrierung), MAC-Adresse, Stack-Zeiger.
+- Danach springt der Host zum Einsprung des ARM9 (`Entry`, 0x02004800 bei SM64DS).
+
+## Kartenbus
+
+`card.cpp` bildet die Register 0x040001A0–0x040001BF und den Datenport 0x04100010 nach:
+
+- Befehl B7 liest 0x200 Bytes aus dem ROM (Adressen unter 0x8000 wie bei der echten Karte umgelenkt),
+  B8 liefert die Chip-ID. Das Wort steht nach jedem Lesen bereit; ist ein Card-DMA eingerichtet, läuft
+  er sofort durch. Am Ende kommt der Interrupt 19, wenn das Spiel ihn eingeschaltet hat.
+- Spielstand: Das Spiel fordert ihn über den ARM7 an (siehe unten). Die Datei (`data\saves\ASMP.sav`)
+  wird beim ersten Zugriff in der vom Spiel genannten Größe angelegt (leer = 0xFF) und nach jeder
+  Änderung über eine temporäre Datei ersetzt, damit ein Absturz sie nicht halb geschrieben zurücklässt.
+
+## ARM7-Ersatz
+
+Der ARM7 des DS wird nicht übersetzt, sondern in `arm7.cpp` nachgebildet: er antwortet auf die Nachrichten,
+die das Spiel über den FIFO schickt, so wie es der ARM7-Code des Nintendo-SDK tun würde.
+
+- Handshake von `PXI_InitFifo` (der ARM7 zählt von 7 herunter), Liste der bedienten Kanäle bei 0x027FFF8C.
+- Uhr (Datum und Uhrzeit des PCs), Touchscreen, Energieverwaltung, Mikrofon, NVRAM: Antworten im
+  SPI-Format des SDK; Touch und Mikrofon liefern vorerst „nicht berührt“ bzw. Stille.
+- Karte: Identifizieren, Lesen, Schreiben, Prüfen und Löschen des Spielstands.
+- Sound: Befehlslisten werden gezählt und quittiert (`finishCommandTag`), Alarme kommen im eingestellten
+  Takt; Ton gibt es noch nicht.
+- In jedem VBlank: Zähler bei 0x027FFC3C, Tasten X/Y und Klappe bei 0x027FFFA8.
+
+Unbekannte Anfragen werden protokolliert (je Kanal die ersten zwölf), damit der Testlauf zeigt, was fehlt.
+
+## Spiel-Host
+
+`game.cpp` (`run_game`) verbindet alles: ROM laden, Runtime zurücksetzen, Module des übersetzten Codes
+registrieren, Firmware-Start, Einsprung. Ein Ticker-Thread fordert im Paced-Modus alle 0,5 ms einen Poll an,
+damit Interrupts auch in langen Schleifen rechtzeitig ankommen. Zeit- und Bildlimit (`--seconds`,
+`--frames`) beenden den Lauf geordnet. Am Ende steht ein Bericht: Bilder, Interrupts je Quelle, Threads,
+ARM7-Nachrichten je Kanal, Kartenzugriffe, Register und die zuletzt betretenen Funktionen. Dafür setzt der
+Recompiler an den Anfang jeder Funktion `RECOMP_ENTER`, das Modul und Adresse in einen Ring von 64 Einträgen
+schreibt.
+
+Stürzt das Programm hart ab (Speicherzugriffsfehler, Stapelüberlauf), schreibt `crash.cpp` noch Art des
+Absturzes, Register und die letzten Funktionen nach stderr und beendet es mit Code 3. Dafür haben die
+Koroutinen-Stacks unter Linux eine Schutzseite (Windows-Fibers haben sie ohnehin), und das Spielprogramm
+bekommt unter Windows 16 MiB Stack für den ersten Thread statt 1 MiB.
+
+    SM64DS-Game --rom DATEI [--extract ORDNER] [--save DATEI] [--seconds N] [--frames N]
+                [--language N] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
+
+Das Starterprogramm baut dieses Programm auf dem PC des Nutzers (`tools/launcher/build_game.cpp`): unter
+Windows mit llvm-mingw, das es einmalig lädt und per SHA-256 prüft; die Objekte werden parallel übersetzt
+und über einen Schlüssel aus Quelltext, Headern, Flags und Compiler wiederverwendet.
+
 ## Tests
 
 - `build/runtime_tests`: Unit-Tests für Speicherkarte, VRAM-Zuordnung, Divider, Wurzel, Timer,
@@ -101,12 +163,15 @@ Konfiguration) oder Adresse durch Funktionen der Runtime; der Recompiler erzeugt
   ist ein kleines SDK-Thread-System: drei Threads (einer in Thumb), erst abwechselnd über
   `ARMSaveContext`/`ARMRestoreContext`, dann per Timer-Interrupt unterbrochen.
 - Die Differenztests (`tests/difftest.py`) laufen auf dem Speichersystem der Runtime.
+- `tests/rom_boot_test.py`: `tests/asm/rom/game.s` als kleines `.nds` mit SDK-artigem Start: Handshake, Uhr,
+  ROM-Lesen per CPU und per DMA, Spielstand schreiben und in einem zweiten Lauf wieder lesen, Sound-Listen
+  und Alarme, VBlank-Zähler, Firmware-Werte; einmal mit verschlüsselter Secure Area.
+- `tests/launcher_build_test.py`: das Starterprogramm baut dasselbe Spiel und startet es (zweiter Lauf
+  verwendet alles wieder); mit `MINGW_CXX` zusätzlich als Windows-Programm gebaut.
 
 ## Noch offen
 
-- **Start vom ROM:** ARM9-Programm aus dem `.nds` laden (komprimiert, wie die Firmware es lässt; der
-  recompilierte crt0 entpackt es selbst), Header-Kopie bei 0x027FFE00, Systemwerte der Firmware.
-- **Kartenbus:** ROM-Lesen (Befehl B7), Card-DMA, Speicherstand (EEPROM/Flash).
-- **ARM7:** Nachbildung der ARM7-Seite des FIFO-Protokolls (Handshake, Touchscreen, Uhr, Energie, Sound).
 - **Grafik:** 2D-Engines, 3D-Geometrie und -Renderer, SDL3-Fenster, Eingabe.
-- **Paced-Modus:** ein Ticker-Thread, der regelmäßig Polls anfordert.
+- **Sound:** SDAT/SSEQ-Wiedergabe nach den Befehlen des Spiels.
+- **Das echte Spiel:** was der Testlauf mit dem ROM zeigt (unbekannte Anfragen, fehlende Register,
+  die zwei unaufgelösten Sprünge im ITCM).

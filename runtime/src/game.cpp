@@ -65,8 +65,28 @@ void stop(const std::string& reason) {
     throw Fatal(reason);
 }
 
+// Test hook for the crash report: a real stack overflow on whatever stack the game runs on, or a fault.
+volatile int crash_depth_limit = 1 << 30;
+[[gnu::noinline]] int overflow_stack(int depth) {
+    volatile char frame[1024];
+    frame[0] = static_cast<char>(depth);
+    if (depth >= crash_depth_limit) return frame[0];
+    return overflow_stack(depth + 1) + frame[0];
+}
+
+void crash_test(const std::string& kind) {
+    log("crash test: " + kind);
+    if (kind == "stack") {
+        overflow_stack(0);
+    } else {
+        volatile uintptr_t bad = 16;  // an address no host process has mapped
+        *reinterpret_cast<volatile int*>(bad) = 0;
+    }
+}
+
 void on_poll(recomp::Cpu&) {
     if (run->stopping) return;  // already unwinding (another coroutine)
+    if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
     if (run->time_up.load(std::memory_order_relaxed))
         stop("time limit reached (" + std::to_string(static_cast<int>(run->options.seconds)) + " s)");
     if (run->options.max_frames && display.frames >= run->options.max_frames)

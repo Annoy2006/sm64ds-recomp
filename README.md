@@ -24,11 +24,14 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
   Register, Flags und Speicher müssen übereinstimmen. Ein Standardlauf hat rund 5.600 Fälle, alle identisch.
 - **Starterprogramm (`SM64DS-Recomp.exe`):** fragt per Dateidialog nach dem ROM, prüft den Header,
   entpackt mit dsd, vergleicht die Prüfsummen der Decomp-Konfiguration mit dem ROM (sonst `dsd init`),
-  recompiliert alles nach C++ und schreibt einen Bericht. Für Windows als ZIP-Paket mit dsd und Konfiguration.
+  recompiliert alles nach C++, baut daraus das Spielprogramm (unter Windows mit llvm-mingw, das es einmalig
+  lädt und per SHA-256 prüft), startet es für einen Testlauf und schreibt einen Bericht. Für Windows als
+  ZIP-Paket mit dsd, Konfiguration und dem Quelltext der Runtime.
 - **Runtime (Phase 2, Grundlage):** Speicherkarte mit VRAM-Bänken, I/O, Interrupts wie im BIOS, Timer, DMA,
-  Divider/Wurzel, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-Funktionen und die SDK-Threads auf Koroutinen.
-  Beschrieben in [docs/RUNTIME.md](docs/RUNTIME.md).
-- **Noch nicht:** Start vom ROM, Kartenbus, ARM7-Seite, Grafik und Sound. Deshalb ist das Spiel noch nicht
+  Divider/Wurzel, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-Funktionen und die SDK-Threads auf Koroutinen;
+  Start vom ROM wie nach der Firmware, Kartenbus mit Spielstand, ein Ersatz für die ARM7-Seite und der
+  Spiel-Host mit Bericht. Beschrieben in [docs/RUNTIME.md](docs/RUNTIME.md).
+- **Noch nicht:** Grafik, Eingabe und Sound. Das Spiel läuft im Testlauf unsichtbar und ist noch nicht
   spielbar.
 
 ## Bauen und testen
@@ -64,6 +67,10 @@ build/runtime_tests
 .venv/bin/python tests/runtime_asm_test.py
 ```
 
+```bash
+.venv/bin/python tests/rom_boot_test.py
+```
+
 Tests des Starterprogramms (brauchen dsd, das `tools/fetch_dsd.py` in einer festen Version nach
 `tools/bin/` lädt):
 
@@ -73,6 +80,13 @@ python3 tools/fetch_dsd.py
 
 ```bash
 .venv/bin/python tests/launcher_test.py
+```
+
+Das Starterprogramm baut ein Test-Spiel und startet es (mit `MINGW_CXX=<Pfad zu x86_64-w64-mingw32-clang++>`
+zusätzlich als Windows-Programm):
+
+```bash
+.venv/bin/python tests/launcher_build_test.py
 ```
 
 ## Windows-Paket bauen
@@ -91,22 +105,22 @@ python3 tools/package_kit.py
 |---|---|
 | `rom/` | dein ROM-Dump (`sm64ds.nds`), nur lokal |
 | `tools/recomp/` | der Recompiler (C++): ARM/Thumb-Maschinencode → C++ |
-| `tools/launcher/` | das Starterprogramm `SM64DS-Recomp.exe` (Dateidialog, dsd, Prüfung, Recompilation, Bericht) |
+| `tools/launcher/` | das Starterprogramm `SM64DS-Recomp.exe` (Dateidialog, dsd, Prüfung, Recompilation, Bauen, Testlauf, Bericht) |
 | `tools/package_kit.py`, `tools/fetch_dsd.py`, `cmake/` | Windows-Paket bauen (MinGW-w64), dsd laden |
-| `runtime/` | die Runtime (C++): Speicher, Interrupts, DMA, 2D/3D-Grafik, Sound, Eingabe; bisher die Schnittstelle `runtime/include/recomp/` und der Dispatcher `runtime/src/dispatch.cpp` |
-| `tests/` | Differenztests gegen Unicorn |
+| `runtime/` | die Runtime (C++): Schnittstelle zum erzeugten Code in `runtime/include/recomp/`, Hardware, Start vom ROM, ARM7-Ersatz und Spiel-Host in `runtime/src/` |
+| `tests/` | Differenztests gegen Unicorn, Tests der Runtime und des Starterprogramms |
 | `config/` | Funktionsgrenzen und Symbole für den Recompiler (lokal erzeugt bzw. geholt) |
 | `docs/` | Plan und Designnotizen |
 
 ## Pipeline
 
-Das Starterprogramm führt die ersten drei Schritte aus; der letzte kommt mit der Runtime.
+Das Starterprogramm führt alle Schritte aus und startet das Ergebnis für einen Testlauf.
 
 ```
 dein ROM ──dsd rom extract──> data/extract/   (ARM9, Overlays, ITCM/DTCM, Dateien)
          Prüfsummen ok? ja: Decomp-Konfiguration, nein: dsd init ──> data/config/arm9/
 extract + Konfiguration ──Recompiler──> data/gen/*.cpp   (eine C++-Funktion je Spielfunktion)
-data/gen/*.cpp + runtime/*.cpp ──Compiler──> das Spiel als natives Programm   (geplant)
+data/gen/*.cpp + runtime/src/*.cpp ──Compiler──> data/build/SM64DS-Game   (das Spiel als natives Programm)
 ```
 
 Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).
@@ -118,3 +132,7 @@ Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).
 - [sm64ds-decomp](https://github.com/tangOS-decomps/sm64ds-decomp): Decompilation von *Super Mario 64 DS*
   (MIT). Liefert dsd-Konfiguration mit Funktionsgrenzen und Namen.
 - [dsd](https://github.com/AetiasHax/ds-decomp): DS-Decomp-Toolkit zum Entpacken und Analysieren.
+- [pokediamond](https://github.com/pret/pokediamond): Decompilation mit dem Nintendo-SDK im Quelltext;
+  Referenz für die FIFO-Protokolle zwischen ARM9 und ARM7 (nur gelesen, nichts übernommen).
+- [llvm-mingw](https://github.com/mstorsjo/llvm-mingw): der Compiler, den das Starterprogramm unter
+  Windows lädt.

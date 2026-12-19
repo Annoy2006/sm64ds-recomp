@@ -80,7 +80,7 @@ void rom_set(std::vector<uint8_t> data) {
 
 void rom_load(const std::filesystem::path& path) {
     std::ifstream f(path, std::ios::binary);
-    if (!f) throw Fatal("cannot open the ROM file " + path.string());
+    if (!f) throw Fatal("cannot open the ROM file " + path_text(path));
     rom_set(std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {}));
 }
 

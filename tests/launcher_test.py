@@ -91,7 +91,8 @@ def write_hashes(config, binaries, wrong=()):
 
 
 def launcher(*args, expect):
-    p = subprocess.run([str(LAUNCHER), *map(str, args), "--yes"], capture_output=True, text=True)
+    p = subprocess.run([str(LAUNCHER), *map(str, args), "--yes", "--no-build"], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
     out = p.stdout + p.stderr
     if p.returncode != expect:
         print(out)

@@ -21,6 +21,7 @@ struct GameOptions {
     uint64_t max_frames = 0;     // stop after this many frames (0: no limit)
     double status_interval = 5;  // host seconds between status lines in the log (0: none)
     FirmwareSettings firmware;
+    std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3
 };
 
 // Exit codes of run_game.

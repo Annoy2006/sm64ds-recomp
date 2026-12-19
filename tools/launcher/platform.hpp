@@ -30,6 +30,16 @@ std::optional<std::filesystem::path> choose_file(const std::string& title, const
 int run_process(const std::filesystem::path& exe, const std::vector<std::filesystem::path>& args,
                 const std::filesystem::path& log);
 
+// Like run_process, with the output on the console (a download's progress bar).
+int run_process_console(const std::filesystem::path& exe, const std::vector<std::filesystem::path>& args);
+
+// A program of the system: on Windows from the system folder (curl.exe, tar.exe, PowerShell), elsewhere
+// from PATH. Empty if there is none.
+std::filesystem::path find_program(const std::string& name);
+
+// Asks a yes/no question (a message box on Windows, the console elsewhere).
+bool confirm(const std::string& title, const std::string& text);
+
 // Opens a text file in the system's editor (Windows), or does nothing.
 void open_text_file(const std::filesystem::path& path);
 

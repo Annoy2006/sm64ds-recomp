@@ -15,10 +15,16 @@ Was das Programm macht
    Funktionsnamen) zu deinem ROM passt. Wenn nicht, erzeugt es mit "dsd init" eine eigene
    (das dauert einige Minuten).
 5. Es übersetzt den gesamten Spielcode (Hauptprogramm, ITCM, DTCM, alle Overlays) nach C++.
-6. Es schreibt einen Bericht nach data\report.txt und öffnet ihn.
+6. Es baut daraus das Spielprogramm (data\build\SM64DS-Game.exe). Dafür lädt es beim ersten
+   Mal den freien C++-Compiler llvm-mingw von GitHub (181 MB, entpackt etwa 690 MB im Ordner
+   tools\). Vorher fragt es nach. Der Download wird anhand seiner SHA-256-Prüfsumme geprüft.
+   Das erste Bauen dauert einige Minuten; danach werden unveränderte Dateien wiederverwendet.
+7. Es startet das Spiel für einen Testlauf von 20 Sekunden, noch ohne Fenster.
+8. Es schreibt einen Bericht nach data\report.txt und öffnet ihn. Darin steht auch, wie weit
+   das Spiel im Testlauf gekommen ist.
 
-Was es noch nicht macht: das Spiel starten. Dafür fehlt noch die Runtime, die Grafik,
-Sound und Eingabe des DS nachbildet. Sie kommt in den nächsten Versionen.
+Was es noch nicht kann: Bild, Ton und Eingabe. Das Spiel läuft im Testlauf unsichtbar; der
+Bericht zeigt, wie weit es kommt. Grafik, Eingabe und Ton kommen in den nächsten Versionen.
 
 
 Benutzung
@@ -38,8 +44,10 @@ Deine Daten
 Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\extract\   das entpackte ROM
   data\gen\       der übersetzte Spielcode (C++)
+  data\build\     das gebaute Spielprogramm und seine Zwischendateien
+  data\saves\     Spielstände (z. B. ASMP.sav)
   data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
-  data\logs\      Protokolle von dsd
+  data\logs\      Protokolle von dsd, vom Bauen und vom Testlauf (game.log)
   data\report.txt der Bericht
 Diese Dateien stammen aus deinem Spiel: bitte nicht weitergeben.
 Den Ordner data\ kannst du jederzeit löschen; das Programm legt ihn neu an.
@@ -48,6 +56,9 @@ Den Ordner data\ kannst du jederzeit löschen; das Programm legt ihn neu an.
 Wenn etwas schiefgeht
 ---------------------
 - Der Bericht (data\report.txt) und die Protokolle in data\logs\ sagen, was passiert ist.
+- Der Download des Compilers braucht eine Internetverbindung zu github.com. Schlägt er fehl,
+  einfach das Programm noch einmal starten.
+- Das Bauen kann langsamer sein, während der Virenscanner die neuen Dateien prüft.
 - "Das ROM ist verschlüsselt": Manche Dumps enthalten die Secure Area verschlüsselt. Dann
   fragt das Programm nach dem ARM7-BIOS deiner eigenen Konsole (z. B. biosnds7.rom, mit
   GodMode9 oder einem DS-Dumper von deiner Konsole gesichert).
@@ -56,6 +67,7 @@ Wenn etwas schiefgeht
 Inhalt und Lizenzen
 -------------------
 SM64DS-Recomp.exe   dieses Projekt (Starterprogramm mit eingebautem Recompiler)
+runtime\            dieses Projekt: Quelltext der Runtime, aus dem das Spielprogramm gebaut wird
 tools\dsd.exe       dsd {DSD_VERSION} von Aetias, unverändert, MIT-Lizenz
                     https://github.com/AetiasHax/ds-decomp
                     licenses\dsd-LICENSE.txt
@@ -63,3 +75,8 @@ decomp\config\      Konfiguration des SM64DS-Decomp-Projekts (Stand {DECOMP_COMM
                     https://github.com/tangOS-decomps/sm64ds-decomp
                     licenses\sm64ds-decomp-LICENSE.txt
                     Enthält nur Adressen, Größen und Namen, keinen Spielcode.
+tools\{LLVM_MINGW}\
+                    wird erst beim ersten Bauen geladen: llvm-mingw von Martin Storsjö,
+                    https://github.com/mstorsjo/llvm-mingw (LLVM: Apache-2.0 mit LLVM-Ausnahme;
+                    mingw-w64: eigene freie Lizenzen; Lizenztexte im geladenen Ordner).
+                    Das gebaute Spielprogramm enthält Teile seiner Laufzeitbibliotheken.

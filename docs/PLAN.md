@@ -28,8 +28,8 @@
 - [x] `dsd` einrichten, ROM entpacken: das Starterprogramm (`tools/launcher`) bringt dsd mit und entpackt.
 - [x] Prüfen, ob die Decomp-Konfiguration zur EU-Version passt (fxhash-Prüfsummen in `config.yaml`), sonst
       eigene mit `dsd init` erzeugen. Macht das Starterprogramm; das Ergebnis steht im Bericht.
-- [ ] Falls die EU-Version abweicht: Namen aus der Decomp-Konfiguration übertragen (siehe `config/README.md`).
-- [ ] Starterprogramm: das Spiel mit mitgeliefertem Compiler bauen und starten (sobald es die Runtime gibt).
+- [x] EU-Version passt: alle 106 Module haben dieselbe Prüfsumme wie in der Decomp-Konfiguration (Bericht 0.2).
+- [x] Starterprogramm: das Spiel mit geladenem Compiler (llvm-mingw) bauen und für einen Testlauf starten.
 
 ### 1. Recompiler
 - [x] Konfiguration einlesen: `symbols.txt`.
@@ -48,10 +48,11 @@
 - [x] Speicherkarte: Main-RAM, ITCM, DTCM, I/O, VRAM-Bänke, Paletten, OAM (Seitentabellen).
 - [x] Interrupts wie im BIOS, Timer, DMA, Divider/Sqrt, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-HLE.
 - [x] Threads des Nintendo-SDK über Koroutinen; Overrides im Recompiler; `ldm`/`stm` mit `^`.
-- [ ] Boot-Zustand nach der Firmware nachbilden (ARM9 aus dem ROM, Header, Systemwerte), Einsprung bei `Entry`.
-- [ ] Kartenbus: ROM-Lesen, Card-DMA, Speicherstand.
-- [ ] ARM7-Seite des FIFO-Protokolls (Handshake, Touch, Uhr, Energie; Sound zunächst nur bestätigt).
-- [ ] Starterprogramm baut das Spiel (mitgelieferter Compiler) und startet es; Ticker-Thread im Paced-Modus.
+- [x] Boot-Zustand nach der Firmware nachbilden (ARM9 aus dem ROM, Header, Systemwerte), Einsprung bei `Entry`.
+- [x] Kartenbus: ROM-Lesen, Card-DMA, Speicherstand.
+- [x] ARM7-Seite des FIFO-Protokolls (Handshake, Touch, Uhr, Energie; Sound zunächst nur bestätigt).
+- [x] Starterprogramm baut das Spiel (geladener Compiler) und startet es; Ticker-Thread im Paced-Modus.
+- [ ] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht.
 - **Meilenstein:** Die Hauptschleife des Spiels läuft.
 
 ### 3. 2D und Eingabe
@@ -76,5 +77,4 @@
 
 ## Offene Fragen
 
-- Für welche Region ist die Konfiguration des Decomp-Projekts? Klären wir mit dem ROM.
 - Wie viel der ARM7-HLE reicht? Falls zu viel, `arm7.bin` später ebenfalls übersetzen.

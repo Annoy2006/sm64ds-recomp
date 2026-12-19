@@ -23,6 +23,7 @@ target_include_directories(recomp_headers INTERFACE runtime/include)
 add_library(recomp_runtime_core STATIC
   runtime/src/arm7.cpp
   runtime/src/card.cpp
+  runtime/src/crash.cpp
   runtime/src/coroutine_posix.cpp
   runtime/src/coroutine_win.cpp
   runtime/src/cpu.cpp
@@ -72,7 +73,10 @@ if(WIN32)
 else()
   set(LAUNCHER_PLATFORM tools/launcher/platform_posix.cpp)
 endif()
-add_executable(launcher tools/launcher/main.cpp tools/launcher/rom_info.cpp ${LAUNCHER_PLATFORM})
+add_executable(sha256_test tests/launcher/sha256_test.cpp tools/launcher/sha256.cpp)
+target_include_directories(sha256_test PRIVATE tools/launcher)
+add_executable(launcher tools/launcher/main.cpp tools/launcher/rom_info.cpp tools/launcher/build_game.cpp
+  tools/launcher/sha256.cpp ${LAUNCHER_PLATFORM})
 set_target_properties(launcher PROPERTIES OUTPUT_NAME SM64DS-Recomp)
 target_link_libraries(launcher PRIVATE recomp_lib)
 if(WIN32)
