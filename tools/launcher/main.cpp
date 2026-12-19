@@ -1,0 +1,396 @@
+// SM64DS-Recomp: the program the user starts. It asks for the ROM (the user's own dump), extracts it with
+// dsd, checks whether the configuration of the SM64DS decompilation project fits this ROM (otherwise
+// dsd init creates one), recompiles all game code to C++ and writes a report.
+//
+// Everything derived from the ROM stays in the data folder next to the program.
+//
+//   SM64DS-Recomp [--rom FILE] [--choose-rom] [--data DIR] [--dsd FILE] [--decomp-config FILE]
+//                 [--extracted DIR] [--yes]
+
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <set>
+#include <sstream>
+
+#include "config.hpp"
+#include "platform.hpp"
+#include "program.hpp"
+#include "rom_info.hpp"
+#include "yaml.hpp"
+
+namespace fs = std::filesystem;
+using namespace launcher;
+
+namespace {
+
+constexpr const char* kVersion = "0.1";
+constexpr const char* kStampName = ".sm64ds-recomp-source";
+
+struct Options {
+    std::optional<fs::path> rom, data, dsd, decomp_config, extracted;
+    bool choose_rom = false;
+    bool yes = false;  // no questions, no pause: for tests and scripts
+};
+
+struct Failure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Console output that also goes into the report.
+class Report {
+public:
+    void title(const std::string& s) {
+        line("");
+        line(s);
+        line(std::string(s.size(), '-'));
+    }
+    void line(const std::string& s) {
+        std::cout << s << "\n" << std::flush;
+        text_ += s + "\n";
+    }
+    void write(const fs::path& path) const {
+        std::ofstream out(path, std::ios::binary);
+        out << text_;
+    }
+
+private:
+    std::string text_;
+};
+
+std::string hex(uint64_t v, int width) {
+    std::ostringstream s;
+    s << std::hex << std::setw(width) << std::setfill('0') << v;
+    return s.str();
+}
+
+std::string upper_hex(uint64_t v, int width) {
+    std::string s = hex(v, width);
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string now_text() {
+    const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", std::localtime(&t));
+    return buf;
+}
+
+std::string read_text(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+// The last lines of a log file, to show what went wrong.
+std::string log_tail(const fs::path& log, size_t lines = 12) {
+    const std::string text = read_text(log);
+    size_t pos = text.size();
+    for (size_t n = 0; n <= lines && pos > 0;) {
+        pos = text.rfind('\n', pos - 1);
+        if (pos == std::string::npos) {
+            pos = 0;
+            break;
+        }
+        ++n;
+    }
+    return text.substr(pos);
+}
+
+bool ask(const Options& opt, const std::string& question, bool default_yes) {
+    if (opt.yes) return default_yes;
+    std::cout << question << (default_yes ? " [J/n] " : " [j/N] ") << std::flush;
+    std::string answer;
+    if (!std::getline(std::cin, answer) || answer.empty()) return default_yes;
+    return answer[0] == 'j' || answer[0] == 'J' || answer[0] == 'y' || answer[0] == 'Y';
+}
+
+// ---- Settings: the chosen ROM is remembered in data/settings.txt ------------------------------------
+
+std::map<std::string, std::string> load_settings(const fs::path& data) {
+    std::map<std::string, std::string> s;
+    std::istringstream in(read_text(data / "settings.txt"));
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) s[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return s;
+}
+
+void save_settings(const fs::path& data, const std::map<std::string, std::string>& s) {
+    std::ofstream out(data / "settings.txt", std::ios::binary);
+    for (const auto& [k, v] : s) out << k << "=" << v << "\n";
+}
+
+fs::path pick_rom(const Options& opt, const fs::path& data) {
+    if (opt.rom) return *opt.rom;
+    const auto settings = load_settings(data);
+    if (auto it = settings.find("rom"); it != settings.end() && !opt.choose_rom) {
+        const fs::path saved = path_from_utf8(it->second);
+        if (fs::exists(saved) && ask(opt, "Zuletzt gewähltes ROM: " + rc::path_text(saved) + "\nDieses verwenden?", true))
+            return saved;
+    }
+    std::cout << "Bitte wähle deinen Dump von Super Mario 64 DS (.nds) aus ...\n" << std::flush;
+    const auto chosen = choose_file("Super Mario 64 DS: eigenen ROM-Dump wählen", "DS-ROM", "*.nds");
+    if (!chosen) throw Failure("Kein ROM gewählt.");
+    return *chosen;
+}
+
+// ---- Steps -----------------------------------------------------------------------------------------
+
+void describe_rom(Report& r, const fs::path& rom, const RomInfo& info) {
+    r.title("ROM");
+    r.line("Datei:           " + rc::path_text(rom));
+    r.line("Titel:           " + info.title);
+    r.line("Spielcode:       " + info.game_code + " (" + info.region() + "), Revision " + std::to_string(info.revision));
+    r.line("Größe:           " + std::to_string(info.size) + " Bytes");
+    r.line("CRC32:           " + upper_hex(info.crc32, 8));
+    r.line(std::string("Header-Prüfsumme: ") + (info.header_ok() ? "ok" : "FALSCH (gespeichert " +
+                                                     upper_hex(info.header_crc, 4) + ", berechnet " +
+                                                     upper_hex(info.header_crc_computed, 4) + ")"));
+    if (!info.header_ok()) r.line("WARNUNG: Der Header ist beschädigt. Ist der Dump vollständig?");
+    if (!info.is_sm64ds())
+        throw Failure("Das ist kein Super Mario 64 DS (Spielcode " + info.game_code + "). Bitte wähle den richtigen Dump.");
+    if (info.game_code != "ASMP")
+        r.line("Hinweis: Das ist nicht die EU-Version. Das Projekt ist für die EU-Version gedacht, der Rest läuft aber "
+               "genauso.");
+}
+
+void extract_rom(Report& r, const Options& opt, const fs::path& dsd, const fs::path& rom, const RomInfo& info,
+                 const fs::path& extract, const fs::path& logs) {
+    r.title("Entpacken");
+    const std::string stamp = std::to_string(info.size) + " " + upper_hex(info.crc32, 8);
+    if (fs::exists(extract / "config.yaml") && read_text(extract / kStampName) == stamp) {
+        r.line("Schon entpackt (" + rc::path_text(extract) + ").");
+        return;
+    }
+    if (!fs::exists(dsd)) throw Failure("dsd fehlt: " + rc::path_text(dsd) + ". Bitte das ganze Paket entpacken.");
+    fs::remove_all(extract);
+    const fs::path log = logs / "dsd-extract.log";
+    fs::remove(log);
+    std::cout << "Entpacke das ROM mit dsd ...\n" << std::flush;
+    std::vector<fs::path> args{"rom", "extract", "-r", rom, "-o", extract};
+    int code = run_process(dsd, args, log);
+    if (code != 0 && read_text(log).find("ARM7 BIOS") != std::string::npos) {
+        r.line("Das ROM ist verschlüsselt (Secure Area). Zum Entschlüsseln braucht dsd das ARM7-BIOS deiner Konsole.");
+        const auto bios = opt.yes ? std::nullopt
+                                  : choose_file("ARM7-BIOS deiner eigenen Konsole wählen (biosnds7.rom)", "BIOS", "*.*");
+        if (!bios) throw Failure("Ohne ARM7-BIOS lässt sich dieses ROM nicht entpacken.");
+        fs::remove_all(extract);
+        args.insert(args.end(), {"-7", *bios});
+        code = run_process(dsd, args, log);
+    }
+    if (code != 0)
+        throw Failure("dsd konnte das ROM nicht entpacken (Code " + std::to_string(code) + "). Ende des Protokolls " +
+                      rc::path_text(log) + ":\n" + log_tail(log));
+    if (!fs::exists(extract / "config.yaml")) throw Failure("dsd hat kein config.yaml geschrieben, siehe " + rc::path_text(log));
+    std::ofstream(extract / kStampName, std::ios::binary) << stamp;
+    r.line("Entpackt nach " + rc::path_text(extract) + ".");
+}
+
+// Compares the module hashes of a dsd config with the extracted ROM. Returns true if all match.
+bool config_matches(Report& r, const fs::path& config, const fs::path& rom_config) {
+    std::map<std::string, std::string> expected;
+    const rc::YamlNode cfg = rc::load_yaml(config);
+    auto take = [&](const rc::YamlNode& m) { expected[m.at("name").str()] = m.at("hash").str(); };
+    take(cfg.at("main_module"));
+    for (const char* key : {"autoloads", "overlays"})
+        if (const rc::YamlNode* list = cfg.find(key); list && !list->is_null())
+            for (const rc::YamlNode& m : list->list) take(m);
+
+    std::vector<rc::ModuleSpec> specs;
+    try {
+        specs = rc::read_dsd_project(config, rom_config);
+    } catch (const std::exception& e) {
+        r.line("Die Module der Konfiguration passen nicht zum ROM: " + std::string(e.what()));
+        return false;
+    }
+    size_t ok = 0;
+    std::vector<std::string> differing;
+    for (const rc::ModuleSpec& s : specs) {
+        const std::string actual = fs::exists(s.binary) ? hex(fxhash64(rc::read_file(s.binary)), 16) : "fehlt";
+        if (actual == expected[s.name]) ++ok;
+        else differing.push_back(s.name);
+    }
+    r.line("Module mit gleicher Prüfsumme: " + std::to_string(ok) + " von " + std::to_string(specs.size()));
+    if (!differing.empty()) {
+        std::string list;
+        for (size_t i = 0; i < differing.size() && i < 12; ++i) list += (i ? ", " : "") + differing[i];
+        if (differing.size() > 12) list += ", ...";
+        r.line("Abweichend: " + list);
+    }
+    return differing.empty();
+}
+
+fs::path choose_config(Report& r, const Options& opt, const fs::path& base, const fs::path& dsd,
+                       const fs::path& rom_config, const fs::path& data, const fs::path& logs) {
+    r.title("Konfiguration (Funktionsgrenzen und Namen)");
+    const fs::path decomp = opt.decomp_config.value_or(base / "decomp/config/arm9/config.yaml");
+    if (fs::exists(decomp)) {
+        r.line("Prüfe die Konfiguration des SM64DS-Decomp-Projekts gegen dein ROM ...");
+        if (config_matches(r, decomp, rom_config)) {
+            r.line("Ergebnis: Sie passt zu deinem ROM. Die Funktionsnamen des Decomp-Projekts werden übernommen.");
+            return decomp;
+        }
+        r.line("Ergebnis: Sie passt nicht zu deinem ROM (andere Version).");
+    } else {
+        r.line("Keine Decomp-Konfiguration gefunden (" + rc::path_text(decomp) + ").");
+    }
+
+    const fs::path own = data / "config" / "arm9" / "config.yaml";
+    if (fs::exists(own) && config_matches(r, own, rom_config)) {
+        r.line("Verwende die früher mit dsd init erzeugte Konfiguration.");
+        return own;
+    }
+    r.line("Erzeuge eine eigene Konfiguration mit dsd init (das dauert einige Minuten) ...");
+    fs::remove_all(data / "config");
+    const fs::path log = logs / "dsd-init.log";
+    fs::remove(log);
+    const int code = run_process(dsd, {"init", "-r", rom_config, "-o", data / "config", "-b", data / "build"}, log);
+    if (code != 0 || !fs::exists(own))
+        throw Failure("dsd init ist fehlgeschlagen (Code " + std::to_string(code) + "). Ende des Protokolls " +
+                      rc::path_text(log) + ":\n" + log_tail(log));
+    r.line("Eigene Konfiguration erzeugt: " + rc::path_text(own));
+    return own;
+}
+
+void recompile(Report& r, const fs::path& config, const fs::path& rom_config, const fs::path& gen) {
+    r.title("Recompilation");
+    rc::Program program;
+    for (const rc::ModuleSpec& spec : rc::read_dsd_project(config, rom_config))
+        program.modules.push_back(rc::load_module(spec));
+    std::cout << program.modules.size() << " Module geladen, suche Einsprünge mitten in Funktionen ...\n" << std::flush;
+    const size_t extra = rc::find_extra_entries(program);
+
+    fs::create_directories(gen);
+    std::vector<std::string> files;
+    rc::EmitStats total;
+    std::vector<std::string> notes;
+    for (size_t i = 0; i < program.modules.size(); ++i) {
+        const rc::Module& m = program.modules[i];
+        const rc::EmitStats s = rc::emit_module(program, m, gen, 200, files);
+        total.functions += s.functions;
+        total.instructions += s.instructions;
+        total.unresolved_tables += s.unresolved_tables;
+        total.undefined += s.undefined;
+        total.dynamic_calls += s.dynamic_calls;
+        total.failed += s.failed;
+        for (const std::string& e : s.errors) notes.push_back(m.name + ": nicht übersetzt: " + e);
+        if (s.unresolved_tables || s.undefined)
+            notes.push_back(m.name + ": " + std::to_string(s.unresolved_tables) + " unaufgelöste berechnete Sprünge, " +
+                            std::to_string(s.undefined) + " nicht übersetzbare Befehle");
+        std::cout << "\r  " << (i + 1) << "/" << program.modules.size() << " " << m.name << "          " << std::flush;
+    }
+    std::cout << "\n";
+    rc::emit_program_files(program, gen, files);
+
+    // Files of an earlier run that no longer belong to the output.
+    const std::set<std::string> current(files.begin(), files.end());
+    for (const fs::directory_entry& e : fs::directory_iterator(gen))
+        if (e.path().extension() == ".cpp" && !current.count(rc::path_text(e.path().filename()))) fs::remove(e.path());
+
+    r.line("Module:                          " + std::to_string(program.modules.size()));
+    r.line("Funktionen:                      " + std::to_string(total.functions));
+    r.line("Zusätzliche Einsprünge:          " + std::to_string(extra));
+    r.line("Übersetzte Befehle:              " + std::to_string(total.instructions));
+    r.line("Unaufgelöste berechnete Sprünge: " + std::to_string(total.unresolved_tables));
+    r.line("Nicht übersetzbare Befehle:      " + std::to_string(total.undefined));
+    r.line("Aufrufe an unbekannte Adressen:  " + std::to_string(total.dynamic_calls));
+    r.line("Nicht übersetzte Funktionen:     " + std::to_string(total.failed));
+    r.line("Erzeugte C++-Dateien:            " + std::to_string(files.size()) + " in " + rc::path_text(gen));
+    for (const std::string& n : notes) r.line("  " + n);
+}
+
+Options parse(const std::vector<std::string>& args) {
+    Options o;
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto value = [&]() -> fs::path {
+            if (i + 1 >= args.size()) throw Failure("Wert fehlt für " + a);
+            return path_from_utf8(args[++i]);
+        };
+        if (a == "--rom") o.rom = value();
+        else if (a == "--choose-rom") o.choose_rom = true;
+        else if (a == "--data") o.data = value();
+        else if (a == "--dsd") o.dsd = value();
+        else if (a == "--decomp-config") o.decomp_config = value();
+        else if (a == "--extracted") o.extracted = value();
+        else if (a == "--yes") o.yes = true;
+        else if (a == "--help" || a == "-h") {
+            std::cout << "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
+                         "              [--decomp-config DATEI] [--extracted ORDNER] [--yes]\n";
+            std::exit(0);
+        } else throw Failure("Unbekannte Option: " + a);
+    }
+    return o;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    init_console();
+    Options opt;
+    Report report;
+    fs::path data;
+    int status = 0;
+    try {
+        opt = parse(utf8_args(argc, argv));
+        const fs::path base = executable_dir();
+        data = opt.data.value_or(base / "data");
+        const fs::path logs = data / "logs";
+        fs::create_directories(logs);
+#ifdef _WIN32
+        const fs::path dsd = opt.dsd.value_or(base / "tools" / "dsd.exe");
+#else
+        const fs::path dsd = opt.dsd.value_or(base / "tools" / "dsd");
+#endif
+
+        report.line(std::string("SM64DS-Recomp ") + kVersion + " - " + now_text());
+        report.line("Alles, was aus dem ROM entsteht, bleibt in " + rc::path_text(data) + ".");
+
+        const fs::path rom = pick_rom(opt, data);
+        const RomInfo info = read_rom_info(rom);
+        describe_rom(report, rom, info);
+        auto settings = load_settings(data);
+        const std::u8string rom_u8 = rom.u8string();
+        settings["rom"] = std::string(rom_u8.begin(), rom_u8.end());
+        save_settings(data, settings);
+
+        const fs::path extract = opt.extracted.value_or(data / "extract");
+        if (!opt.extracted) extract_rom(report, opt, dsd, rom, info, extract, logs);
+        const fs::path rom_config = extract / "config.yaml";
+        if (!fs::exists(rom_config)) throw Failure("Entpacktes ROM nicht gefunden: " + rc::path_text(rom_config));
+
+        const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
+        recompile(report, config, rom_config, data / "gen");
+
+        report.title("Wie es weitergeht");
+        report.line("Der gesamte Spielcode ist jetzt als C++ übersetzt. Spielbar ist es noch nicht: Es fehlt die Runtime,");
+        report.line("die Grafik, Sound und Eingabe des DS nachbildet. Sie kommt in den nächsten Versionen; dann baut");
+        report.line("dieses Programm das Spiel aus dem erzeugten Code und startet es.");
+    } catch (const std::exception& e) {
+        report.line("");
+        report.line(std::string("FEHLER: ") + e.what());
+        status = 1;
+    }
+
+    if (!data.empty() && fs::exists(data)) {
+        const fs::path path = data / "report.txt";
+        report.write(path);
+        std::cout << "\nBericht: " << rc::path_text(path) << "\n";
+        if (!opt.yes) open_text_file(path);
+    }
+    if (!opt.yes) {
+        std::cout << "Enter drücken zum Beenden." << std::flush;
+        std::string line;
+        std::getline(std::cin, line);
+    }
+    return status;
+}

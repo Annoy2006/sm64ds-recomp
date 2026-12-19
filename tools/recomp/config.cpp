@@ -41,13 +41,15 @@ bool split_kind(const std::string& kind, std::string& head, std::vector<std::str
     return true;
 }
 
-std::string path_join(const fs::path& dir, const std::string& rel) { return (dir / rel).lexically_normal().string(); }
+fs::path path_join(const fs::path& dir, const std::string& rel) {
+    return (dir / fs::path(std::u8string(rel.begin(), rel.end()))).lexically_normal();
+}
 
 }  // namespace
 
-SymbolFile read_dsd_symbols(const std::string& path, const std::string& module) {
+SymbolFile read_dsd_symbols(const fs::path& path, const std::string& module) {
     std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open " + path);
+    if (!in) throw std::runtime_error("cannot open " + path_text(path));
 
     SymbolFile out;
     std::string line;
@@ -61,7 +63,7 @@ SymbolFile read_dsd_symbols(const std::string& path, const std::string& module) 
             if (tok.rfind("kind:", 0) == 0) kind = tok.substr(5);
             else if (tok.rfind("addr:", 0) == 0) addr = tok.substr(5);
         }
-        const std::string context = path + ":" + std::to_string(line_no);
+        const std::string context = path_text(path) + ":" + std::to_string(line_no);
         std::string head;
         std::vector<std::string> options;
         if (!split_kind(kind, head, options)) throw std::runtime_error("bad kind in " + context);
@@ -96,9 +98,9 @@ SymbolFile read_dsd_symbols(const std::string& path, const std::string& module) 
     return out;
 }
 
-std::vector<Reloc> read_dsd_relocs(const std::string& path) {
+std::vector<Reloc> read_dsd_relocs(const fs::path& path) {
     std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open " + path);
+    if (!in) throw std::runtime_error("cannot open " + path_text(path));
     std::vector<Reloc> out;
     std::string line;
     int line_no = 0;
@@ -114,7 +116,9 @@ std::vector<Reloc> read_dsd_relocs(const std::string& path) {
             else if (tok.rfind("module:", 0) == 0) module = tok.substr(7);
         }
         if (from.empty() && to.empty() && module.empty()) continue;
-        const std::string context = path + ":" + std::to_string(line_no);
+        // A constant the linker fills in (e.g. link_time_const(ARM9_CTOR_START)): no target, not needed here.
+        if (r.kind.rfind("link_time_const", 0) == 0) continue;
+        const std::string context = path_text(path) + ":" + std::to_string(line_no);
         if (from.empty() || to.empty() || module.empty()) throw std::runtime_error("incomplete relocation in " + context);
         r.from = parse_number(from, context);
         r.to = parse_number(to, context);
@@ -138,13 +142,14 @@ std::vector<Reloc> read_dsd_relocs(const std::string& path) {
     return out;
 }
 
-std::vector<ModuleSpec> read_dsd_project(const std::string& config_path) {
-    const fs::path config_dir = fs::path(config_path).parent_path();
+std::vector<ModuleSpec> read_dsd_project(const fs::path& config_path, const fs::path& rom_config) {
+    const fs::path config_dir = config_path.parent_path();
     const YamlNode config = load_yaml(config_path);
 
     // ROM layout (ds-rom): binaries and load addresses.
-    const std::string rom_config_path = path_join(config_dir, config.at("rom_config").str());
-    const fs::path rom_dir = fs::path(rom_config_path).parent_path();
+    const fs::path rom_config_path =
+        rom_config.empty() ? path_join(config_dir, config.at("rom_config").str()) : rom_config;
+    const fs::path rom_dir = rom_config_path.parent_path();
     const YamlNode rom = load_yaml(rom_config_path);
 
     auto spec_from = [&](const YamlNode& m, ModuleKind kind) {
@@ -175,8 +180,8 @@ std::vector<ModuleSpec> read_dsd_project(const std::string& config_path) {
     }
 
     if (const YamlNode* overlays = config.find("overlays"); overlays && !overlays->is_null() && !overlays->list.empty()) {
-        const std::string table_path = path_join(rom_dir, rom.at("arm9_overlays").str());
-        const fs::path table_dir = fs::path(table_path).parent_path();
+        const fs::path table_path = path_join(rom_dir, rom.at("arm9_overlays").str());
+        const fs::path table_dir = table_path.parent_path();
         const YamlNode table = load_yaml(table_path);
         for (const YamlNode& o : overlays->list) {
             ModuleSpec s = spec_from(o, ModuleKind::Overlay);
@@ -189,7 +194,8 @@ std::vector<ModuleSpec> read_dsd_project(const std::string& config_path) {
                 found = true;
                 break;
             }
-            if (!found) throw std::runtime_error(table_path + ": no overlay with id " + std::to_string(s.overlay_id));
+            if (!found)
+                throw std::runtime_error(path_text(table_path) + ": no overlay with id " + std::to_string(s.overlay_id));
             out.push_back(s);
         }
     }
@@ -218,9 +224,9 @@ Module load_module(const ModuleSpec& spec) {
     return m;
 }
 
-std::vector<uint8_t> read_file(const std::string& path) {
+std::vector<uint8_t> read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + path);
+    if (!in) throw std::runtime_error("cannot open " + path_text(path));
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 

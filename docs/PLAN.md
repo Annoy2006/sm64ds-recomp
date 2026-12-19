@@ -25,9 +25,11 @@
 ## Phasen
 
 ### 0. Grundlagen
-- [ ] `dsd` einrichten, ROM entpacken (`extract/`).
-- [ ] Prüfen, ob die Decomp-Konfiguration zur EU-Version passt (Prüfsummen in `config.yaml`), sonst eigene
-      mit `dsd init` erzeugen und Namen übertragen (siehe `config/README.md`).
+- [x] `dsd` einrichten, ROM entpacken: das Starterprogramm (`tools/launcher`) bringt dsd mit und entpackt.
+- [x] Prüfen, ob die Decomp-Konfiguration zur EU-Version passt (fxhash-Prüfsummen in `config.yaml`), sonst
+      eigene mit `dsd init` erzeugen. Macht das Starterprogramm; das Ergebnis steht im Bericht.
+- [ ] Falls die EU-Version abweicht: Namen aus der Decomp-Konfiguration übertragen (siehe `config/README.md`).
+- [ ] Starterprogramm: das Spiel mit mitgeliefertem Compiler bauen und starten (sobald es die Runtime gibt).
 
 ### 1. Recompiler
 - [x] Konfiguration einlesen: `symbols.txt`.

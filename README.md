@@ -22,8 +22,10 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 - **Differenztests:** zufällige ARM- und Thumb-Befehlsfolgen, handgeschriebene Kontrollfluss-Tests und
   ein kleines Overlay-Projekt laufen recompiliert und im Emulator Unicorn (ARM926, ebenfalls ARMv5TE);
   Register, Flags und Speicher müssen übereinstimmen. Ein Standardlauf hat rund 5.600 Fälle, alle identisch.
-- **Noch nicht:** die Runtime für Hardware, Grafik und Sound, das Entpacken des ROMs mit dsd und das
-  Starterprogramm, das nach dem ROM fragt.
+- **Starterprogramm (`SM64DS-Recomp.exe`):** fragt per Dateidialog nach dem ROM, prüft den Header,
+  entpackt mit dsd, vergleicht die Prüfsummen der Decomp-Konfiguration mit dem ROM (sonst `dsd init`),
+  recompiliert alles nach C++ und schreibt einen Bericht. Für Windows als ZIP-Paket mit dsd und Konfiguration.
+- **Noch nicht:** die Runtime für Hardware, Grafik und Sound. Deshalb ist das Spiel noch nicht spielbar.
 
 ## Bauen und testen
 
@@ -48,24 +50,49 @@ python3 -m venv .venv && .venv/bin/pip install unicorn
 
 `tests/difftest.py --help` zeigt die Optionen (Seed, Anzahl der Funktionen und Fälle, einzelne Suites).
 
+Tests des Starterprogramms (brauchen dsd, das `tools/fetch_dsd.py` in einer festen Version nach
+`tools/bin/` lädt):
+
+```bash
+python3 tools/fetch_dsd.py
+```
+
+```bash
+.venv/bin/python tests/launcher_test.py
+```
+
+## Windows-Paket bauen
+
+Mit MinGW-w64 (z. B. unter Linux: Paket `g++-mingw-w64-x86-64-posix`). Das Skript baut
+`SM64DS-Recomp.exe`, lädt dsd und die Decomp-Konfiguration in festen Versionen und packt alles nach
+`dist/SM64DS-Recomp-<version>-windows.zip`:
+
+```bash
+python3 tools/package_kit.py
+```
+
 ## Aufbau
 
 | Ordner | Inhalt |
 |---|---|
 | `rom/` | dein ROM-Dump (`sm64ds.nds`), nur lokal |
 | `tools/recomp/` | der Recompiler (C++): ARM/Thumb-Maschinencode → C++ |
+| `tools/launcher/` | das Starterprogramm `SM64DS-Recomp.exe` (Dateidialog, dsd, Prüfung, Recompilation, Bericht) |
+| `tools/package_kit.py`, `tools/fetch_dsd.py`, `cmake/` | Windows-Paket bauen (MinGW-w64), dsd laden |
 | `runtime/` | die Runtime (C++): Speicher, Interrupts, DMA, 2D/3D-Grafik, Sound, Eingabe; bisher die Schnittstelle `runtime/include/recomp/` und der Dispatcher `runtime/src/dispatch.cpp` |
 | `tests/` | Differenztests gegen Unicorn |
 | `config/` | Funktionsgrenzen und Symbole für den Recompiler (lokal erzeugt bzw. geholt) |
 | `docs/` | Plan und Designnotizen |
 
-## Pipeline (geplant)
+## Pipeline
+
+Das Starterprogramm führt die ersten drei Schritte aus; der letzte kommt mit der Runtime.
 
 ```
-rom/sm64ds.nds ──dsd rom extract──> extract/        (ARM9, Overlays, ITCM/DTCM, Dateien)
-               ──dsd init/delink──> config/arm9/    (Funktionsgrenzen, ARM/Thumb, Relokationen)
-extract/ + config/ ──tools/recomp──> gen/*.cpp       (eine C++-Funktion je Spielfunktion)
-gen/*.cpp + runtime/*.cpp ──CMake──> sm64ds-recomp (natives Programm)
+dein ROM ──dsd rom extract──> data/extract/   (ARM9, Overlays, ITCM/DTCM, Dateien)
+         Prüfsummen ok? ja: Decomp-Konfiguration, nein: dsd init ──> data/config/arm9/
+extract + Konfiguration ──Recompiler──> data/gen/*.cpp   (eine C++-Funktion je Spielfunktion)
+data/gen/*.cpp + runtime/*.cpp ──Compiler──> das Spiel als natives Programm   (geplant)
 ```
 
 Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).

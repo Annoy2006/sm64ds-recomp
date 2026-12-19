@@ -30,7 +30,7 @@ void write_if_changed(const fs::path& path, const std::string& text) {
         }
     }
     std::ofstream out(path, std::ios::binary);
-    if (!out) throw std::runtime_error("cannot write " + path.string());
+    if (!out) throw std::runtime_error("cannot write " + path_text(path));
     out << text;
 }
 
@@ -109,7 +109,12 @@ size_t find_extra_entries(Program& program) {
         for (const FunctionKey& key : dirty) {
             Module& m = program.modules[key.first];
             Function& f = m.functions.at(key.second);
-            const FunctionAnalysis a = analyze(m, f);
+            FunctionAnalysis a;
+            try {
+                a = analyze(m, f);
+            } catch (const std::exception&) {
+                continue;  // reported when the function is emitted
+            }
             for (auto it = f.extra_entries.begin(); it != f.extra_entries.end();) {
                 if (a.has_code(*it)) {
                     ++it;
@@ -140,7 +145,7 @@ size_t find_extra_entries(Program& program) {
     return n;
 }
 
-EmitStats emit_module(const Program& program, const Module& m, const std::string& out_dir, size_t chunk,
+EmitStats emit_module(const Program& program, const Module& m, const fs::path& out_dir, size_t chunk,
                       std::vector<std::string>& files) {
     fs::create_directories(out_dir);
     EmitStats stats;
@@ -162,17 +167,32 @@ EmitStats emit_module(const Program& program, const Module& m, const std::string
     };
 
     for (const auto& [addr, func] : m.functions) {
-        const FunctionAnalysis analysis = analyze(m, func);
-        Emitter emitter(program, m, func, analysis);
-        const std::string code = emitter.emit_function();
+        FunctionAnalysis analysis;
+        std::string code;
+        std::set<std::string> referenced;
+        try {
+            analysis = analyze(m, func);
+            Emitter emitter(program, m, func, analysis);
+            code = emitter.emit_function();
+            referenced = emitter.referenced();
+        } catch (const std::exception& e) {
+            // One bad function must not stop the whole module: a stub that reports it when it runs.
+            ++stats.failed;
+            if (stats.errors.size() < 20) stats.errors.push_back(func.name + " (" + hex32(addr) + "): " + e.what());
+            analysis = {};
+            code = "// " + func.name + ": not translated: " + e.what() + "\n";
+            for (uint32_t e2 : entries_of(func))
+                code += "void " + entry_cname(m.name, e2) + "(recomp::Cpu& cpu) { recomp::undefined(cpu, " + hex32(e2) +
+                        ", 0u); }\n";
+        }
         ++stats.functions;
         stats.entries += 1 + func.extra_entries.size();
         stats.instructions += analysis.code.size();
         stats.unresolved_tables += analysis.unresolved ? 1 : 0;
-        stats.undefined += count(code, "recomp::undefined(");
+        if (!analysis.code.empty()) stats.undefined += count(code, "recomp::undefined(");  // not for stubs
         stats.dynamic_calls += count(code, "recomp::call(cpu, 0x") + count(code, "recomp::jump(cpu, 0x");
         for (uint32_t e : entries_of(func)) declared.insert(entry_cname(m.name, e));
-        declared.insert(emitter.referenced().begin(), emitter.referenced().end());
+        declared.insert(referenced.begin(), referenced.end());
         body += code + "\n";
         if (++in_chunk >= chunk) flush();
     }
@@ -204,7 +224,7 @@ EmitStats emit_module(const Program& program, const Module& m, const std::string
     return stats;
 }
 
-void emit_program_files(const Program& program, const std::string& out_dir, std::vector<std::string>& files) {
+void emit_program_files(const Program& program, const fs::path& out_dir, std::vector<std::string>& files) {
     std::string text = kHeader;
     for (const Module& m : program.modules) text += "extern const recomp::ModuleInfo recomp_module_" + m.name + ";\n";
     text += "\nextern const recomp::ModuleInfo* const recomp_modules[] = {\n";

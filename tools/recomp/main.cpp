@@ -1,7 +1,8 @@
 // recomp: translates the ARM9 code of a DS game into C++.
 //
-//   recomp --project config/arm9/config.yaml --out gen/
-//       every module of a dsd project: main binary, ITCM, DTCM and all overlays, with relocations
+//   recomp --project config/arm9/config.yaml [--rom-config extract/config.yaml] --out gen/
+//       every module of a dsd project: main binary, ITCM, DTCM and all overlays, with relocations;
+//       --rom-config replaces the config's rom_config path
 //
 //   recomp --module NAME --binary FILE --base ADDR --symbols FILE [--relocs FILE] --out DIR
 //       a single module (used by the tests)
@@ -18,7 +19,7 @@
 namespace {
 
 struct Options {
-    std::string project;
+    std::string project, rom_config;
     rc::ModuleSpec single;
     bool have_base = false;
     std::string out;
@@ -27,7 +28,7 @@ struct Options {
 
 [[noreturn]] void usage(const std::string& error) {
     std::cerr << "recomp: " << error << "\n"
-              << "usage: recomp --project CONFIG.yaml --out DIR [--chunk N]\n"
+              << "usage: recomp --project CONFIG.yaml [--rom-config FILE] --out DIR [--chunk N]\n"
               << "       recomp --module NAME --binary FILE --base ADDR --symbols FILE [--relocs FILE] --out DIR\n";
     std::exit(2);
 }
@@ -41,6 +42,7 @@ Options parse(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "--project") o.project = value();
+        else if (a == "--rom-config") o.rom_config = value();
         else if (a == "--module") o.single.name = value();
         else if (a == "--binary") o.single.binary = value();
         else if (a == "--symbols") o.single.symbols = value();
@@ -71,7 +73,7 @@ int main(int argc, char** argv) try {
     const Options opt = parse(argc, argv);
 
     const std::vector<rc::ModuleSpec> specs =
-        opt.project.empty() ? std::vector<rc::ModuleSpec>{opt.single} : rc::read_dsd_project(opt.project);
+        opt.project.empty() ? std::vector<rc::ModuleSpec>{opt.single} : rc::read_dsd_project(opt.project, opt.rom_config);
     rc::Program program;
     for (const rc::ModuleSpec& spec : specs) {
         check_name(spec.name);
@@ -91,6 +93,8 @@ int main(int argc, char** argv) try {
         total.unresolved_tables += s.unresolved_tables;
         total.undefined += s.undefined;
         total.dynamic_calls += s.dynamic_calls;
+        total.failed += s.failed;
+        for (const std::string& e : s.errors) std::cerr << "  not translated: " << m.name << ": " << e << "\n";
         if (program.modules.size() > 1 && (s.unresolved_tables || s.undefined))
             std::cout << "  " << m.name << ": " << s.unresolved_tables << " unresolved computed jumps, " << s.undefined
                       << " untranslatable instructions\n";
@@ -103,6 +107,7 @@ int main(int argc, char** argv) try {
     if (total.unresolved_tables) std::cout << ", " << total.unresolved_tables << " with unresolved computed jumps";
     if (total.undefined) std::cout << ", " << total.undefined << " untranslatable instructions";
     if (total.dynamic_calls) std::cout << ", " << total.dynamic_calls << " calls to unknown addresses";
+    if (total.failed) std::cout << ", " << total.failed << " functions NOT translated";
     std::cout << "\n";
     return 0;
 } catch (const std::exception& e) {

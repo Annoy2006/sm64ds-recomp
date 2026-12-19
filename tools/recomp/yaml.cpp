@@ -1,5 +1,7 @@
 #include "yaml.hpp"
 
+#include "common.hpp"
+
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -228,12 +230,12 @@ YamlNode parse_yaml(const std::string& text, const std::string& file) {
     return Parser(std::move(lines), file).parse();
 }
 
-YamlNode load_yaml(const std::string& path) {
+YamlNode load_yaml(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + path);
+    if (!in) throw std::runtime_error("cannot open " + path_text(path));
     std::stringstream ss;
     ss << in.rdbuf();
-    return parse_yaml(ss.str(), path);
+    return parse_yaml(ss.str(), path_text(path));
 }
 
 }  // namespace rc

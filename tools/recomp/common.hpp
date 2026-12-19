@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <set>
@@ -23,6 +24,13 @@ inline std::string hex8(uint32_t v) {  // 8 hex digits, no prefix: for names
     return buf;
 }
 inline std::string dec(uint32_t v) { return std::to_string(v); }
+
+// A path as UTF-8 text, for messages (std::filesystem::path::string() can throw on Windows for
+// characters outside the ANSI code page).
+inline std::string path_text(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
 
 struct Function {
     std::string name;   // symbol name from the config (may be a generated func_xxxxxxxx)

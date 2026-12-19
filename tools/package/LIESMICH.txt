@@ -1,0 +1,65 @@
+SM64DS-Recomp {VERSION}
+===================
+
+Ein privates Experiment: Super Mario 64 DS als natives PC-Programm, durch statische
+Recompilation. Dieses Paket enthält KEIN Spiel. Es arbeitet nur mit deinem eigenen Dump
+deiner eigenen Kartusche.
+
+
+Was das Programm macht
+----------------------
+1. Es fragt nach deinem Dump von Super Mario 64 DS (.nds).
+2. Es prüft den Dump: Spielcode, Region, Revision, Header-Prüfsumme.
+3. Es entpackt ihn mit dsd (tools\dsd.exe).
+4. Es prüft, ob die Konfiguration des SM64DS-Decomp-Projekts (Funktionsgrenzen und
+   Funktionsnamen) zu deinem ROM passt. Wenn nicht, erzeugt es mit "dsd init" eine eigene
+   (das dauert einige Minuten).
+5. Es übersetzt den gesamten Spielcode (Hauptprogramm, ITCM, DTCM, alle Overlays) nach C++.
+6. Es schreibt einen Bericht nach data\report.txt und öffnet ihn.
+
+Was es noch nicht macht: das Spiel starten. Dafür fehlt noch die Runtime, die Grafik,
+Sound und Eingabe des DS nachbildet. Sie kommt in den nächsten Versionen.
+
+
+Benutzung
+---------
+1. Die ZIP-Datei vollständig entpacken, z. B. nach Dokumente\SM64DS-Recomp.
+   Nicht nach "C:\Programme": Dort darf das Programm keine Dateien anlegen.
+2. SM64DS-Recomp.exe doppelklicken.
+   Windows SmartScreen kann "Der Computer wurde durch Windows geschützt" melden, weil das
+   Programm nicht signiert ist: "Weitere Informationen" und dann "Trotzdem ausführen".
+3. Im Dateidialog deinen Dump auswählen.
+4. Beim nächsten Start fragt das Programm, ob es denselben Dump wieder verwenden soll.
+   Einen anderen Dump wählst du mit:  SM64DS-Recomp.exe --choose-rom
+
+
+Deine Daten
+-----------
+Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
+  data\extract\   das entpackte ROM
+  data\gen\       der übersetzte Spielcode (C++)
+  data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
+  data\logs\      Protokolle von dsd
+  data\report.txt der Bericht
+Diese Dateien stammen aus deinem Spiel: bitte nicht weitergeben.
+Den Ordner data\ kannst du jederzeit löschen; das Programm legt ihn neu an.
+
+
+Wenn etwas schiefgeht
+---------------------
+- Der Bericht (data\report.txt) und die Protokolle in data\logs\ sagen, was passiert ist.
+- "Das ROM ist verschlüsselt": Manche Dumps enthalten die Secure Area verschlüsselt. Dann
+  fragt das Programm nach dem ARM7-BIOS deiner eigenen Konsole (z. B. biosnds7.rom, mit
+  GodMode9 oder einem DS-Dumper von deiner Konsole gesichert).
+
+
+Inhalt und Lizenzen
+-------------------
+SM64DS-Recomp.exe   dieses Projekt (Starterprogramm mit eingebautem Recompiler)
+tools\dsd.exe       dsd {DSD_VERSION} von Aetias, unverändert, MIT-Lizenz
+                    https://github.com/AetiasHax/ds-decomp
+                    licenses\dsd-LICENSE.txt
+decomp\config\      Konfiguration des SM64DS-Decomp-Projekts (Stand {DECOMP_COMMIT}), MIT-Lizenz
+                    https://github.com/tangOS-decomps/sm64ds-decomp
+                    licenses\sm64ds-decomp-LICENSE.txt
+                    Enthält nur Adressen, Größen und Namen, keinen Spielcode.

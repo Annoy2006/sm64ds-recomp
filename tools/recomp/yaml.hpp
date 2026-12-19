@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,6 @@ struct YamlNode {
 };
 
 YamlNode parse_yaml(const std::string& text, const std::string& file);
-YamlNode load_yaml(const std::string& path);
+YamlNode load_yaml(const std::filesystem::path& path);
 
 }  // namespace rc
