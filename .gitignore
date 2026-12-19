@@ -1,0 +1,24 @@
+# Alles, was aus dem ROM stammt, bleibt lokal und wird nie committet.
+/rom/*
+!/rom/README.md
+*.nds
+*.sav
+*.state
+
+# Vom ROM abgeleitete Dateien
+/extract/
+/gen/
+/build/
+/config/arm9/
+
+# Werkzeuge und Caches
+/tools/bin/
+__pycache__/
+*.pyc
+.venv/
+
+# Editor/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
