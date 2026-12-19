@@ -10,62 +10,18 @@
 #include "recomp/dispatch.hpp"
 #include "recomp/ops.hpp"
 #include "runtime.hpp"
+#include "fixtures.hpp"
 #include "test.hpp"
 
 using namespace recomp;
+using namespace fixtures;
 
 namespace {
-
-Cpu fresh() {
-    Cpu cpu;
-    ds::runtime_reset(cpu, ds::ClockMode::Virtual);
-    cpu.poll_pending = 0;
-    ds::sched.poll_quantum = 0;  // exact times in these tests
-    return cpu;
-}
 
 uint64_t read64(Cpu& cpu, uint32_t addr) { return read32(cpu, addr) | (uint64_t{read32(cpu, addr + 4)} << 32); }
 void write64(Cpu& cpu, uint32_t addr, uint64_t v) {
     write32(cpu, addr, static_cast<uint32_t>(v));
     write32(cpu, addr + 4, static_cast<uint32_t>(v >> 32));
-}
-
-// An IRQ handler in C++, registered with the dispatcher like recompiled code.
-struct HandlerLog {
-    int calls = 0;
-    uint32_t mode = 0, spsr = 0, lr = 0;
-} handler_log;
-
-constexpr uint32_t kHandlerAddr = 0x02001000;
-constexpr uint32_t kDtcm = 0x027E0000;
-
-void test_irq_handler(Cpu& cpu) {
-    ++handler_log.calls;
-    handler_log.mode = cpu.cpsr_ctrl;
-    handler_log.spsr = cpu.spsr;
-    handler_log.lr = cpu.r[14];
-    const uint32_t pending = read32(cpu, 0x04000210) & read32(cpu, 0x04000214);
-    write32(cpu, 0x04000214, pending);                                          // acknowledge
-    write32(cpu, kDtcm + 0x3FF8, read32(cpu, kDtcm + 0x3FF8) | pending);        // BIOS check flags
-    cpu.r[0] = cpu.r[1] = cpu.r[2] = cpu.r[3] = cpu.r[12] = 0xDEAD;             // allowed to clobber these
-}
-
-const FunctionEntry kEntries[] = {{kHandlerAddr, test_irq_handler, 0, 0}};
-const ModuleInfo kModule = {"test", ModuleKind::Main, -1, kHandlerAddr, 4, kEntries, 1};
-const ModuleInfo* const kModules[] = {&kModule};
-
-// System mode, interrupts on, DTCM at 0x027E0000 with the handler pointer and an IRQ stack.
-Cpu with_irq_handler() {
-    Cpu cpu = fresh();
-    handler_log = {};
-    register_modules(kModules, 1);
-    cp15_write(cpu, 0, 9, 1, 0, kDtcm | (5 << 1));
-    write32(cpu, kDtcm + 0x3FFC, kHandlerAddr);
-    ds::irq.r13[2] = kDtcm + 0x3F00;  // IRQ mode stack
-    cpu.cpsr_ctrl = 0x1F;
-    cpu.r[13] = 0x02100000;
-    write32(cpu, 0x04000208, 1);  // IME
-    return cpu;
 }
 
 }  // namespace

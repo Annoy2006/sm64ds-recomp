@@ -35,9 +35,14 @@ add_library(recomp_runtime_core STATIC
   runtime/src/timers.cpp)
 target_include_directories(recomp_runtime_core PUBLIC runtime/include PRIVATE runtime/src)
 
-add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/memory_test.cpp tests/runtime/hw_test.cpp)
+add_library(recomp_runtime STATIC runtime/src/bios.cpp)
+target_include_directories(recomp_runtime PRIVATE runtime/src)
+target_link_libraries(recomp_runtime PUBLIC recomp_runtime_core)
+
+add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp tests/runtime/memory_test.cpp
+  tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
-target_link_libraries(runtime_tests PRIVATE recomp_runtime_core)
+target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 
 # The recompiler: a library (also linked into the launcher) and a command-line tool.
 add_library(recomp_lib STATIC

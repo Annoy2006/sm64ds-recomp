@@ -4,19 +4,12 @@
 #include "memory.hpp"
 #include "recomp/ops.hpp"
 #include "runtime.hpp"
+#include "fixtures.hpp"
 #include "test.hpp"
 
 using namespace recomp;
 
-namespace {
-
-Cpu fresh() {
-    Cpu cpu;
-    ds::runtime_reset(cpu, ds::ClockMode::Virtual);
-    return cpu;
-}
-
-}  // namespace
+using fixtures::fresh;
 
 TEST(main_ram_mirrors) {
     Cpu cpu = fresh();
