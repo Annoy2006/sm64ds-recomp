@@ -1,5 +1,6 @@
 // The four ARM9 DMA channels (DMAxSAD/DAD/CNT) and the DMA fill registers. Transfers take no time.
 
+#include "card.hpp"
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -59,6 +60,7 @@ void dma_write_control(recomp::Cpu& cpu, int n, uint32_t value) {
     switch (start_of(value)) {
         case kDmaImmediate: run(cpu, n); break;
         case kDmaGxFifo: run(cpu, n); break;  // until there is a geometry engine: all at once
+        case kDmaCard: card_dma_armed(cpu); break;
         case kDmaDisplayStart:
         case kDmaMainDisplay:
         case kDmaGbaCart: log_once("DMA start mode not supported", (value >> 27) & 7); break;

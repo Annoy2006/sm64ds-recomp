@@ -21,17 +21,21 @@ target_include_directories(recomp_headers INTERFACE runtime/include)
 # The runtime: memory map, hardware, dispatcher. "core" leaves out the BIOS (recomp::swi), which the
 # differential test harness replaces with its own convention.
 add_library(recomp_runtime_core STATIC
+  runtime/src/arm7.cpp
+  runtime/src/card.cpp
   runtime/src/coroutine_posix.cpp
   runtime/src/coroutine_win.cpp
   runtime/src/cpu.cpp
   runtime/src/dispatch.cpp
   runtime/src/dma.cpp
+  runtime/src/game.cpp
   runtime/src/io.cpp
   runtime/src/irq.cpp
   runtime/src/log.cpp
   runtime/src/math.cpp
   runtime/src/memory.cpp
   runtime/src/pxi.cpp
+  runtime/src/rom.cpp
   runtime/src/runtime.cpp
   runtime/src/sched.cpp
   runtime/src/threads.cpp

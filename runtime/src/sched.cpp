@@ -5,11 +5,13 @@
 #include <chrono>
 #include <thread>
 
+#include "arm7.hpp"
 #include "hw.hpp"
 
 namespace ds {
 
 Scheduler sched;
+void (*poll_hook)(recomp::Cpu& cpu) = nullptr;
 Display display;
 Keypad keypad;
 
@@ -46,6 +48,7 @@ void run_event(recomp::Cpu& cpu, int e) {
         case kEventTimer1:
         case kEventTimer2:
         case kEventTimer3: timer_overflow_event(cpu, e - kEventTimer0); break;
+        case kEventArm7: arm7_event(cpu); break;
         default: break;
     }
 }
@@ -93,6 +96,7 @@ bool wait_for_interrupt(recomp::Cpu& cpu) {
         sched.now = std::max(sched.now, next);
         pace();
         sync(cpu);
+        if (poll_hook) poll_hook(cpu);
     }
     return true;
 }
@@ -117,6 +121,7 @@ void line_event(recomp::Cpu& cpu) {
         ++display.frames;
         if (display.dispstat & 0x0008) raise_irq(cpu, kIrqVBlank);
         dma_trigger(cpu, kDmaVBlank);
+        arm7_vblank(cpu);
         if (display.on_vblank) display.on_vblank();
     } else if (line == kLines - 1) {
         display.dispstat &= ~0x0001;  // VBlank flag clears in the last line

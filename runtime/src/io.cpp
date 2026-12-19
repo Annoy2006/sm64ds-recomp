@@ -5,6 +5,7 @@
 
 #include <array>
 
+#include "card.hpp"
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -30,7 +31,7 @@ void raw_write(uint32_t off, uint32_t value, uint32_t mask) {
 // Registers kept as written without a log message.
 bool plain(uint32_t off) {
     return off < 0x070 || (off >= 0x1000 && off < 0x1070) || off == 0x204 || off == 0x300 || off == 0x304 ||
-           (off >= 0x320 && off < 0x700) || (off >= 0x1A0 && off < 0x1C0);
+           (off >= 0x320 && off < 0x700);
 }
 
 uint64_t merge64(uint64_t old, bool high, uint32_t value, uint32_t mask) {
@@ -52,6 +53,7 @@ uint32_t read_word(recomp::Cpu& cpu, uint32_t addr) {
         }
     }
     if (off >= 0x0E0 && off < 0x0F0) return dma_fill[(off - 0x0E0) / 4];
+    if (off >= 0x1A0 && off < 0x1C0) return card_read_reg(off - 0x1A0);
     if (off >= 0x100 && off < 0x110) {
         timing_read(cpu);
         const int n = static_cast<int>((off - 0x100) / 4);
@@ -84,6 +86,7 @@ uint32_t read_word(recomp::Cpu& cpu, uint32_t addr) {
         case 0x2BC: return static_cast<uint32_t>(math.sqrt_param >> 32);
         case 0x600: return (1u << 25) | (1u << 26);  // GXSTAT: FIFO empty, geometry engine idle
         case 0x100000: return pxi_read_recv(cpu);
+        case 0x100010: return card_read_data(cpu);
         default: break;
     }
     if (off < kRawSize) {
@@ -117,6 +120,7 @@ void write_word(recomp::Cpu& cpu, uint32_t addr, uint32_t value, uint32_t mask) 
         return;
     }
     if (off >= 0x400 && off < 0x600) return;  // geometry commands: no 3D engine yet
+    if (off >= 0x1A0 && off < 0x1C0) return card_write_reg(cpu, off - 0x1A0, value, mask);
     switch (off) {
         case 0x004:
             if (mask & 0xFFFF) display.dispstat = static_cast<uint16_t>((display.dispstat & 0x0007) | (merge(display.dispstat, value, mask) & 0xFFB8));

@@ -1,0 +1,36 @@
+// Running the recompiled game: load the ROM, boot it like the firmware, run the ARM9 entry point with
+// the clock paced to the host (or virtual, for tests), and report what happened when it stops.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+#include "hw.hpp"
+#include "recomp/ops.hpp"
+#include "rom.hpp"
+
+namespace ds {
+
+struct GameOptions {
+    std::filesystem::path rom_path;
+    std::filesystem::path extract_dir;  // dsd's extracted ROM: the secure area if the dump's is encrypted
+    std::filesystem::path save_path;    // backup memory (empty: not kept)
+    ClockMode mode = ClockMode::Paced;
+    double seconds = 0;          // stop after this much host time (0: no limit)
+    uint64_t max_frames = 0;     // stop after this many frames (0: no limit)
+    double status_interval = 5;  // host seconds between status lines in the log (0: none)
+    FirmwareSettings firmware;
+};
+
+// Exit codes of run_game.
+constexpr int kGameStopped = 0;  // a limit (time, frames) was reached
+constexpr int kGameFailed = 1;   // the game hit something the runtime cannot do
+constexpr int kGameSetup = 2;    // no game ran (ROM missing, wrong ROM for the generated code, ...)
+
+int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleInfo* const* modules, size_t module_count);
+
+// What happened: frames, interrupts, threads, PXI, card, the last functions entered.
+std::string game_report(recomp::Cpu& cpu);
+
+}  // namespace ds

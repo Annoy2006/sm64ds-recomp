@@ -58,6 +58,7 @@ void cp15_write(Cpu& cpu, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2
 void poll(Cpu& cpu) {
     std::atomic_ref<uint32_t>(cpu.poll_pending).store(0, std::memory_order_relaxed);
     ds::advance(cpu, ds::sched.mode == ds::ClockMode::Virtual ? ds::sched.poll_quantum : 0);
+    if (ds::poll_hook) ds::poll_hook(cpu);
     ds::check_irq(cpu);
     // Virtual time only moves when code reaches the runtime: keep busy loops coming back.
     if (ds::sched.mode == ds::ClockMode::Virtual) ds::request_poll(cpu);

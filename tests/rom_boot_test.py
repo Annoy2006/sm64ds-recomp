@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Boot test with a synthetic ROM: tests/asm/rom/game.s is put into a small .nds file, recompiled, linked
+with the runtime and the game program (runtime/src/game_main.cpp) and started like the real game:
+firmware boot from the ROM file, the ARM9 entry point, the replaced ARM7. Its result words must match.
+It runs three times: twice with the same save file (the second run must read what the first one saved),
+and once from a ROM whose secure area is encrypted, with the decrypted copy from a dsd extract folder.
+
+    python3 tests/rom_boot_test.py
+"""
+
+import pathlib
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from difftest import BUILD, ROOT, elf_symbols, run  # noqa: E402
+
+WORK = BUILD / "rom-boot"
+BASE = 0x02000000
+ENTRY = 0x02000800
+RESULTS = 0x02200000
+ROM_SIZE = 0x20000
+DATA = 0x10000  # card test data in the ROM
+CHIP_ID = 0xC2  # Macronix, 1 MiB or less
+
+
+def pattern(i):
+    return (i * 7 + (i >> 8) * 3 + 0x5A) & 0xFF
+
+
+def make_rom(arm9, secure_area_override=None):
+    rom = bytearray(b"\xff" * ROM_SIZE)
+    header = bytearray(0x200)
+    header[0:12] = b"SYNTHTEST".ljust(12, b"\0")
+    header[0x0C:0x10] = b"TEST"
+    header[0x10:0x12] = b"01"
+    arm7_offset = 0x8000
+    struct.pack_into("<8I", header, 0x20, 0x4000, ENTRY, BASE, len(arm9), arm7_offset, 0x02380000, 0x02380000, 0x100)
+    struct.pack_into("<I", header, 0x80, ROM_SIZE)
+    rom[0:0x200] = header
+    rom[0x200:0x4000] = bytes(0x3E00)
+    rom[0x4000:0x4000 + len(arm9)] = arm9
+    if secure_area_override is not None:
+        rom[0x4000:0x4800] = secure_area_override
+    rom[arm7_offset:arm7_offset + 0x100] = bytes(range(256))
+    for i in range(0x1000):
+        rom[DATA + i] = pattern(i)
+    return bytes(rom)
+
+
+def word_sum(offset, count):
+    return sum(int.from_bytes(bytes(pattern(offset - DATA + 4 * k + b) for b in range(4)), "little")
+               for k in range(count)) & 0xFFFFFFFF
+
+
+def bcd_ok(v, lo, hi):
+    return (v & 0xF) <= 9 and (v >> 4) <= 9 and lo <= (v >> 4) * 10 + (v & 0xF) <= hi
+
+
+def expected(first_run):
+    alarm = 7 | ((2 | (0x55 << 8)) << 6)
+    return [
+        ("secure area ID", lambda v: v == 0xE7FFDEFF),
+        ("secure area marker", lambda v: v == 0x5EC0DE01),
+        ("game code in the header copy", lambda v: v == int.from_bytes(b"TEST", "little")),
+        ("PXI handshake rounds", lambda v: v == 7),
+        ("PXI tags the ARM7 serves", lambda v: v == 0x7FF8),
+        ("RTC reply", lambda v: v == 0x40005),
+        ("RTC date (BCD month and day)", lambda v: bcd_ok((v >> 8) & 0xFF, 1, 12) and bcd_ok((v >> 16) & 0xFF, 1, 31)),
+        ("card read by CPU: sum", lambda v: v == word_sum(DATA, 128)),
+        ("card read by CPU: words", lambda v: v == 128),
+        ("card read by DMA: sum", lambda v: v == word_sum(DATA + 0x200, 128)),
+        ("ROMCTRL after the transfer", lambda v: v & 0x80800000 == 0),
+        ("chip ID from the card", lambda v: v == CHIP_ID),
+        ("chip ID the firmware stored", lambda v: v == CHIP_ID),
+        ("CARD reply", lambda v: v == 0x2B),
+        ("CARD_REQ_INIT result", lambda v: v == 0),
+        ("save data before writing", (lambda v: v == 0xFFFFFFFF) if first_run else (lambda v: v == 0x11223344)),
+        ("save write result", lambda v: v == 0),
+        ("save data read back (first word)", lambda v: v == 0x11223344),
+        ("save data read back (last word)", lambda v: v == 0xDDEEFF00),
+        ("sound: finishCommandTag after one list", lambda v: v == 1),
+        ("sound: finishCommandTag after two lists", lambda v: v == 2),
+        ("sound: first alarm message", lambda v: v == alarm),
+        ("sound: third alarm message", lambda v: v == alarm),
+        ("VBlank counter step", lambda v: v == 1),
+        ("X/Y buttons", lambda v: v == 0x2C00),
+        ("language German, brightest backlight", lambda v: v == 0x33),
+        ("MAC address", lambda v: v == 0x45BF0900),
+        ("end marker", lambda v: v == 0x600DF00D),
+    ]
+
+
+def build(work):
+    src = ROOT / "tests/asm/rom/game.s"
+    obj, elf, binary = work / "game.o", work / "game.elf", work / "game.bin"
+    run(["clang", "--target=armv5te-none-eabi", "-c", str(src), "-o", str(obj)])
+    run(["ld.lld", f"-Ttext={BASE:#x}", "-e", "0", str(obj), "-o", str(elf)])
+    run(["llvm-objcopy", "-O", "binary", str(elf), str(binary)])
+    lines = [f"{sym} kind:function({'thumb' if value & 1 else 'arm'},size={size:#x}) addr:{value & ~1:#010x}"
+             for sym, value, size, typ, bind, _ in elf_symbols(elf) if typ == "FUNC" and bind == "GLOBAL"]
+    (work / "symbols.txt").write_text("\n".join(lines) + "\n")
+    gen = work / "gen"
+    for f in gen.glob("*.cpp") if gen.exists() else []:
+        f.unlink()
+    print(run([str(BUILD / "recomp"), "--module", "main", "--binary", str(binary), "--base", hex(BASE),
+               "--symbols", str(work / "symbols.txt"), "--out", str(gen)]).strip())
+    game = work / "game"
+    run(["clang++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined",
+         "-fsanitize-trap=undefined", "-I", str(ROOT / "runtime/include"), "-I", str(ROOT / "runtime/src"),
+         str(ROOT / "runtime/src/game_main.cpp"), *map(str, sorted(gen.glob("*.cpp"))),
+         str(BUILD / "librecomp_runtime.a"), str(BUILD / "librecomp_runtime_core.a"), "-o", str(game)])
+    return game, binary.read_bytes()
+
+
+def start(game, rom, save, extract=None):
+    args = [str(game), "--rom", str(rom), "--virtual", "--frames", "40", "--status", "0", "--save", str(save),
+            "--dump", f"{RESULTS:x}", "28"]
+    if extract:
+        args += ["--extract", str(extract)]
+    p = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    return p.returncode, [int(x, 16) for x in p.stdout.split()], p.stderr
+
+
+def check(name, returncode, values, log, checks):
+    failures = 0
+    if returncode != 0:
+        print(f"  FAIL exit code {returncode}")
+        failures += 1
+    for i, (what, ok) in enumerate(checks):
+        if i >= len(values):
+            print(f"  FAIL {what}: no value")
+            failures += 1
+            continue
+        good = ok(values[i])
+        failures += not good
+        print(f"  {'ok  ' if good else 'FAIL'} {what}: {values[i]:#x}")
+    if failures:
+        print(log)
+    print(f"{name}: {'ok' if failures == 0 else f'{failures} FAILED'}")
+    return failures == 0
+
+
+def main():
+    run(["cmake", "--build", str(BUILD), "--target", "recomp", "recomp_runtime"])
+    WORK.mkdir(parents=True, exist_ok=True)
+    game, arm9 = build(WORK)
+    rom = WORK / "test.nds"
+    rom.write_bytes(make_rom(arm9))
+    save = WORK / "saves" / "test.sav"
+    save.unlink(missing_ok=True)
+    ok = True
+
+    code, values, log = start(game, rom, save)
+    ok &= check("first run", code, values, log, expected(True))
+    data = save.read_bytes() if save.exists() else b""
+    want = bytearray(b"\xff" * 512)
+    want[0x10:0x20] = bytes.fromhex("44332211 88776655 ccbbaa99 00ffeedd".replace(" ", ""))
+    good = data == bytes(want)
+    print(f"  {'ok  ' if good else 'FAIL'} save file: {len(data)} bytes")
+    ok &= good
+
+    code, values, log = start(game, rom, save)
+    ok &= check("second run (same save file)", code, values, log, expected(False))
+
+    # Encrypted secure area: the dump has other bytes there; dsd's extract has the decrypted ones.
+    encrypted = WORK / "encrypted.nds"
+    encrypted.write_bytes(make_rom(arm9, bytes((i * 13 + 1) & 0xFF for i in range(0x800))))
+    extract = WORK / "extract"
+    (extract / "arm9").mkdir(parents=True, exist_ok=True)
+    (extract / "arm9" / "arm9.bin").write_bytes(arm9)
+    save.unlink(missing_ok=True)
+    code, values, log = start(game, encrypted, save, extract)
+    ok &= check("encrypted secure area", code, values, log, expected(True))
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

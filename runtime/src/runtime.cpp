@@ -1,5 +1,7 @@
 #include "runtime.hpp"
 
+#include "arm7.hpp"
+#include "card.hpp"
 #include "io.hpp"
 #include "memory.hpp"
 #include "pxi.hpp"
@@ -12,10 +14,12 @@ void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
     hw_reset(mode);
     io::reset();
     pxi_reset();
+    card_reset();
     cp15_reset();
     threads_reset();
     cpu = {};
     cpu.cpsr_ctrl = 0xDF;  // system mode, IRQs and FIQs off
+    arm7_reset(cpu);
     if (mode == ClockMode::Virtual) request_poll(cpu);
 }
 

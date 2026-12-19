@@ -1,6 +1,8 @@
 // Interrupt controller (IME/IE/IF), CPU modes with banked registers, CPSR/SPSR access and interrupt
 // entry as the ARM9 BIOS does it.
 
+#include <bit>
+
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -36,6 +38,7 @@ void set_flags(recomp::Cpu& cpu, uint32_t psr) {
 }
 
 void deliver(recomp::Cpu& cpu) {
+    ++irq.delivered;
     const uint32_t interrupted = recomp::read_cpsr(cpu);
     switch_mode(cpu, 0x12);
     cpu.spsr = interrupted;
@@ -75,6 +78,7 @@ void deliver(recomp::Cpu& cpu) {
 void irq_reset() { irq = {}; }
 
 void raise_irq(recomp::Cpu& cpu, uint32_t bits) {
+    for (uint32_t b = bits; b; b &= b - 1) ++irq.raised[std::countr_zero(b)];
     irq.if_ |= bits;
     if (irq.ie & bits) request_poll(cpu);
 }

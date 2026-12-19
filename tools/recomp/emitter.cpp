@@ -177,6 +177,7 @@ std::string Emitter::emit_function() {
     } else {
         out_ += "static void " + cname + "_body(recomp::Cpu& cpu, uint32_t entry) {\n";
     }
+    line(std::string("RECOMP_ENTER(\"") + module_.name + "\", " + (extra.empty() ? hex32(func_.addr) : "entry") + ");");
     line("[[maybe_unused]] uint32_t t0, t1, t2, t3, t4;");
     line("[[maybe_unused]] uint64_t u0;");
     if (!extra.empty()) {

@@ -252,7 +252,19 @@ inline uint32_t add_q(Cpu& cpu, uint32_t a, uint32_t b) {
 inline int32_t half_lo(uint32_t v) { return static_cast<int16_t>(v & 0xFFFF); }
 inline int32_t half_hi(uint32_t v) { return static_cast<int16_t>(v >> 16); }
 
+// ---- Trace -------------------------------------------------------------------------------------------
+// The last game functions entered (a ring), for the report when the game stops or fails: which code ran.
+struct TraceEntry {
+    const char* module;
+    uint32_t addr;
+};
+constexpr uint32_t kTraceSize = 64;
+inline TraceEntry trace_ring[kTraceSize];
+inline uint32_t trace_pos = 0;
+
 }  // namespace recomp
+
+#define RECOMP_ENTER(module_name, addr) (recomp::trace_ring[recomp::trace_pos++ % recomp::kTraceSize] = {module_name, addr})
 
 // poll_pending is also set from the runtime's timer thread, hence the atomic (relaxed: a plain load).
 #define RECOMP_POLL(cpu)                                                                                 \

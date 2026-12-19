@@ -27,7 +27,7 @@ enum class ClockMode {
     Paced,
 };
 
-enum Event { kEventLine, kEventHBlank, kEventTimer0, kEventTimer1, kEventTimer2, kEventTimer3, kEventCount };
+enum Event { kEventLine, kEventHBlank, kEventTimer0, kEventTimer1, kEventTimer2, kEventTimer3, kEventArm7, kEventCount };
 
 struct Scheduler {
     ClockMode mode = ClockMode::Virtual;
@@ -64,6 +64,8 @@ struct IrqState {
     // Banked r13, r14 and SPSR: index 0 user/system, 1 FIQ, 2 IRQ, 3 supervisor, 4 abort, 5 undefined.
     std::array<uint32_t, 6> r13{}, r14{}, spsr{};
     int depth = 0;  // IRQ handlers running
+    std::array<uint64_t, 32> raised{};  // per IF bit: how often it was requested
+    uint64_t delivered = 0;             // IRQ handler entries
 };
 extern IrqState irq;
 
@@ -132,6 +134,10 @@ struct Keypad {
     uint16_t keycnt = 0;
 };
 extern Keypad keypad;
+
+// Called at every poll and while waiting for an interrupt (the game host checks its limits there; it may
+// throw to stop the game).
+extern void (*poll_hook)(recomp::Cpu& cpu);
 
 // Requests a call of recomp::poll at the next poll point (an interrupt became pending, time must move).
 void request_poll(recomp::Cpu& cpu);
