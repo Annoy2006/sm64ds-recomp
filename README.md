@@ -25,7 +25,11 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 - **Starterprogramm (`SM64DS-Recomp.exe`):** fragt per Dateidialog nach dem ROM, prüft den Header,
   entpackt mit dsd, vergleicht die Prüfsummen der Decomp-Konfiguration mit dem ROM (sonst `dsd init`),
   recompiliert alles nach C++ und schreibt einen Bericht. Für Windows als ZIP-Paket mit dsd und Konfiguration.
-- **Noch nicht:** die Runtime für Hardware, Grafik und Sound. Deshalb ist das Spiel noch nicht spielbar.
+- **Runtime (Phase 2, Grundlage):** Speicherkarte mit VRAM-Bänken, I/O, Interrupts wie im BIOS, Timer, DMA,
+  Divider/Wurzel, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-Funktionen und die SDK-Threads auf Koroutinen.
+  Beschrieben in [docs/RUNTIME.md](docs/RUNTIME.md).
+- **Noch nicht:** Start vom ROM, Kartenbus, ARM7-Seite, Grafik und Sound. Deshalb ist das Spiel noch nicht
+  spielbar.
 
 ## Bauen und testen
 
@@ -41,7 +45,7 @@ cmake --build build
 ```
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install unicorn
+python3 -m venv .venv && .venv/bin/pip install unicorn ndspy
 ```
 
 ```bash
@@ -49,6 +53,16 @@ python3 -m venv .venv && .venv/bin/pip install unicorn
 ```
 
 `tests/difftest.py --help` zeigt die Optionen (Seed, Anzahl der Funktionen und Fälle, einzelne Suites).
+
+Tests der Runtime:
+
+```bash
+build/runtime_tests
+```
+
+```bash
+.venv/bin/python tests/runtime_asm_test.py
+```
 
 Tests des Starterprogramms (brauchen dsd, das `tools/fetch_dsd.py` in einer festen Version nach
 `tools/bin/` lädt):

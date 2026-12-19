@@ -135,6 +135,7 @@ void Emitter::exception_return(const std::string& target) {
 }
 
 void Emitter::undefined(uint32_t addr, uint32_t raw) {
+    untranslated_.emplace_back(addr, raw);
     line("recomp::undefined(cpu, " + hex32(addr) + ", " + hex32(raw) + ");");
 }
 
@@ -156,6 +157,15 @@ void Emitter::translate(const Insn& in) {
 std::string Emitter::emit_function() {
     out_.clear();
     const std::string cname = entry_cname(module_.name, func_.addr);
+    if (!func_.override_fn.empty()) {
+        referenced_.insert(func_.override_fn);
+        out_ += "// " + func_.name + ": replaced by the runtime (" + func_.override_fn + ")\n";
+        out_ += "void " + cname + "(recomp::Cpu& cpu) { " + func_.override_fn + "(cpu); }\n";
+        for (uint32_t e : func_.extra_entries)
+            out_ += "void " + entry_cname(module_.name, e) + "(recomp::Cpu& cpu) { recomp::undefined(cpu, " + hex32(e) +
+                    ", 0u); }\n";
+        return out_;
+    }
     std::vector<uint32_t> extra;  // extra entries that are code (the analysis made them labels)
     for (uint32_t e : func_.extra_entries)
         if (analysis_.labels.count(e)) extra.push_back(e);

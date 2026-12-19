@@ -263,3 +263,32 @@ thumb_func thumb_blx_reg        @ BLX register into ARM, MOV PC, LR return
     mov pc, lr
     .ltorg
     .size thumb_blx_reg, .-thumb_blx_reg
+
+@ User-bank LDM/STM (^) from IRQ mode, as the SDK's IRQ thread switch uses them: stores and loads r13/r14
+@ of the system bank while the IRQ bank is active. r8 points at data memory.
+    .arm
+    .p2align 2
+arm_func user_bank
+    push {r4-r7, lr}
+    mov r6, sp
+    mrs r4, cpsr
+    bic r0, r4, #0x1F
+    orr r0, r0, #0x92            @ IRQ mode, IRQs off
+    msr cpsr_c, r0
+    stmia r8, {r13, r14}^        @ system sp and lr
+    add r1, r8, #16
+    str r6, [r1]                 @ system sp again ...
+    add r2, r6, #0           
+    sub r3, r6, #0
+    mov r5, #0x55
+    str r5, [r1, #4]             @ ... and a new system lr: 0x55
+    ldmia r1, {r13, r14}^        @ into the system bank
+    nop
+    msr cpsr_c, r4               @ back to system mode
+    mov r0, lr                   @ 0x55
+    ldr r1, [r8]
+    ldr r2, [r8, #4]
+    sub r1, r1, r6               @ 0: the stored sp was the system sp
+    mov sp, r6
+    pop {r4-r7, pc}
+    .size user_bank, .-user_bank

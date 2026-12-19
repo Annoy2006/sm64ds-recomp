@@ -126,6 +126,9 @@ void swi(Cpu& cpu, uint32_t number);
 [[noreturn]] void undefined(Cpu& cpu, uint32_t addr, uint32_t instr);
 
 // ---- Status registers and CP15 -----------------------------------------------------------------------
+// r13/r14 of the user/system bank (LDM/STM with ^), whatever the current mode.
+uint32_t user_reg(Cpu& cpu, unsigned r);
+void set_user_reg(Cpu& cpu, unsigned r, uint32_t value);
 uint32_t read_cpsr(Cpu& cpu);
 void write_cpsr(Cpu& cpu, uint32_t value, uint32_t mask);
 uint32_t read_spsr(Cpu& cpu);

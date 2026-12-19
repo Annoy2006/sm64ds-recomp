@@ -224,6 +224,45 @@ Module load_module(const ModuleSpec& spec) {
     return m;
 }
 
+std::vector<Override> read_overrides(const fs::path& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot open " + path_text(path));
+    std::vector<Override> out;
+    std::string line;
+    int line_no = 0;
+    while (std::getline(in, line)) {
+        ++line_no;
+        if (const size_t hash = line.find('#'); hash != std::string::npos) line.erase(hash);
+        std::istringstream tokens(line);
+        std::string target, eq, replacement;
+        if (!(tokens >> target)) continue;
+        const size_t colon = target.find(':');
+        if (!(tokens >> eq >> replacement) || eq != "=" || colon == std::string::npos)
+            throw std::runtime_error(path_text(path) + ":" + std::to_string(line_no) + ": expected module:function = name");
+        out.push_back({target.substr(0, colon), target.substr(colon + 1), replacement});
+    }
+    return out;
+}
+
+std::vector<std::string> apply_overrides(Program& program, const std::vector<Override>& overrides) {
+    std::vector<std::string> missing;
+    for (const Override& o : overrides) {
+        bool found = false;
+        for (Module& m : program.modules) {
+            if (m.name != o.module) continue;
+            for (auto& [addr, f] : m.functions) {
+                const bool by_addr = o.function.rfind("0x", 0) == 0 && std::stoul(o.function, nullptr, 16) == addr;
+                if (by_addr || f.name == o.function) {
+                    f.override_fn = o.replacement;
+                    found = true;
+                }
+            }
+        }
+        if (!found) missing.push_back(o.module + ":" + o.function);
+    }
+    return missing;
+}
+
 std::vector<uint8_t> read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("cannot open " + path_text(path));

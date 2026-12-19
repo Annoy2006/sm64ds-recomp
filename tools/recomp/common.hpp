@@ -41,6 +41,8 @@ struct Function {
     // Addresses inside the function that other code jumps to directly (dsd labels, branches from other
     // functions). Each gets its own C++ entry function.
     std::set<uint32_t> extra_entries;
+    // Name of a runtime function (void name(recomp::Cpu&)) that replaces this one (see config/overrides.txt).
+    std::string override_fn;
 
     uint32_t end() const { return addr + size; }
     bool contains(uint32_t a) const { return a >= addr && a < end(); }

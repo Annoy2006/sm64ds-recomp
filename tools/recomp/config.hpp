@@ -46,4 +46,12 @@ Module load_module(const ModuleSpec& spec);
 
 std::vector<uint8_t> read_file(const std::filesystem::path& path);
 
+// config/overrides.txt: "module:symbol = runtime_function" or "module:0x02000000 = runtime_function".
+struct Override {
+    std::string module, function, replacement;
+};
+std::vector<Override> read_overrides(const std::filesystem::path& path);
+// Marks the functions; returns messages for overrides whose function was not found.
+std::vector<std::string> apply_overrides(Program& program, const std::vector<Override>& overrides);
+
 }  // namespace rc

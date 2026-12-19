@@ -1,0 +1,3 @@
+# The test's SDK context functions, replaced like the game's (config/overrides.txt).
+main:ARMSaveContext = hle_save_context
+main:ARMRestoreContext = hle_load_context

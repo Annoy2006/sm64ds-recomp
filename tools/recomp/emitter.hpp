@@ -4,6 +4,8 @@
 
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "analysis.hpp"
 #include "common.hpp"
@@ -20,6 +22,8 @@ public:
     std::string emit_function();
     // Entry functions of other code this function calls directly (need declarations).
     const std::set<std::string>& referenced() const { return referenced_; }
+    // Instructions emitted as recomp::undefined: address and instruction word.
+    const std::vector<std::pair<uint32_t, uint32_t>>& untranslated() const { return untranslated_; }
 
     // --- used by the translators ---
     void line(const std::string& s);
@@ -56,6 +60,7 @@ private:
     std::optional<std::string> direct_target(uint32_t from, uint32_t target);
 
     std::set<std::string> referenced_;
+    std::vector<std::pair<uint32_t, uint32_t>> untranslated_;
     std::string out_;
     int indent_ = 1;
     int cond_depth_ = 0;

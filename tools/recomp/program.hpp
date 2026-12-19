@@ -21,6 +21,7 @@ struct EmitStats {
     size_t dynamic_calls = 0;      // direct calls/branches to a constant address without a known entry
     size_t failed = 0;             // functions that could not be analysed; emitted as stubs
     std::vector<std::string> errors;  // the first few reasons
+    std::vector<std::string> untranslated;  // the first few untranslatable instructions: "function (address): word"
 };
 
 // Writes <module>_NNN.cpp (functions, `chunk` per file) and <module>_table.cpp (entry table and

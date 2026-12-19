@@ -5,6 +5,7 @@
 #include "log.hpp"
 #include "memory.hpp"
 #include "recomp/dispatch.hpp"
+#include "threads.hpp"
 
 namespace ds {
 
@@ -12,9 +13,6 @@ IrqState irq;
 
 namespace {
 
-// Return address the BIOS's IRQ entry leaves in the IRQ mode LR (interrupted instruction + 4). The
-// recompiled code continues where it was interrupted, so this only marks "no thread switch".
-constexpr uint32_t kResumeMarker = 0xFFFF0F00u;
 // Where the handler returns to: the BIOS code after its call.
 constexpr uint32_t kBiosIrqReturn = 0xFFFF0290u;
 
@@ -42,7 +40,9 @@ void deliver(recomp::Cpu& cpu) {
     switch_mode(cpu, 0x12);
     cpu.spsr = interrupted;
     cpu.cpsr_ctrl = (cpu.cpsr_ctrl & ~0xFFu) | 0x92;  // IRQ mode, ARM state, IRQs off
-    cpu.r[14] = kResumeMarker + 4;
+    // Return address (interrupted instruction + 4): the running thread's token. The recompiled code
+    // continues where it was interrupted; a different address after the handler means a thread switch.
+    cpu.r[14] = current_thread_token() + 4;
 
     // BIOS: stmfd sp!, {r0-r3, r12, lr}
     uint32_t sp = cpu.r[13] - 24;
@@ -67,7 +67,7 @@ void deliver(recomp::Cpu& cpu) {
     set_flags(cpu, psr);
     switch_mode(cpu, psr & 0x1F);
     cpu.cpsr_ctrl = psr & 0xFF;
-    if (resume != kResumeMarker) log_once("IRQ handler returned elsewhere (thread switch not handled)", resume);
+    if (resume != current_thread_token()) continue_at(cpu, resume | ((psr >> 5) & 1));  // the SDK switched threads
 }
 
 }  // namespace
@@ -116,6 +116,16 @@ void write_cpsr(Cpu& cpu, uint32_t value, uint32_t mask) {
 
 uint32_t read_spsr(Cpu& cpu) { return cpu.spsr; }
 
+uint32_t user_reg(Cpu& cpu, unsigned r) {
+    if (ds::bank_of(cpu.cpsr_ctrl) == 0) return cpu.r[r];
+    return r == 13 ? ds::irq.r13[0] : ds::irq.r14[0];
+}
+
+void set_user_reg(Cpu& cpu, unsigned r, uint32_t value) {
+    if (ds::bank_of(cpu.cpsr_ctrl) == 0) cpu.r[r] = value;
+    else (r == 13 ? ds::irq.r13[0] : ds::irq.r14[0]) = value;
+}
+
 void write_spsr(Cpu& cpu, uint32_t value, uint32_t mask) {
     if (ds::bank_of(cpu.cpsr_ctrl) == 0) return;  // user and system mode have no SPSR
     cpu.spsr = (cpu.spsr & ~mask) | (value & mask);
@@ -126,6 +136,7 @@ void exception_return(Cpu& cpu, uint32_t target) {
     ds::set_flags(cpu, psr);
     ds::switch_mode(cpu, psr & 0x1F);
     cpu.cpsr_ctrl = psr & 0xFF;
+    if (ds::is_thread_token(target)) return ds::continue_at(cpu, target);  // e.g. a recompiled OS_LoadContext
     jump(cpu, target | ((psr >> 5) & 1));
 }
 

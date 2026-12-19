@@ -175,6 +175,9 @@ EmitStats emit_module(const Program& program, const Module& m, const fs::path& o
             Emitter emitter(program, m, func, analysis);
             code = emitter.emit_function();
             referenced = emitter.referenced();
+            for (const auto& [ins_addr, raw] : emitter.untranslated())
+                if (stats.untranslated.size() < 20)
+                    stats.untranslated.push_back(func.name + " (" + hex32(ins_addr) + "): " + hex32(raw));
         } catch (const std::exception& e) {
             // One bad function must not stop the whole module: a stub that reports it when it runs.
             ++stats.failed;

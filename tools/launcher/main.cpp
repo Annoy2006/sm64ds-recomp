@@ -27,7 +27,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.1";
+constexpr const char* kVersion = "0.2";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -261,11 +261,19 @@ fs::path choose_config(Report& r, const Options& opt, const fs::path& base, cons
     return own;
 }
 
-void recompile(Report& r, const fs::path& config, const fs::path& rom_config, const fs::path& gen) {
+void recompile(Report& r, const fs::path& config, const fs::path& rom_config, const fs::path& gen,
+               const fs::path& overrides) {
     r.title("Recompilation");
     rc::Program program;
     for (const rc::ModuleSpec& spec : rc::read_dsd_project(config, rom_config))
         program.modules.push_back(rc::load_module(spec));
+    if (fs::exists(overrides)) {
+        const auto list = rc::read_overrides(overrides);
+        const auto missing = rc::apply_overrides(program, list);
+        r.line("Von der Runtime ersetzte Funktionen: " + std::to_string(list.size() - missing.size()) + " von " +
+               std::to_string(list.size()));
+        for (const std::string& m : missing) r.line("  nicht gefunden: " + m);
+    }
     std::cout << program.modules.size() << " Module geladen, suche Einsprünge mitten in Funktionen ...\n" << std::flush;
     const size_t extra = rc::find_extra_entries(program);
 
@@ -283,6 +291,7 @@ void recompile(Report& r, const fs::path& config, const fs::path& rom_config, co
         total.dynamic_calls += s.dynamic_calls;
         total.failed += s.failed;
         for (const std::string& e : s.errors) notes.push_back(m.name + ": nicht übersetzt: " + e);
+        for (const std::string& u : s.untranslated) notes.push_back(m.name + ": nicht übersetzbarer Befehl in " + u);
         if (s.unresolved_tables || s.undefined)
             notes.push_back(m.name + ": " + std::to_string(s.unresolved_tables) + " unaufgelöste berechnete Sprünge, " +
                             std::to_string(s.undefined) + " nicht übersetzbare Befehle");
@@ -369,7 +378,7 @@ int main(int argc, char** argv) {
         if (!fs::exists(rom_config)) throw Failure("Entpacktes ROM nicht gefunden: " + rc::path_text(rom_config));
 
         const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
-        recompile(report, config, rom_config, data / "gen");
+        recompile(report, config, rom_config, data / "gen", base / "overrides.txt");
 
         report.title("Wie es weitergeht");
         report.line("Der gesamte Spielcode ist jetzt als C++ übersetzt. Spielbar ist es noch nicht: Es fehlt die Runtime,");

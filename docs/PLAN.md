@@ -45,10 +45,13 @@
       [RECOMPILER.md](RECOMPILER.md).
 
 ### 2. Runtime-Grundlage
-- [ ] Speicherkarte: Main-RAM, ITCM, DTCM, I/O, VRAM, Paletten, OAM.
-- [ ] Boot-Zustand nach der Firmware nachbilden, Einsprung bei `Entry`.
-- [ ] Interrupts, Timer, DMA, Divider/Sqrt, BIOS-HLE.
-- [ ] Threads des Nintendo-SDK über Koroutinen.
+- [x] Speicherkarte: Main-RAM, ITCM, DTCM, I/O, VRAM-Bänke, Paletten, OAM (Seitentabellen).
+- [x] Interrupts wie im BIOS, Timer, DMA, Divider/Sqrt, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-HLE.
+- [x] Threads des Nintendo-SDK über Koroutinen; Overrides im Recompiler; `ldm`/`stm` mit `^`.
+- [ ] Boot-Zustand nach der Firmware nachbilden (ARM9 aus dem ROM, Header, Systemwerte), Einsprung bei `Entry`.
+- [ ] Kartenbus: ROM-Lesen, Card-DMA, Speicherstand.
+- [ ] ARM7-Seite des FIFO-Protokolls (Handshake, Touch, Uhr, Energie; Sound zunächst nur bestätigt).
+- [ ] Starterprogramm baut das Spiel (mitgelieferter Compiler) und startet es; Ticker-Thread im Paced-Modus.
 - **Meilenstein:** Die Hauptschleife des Spiels läuft.
 
 ### 3. 2D und Eingabe

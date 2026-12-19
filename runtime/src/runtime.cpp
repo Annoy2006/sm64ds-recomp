@@ -3,6 +3,7 @@
 #include "io.hpp"
 #include "memory.hpp"
 #include "pxi.hpp"
+#include "threads.hpp"
 
 namespace ds {
 
@@ -12,6 +13,7 @@ void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
     io::reset();
     pxi_reset();
     cp15_reset();
+    threads_reset();
     cpu = {};
     cpu.cpsr_ctrl = 0xDF;  // system mode, IRQs and FIQs off
     if (mode == ClockMode::Virtual) request_poll(cpu);

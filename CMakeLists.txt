@@ -21,6 +21,8 @@ target_include_directories(recomp_headers INTERFACE runtime/include)
 # The runtime: memory map, hardware, dispatcher. "core" leaves out the BIOS (recomp::swi), which the
 # differential test harness replaces with its own convention.
 add_library(recomp_runtime_core STATIC
+  runtime/src/coroutine_posix.cpp
+  runtime/src/coroutine_win.cpp
   runtime/src/cpu.cpp
   runtime/src/dispatch.cpp
   runtime/src/dma.cpp
@@ -32,6 +34,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/pxi.cpp
   runtime/src/runtime.cpp
   runtime/src/sched.cpp
+  runtime/src/threads.cpp
   runtime/src/timers.cpp)
 target_include_directories(recomp_runtime_core PUBLIC runtime/include PRIVATE runtime/src)
 

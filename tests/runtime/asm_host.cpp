@@ -10,6 +10,7 @@
 #include "memory.hpp"
 #include "recomp/dispatch.hpp"
 #include "runtime.hpp"
+#include "threads.hpp"
 
 extern const recomp::ModuleInfo* const recomp_modules[];
 extern const size_t recomp_module_count;
@@ -40,7 +41,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     for (int i = 0; i < count; ++i) std::printf("%08x\n", recomp::read32(cpu, results + 4 * i));
-    std::printf("cycles %llu frames %llu\n", static_cast<unsigned long long>(ds::sched.now),
-                static_cast<unsigned long long>(ds::display.frames));
+    std::printf("cycles %llu frames %llu threads %zu\n", static_cast<unsigned long long>(ds::sched.now),
+                static_cast<unsigned long long>(ds::display.frames), ds::thread_count());
     return 0;
 }

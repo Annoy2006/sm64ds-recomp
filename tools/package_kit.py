@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fetch_dsd  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VERSION = "0.1"
+VERSION = "0.2"
 BUILD = ROOT / "build-win"
 DIST = ROOT / "dist"
 DECOMP_URL = "https://github.com/tangOS-decomps/sm64ds-decomp"
@@ -68,6 +68,7 @@ def main():
     (stage / "licenses").mkdir()
     shutil.copy(exe, stage / "SM64DS-Recomp.exe")
     shutil.copy(dsd, stage / "tools/dsd.exe")
+    shutil.copy(ROOT / "config/overrides.txt", stage / "overrides.txt")
     shutil.copytree(decomp / "config/arm9", stage / "decomp/config/arm9")
     shutil.copy(decomp / "LICENSE", stage / "licenses/sm64ds-decomp-LICENSE.txt")
     shutil.copy(dsd_license(), stage / "licenses/dsd-LICENSE.txt")

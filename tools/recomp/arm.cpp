@@ -271,10 +271,13 @@ void block_transfer(E& e, const Insn& in) {
     const uint32_t list = ins & 0xFFFF;
     const uint32_t n = static_cast<uint32_t>(std::popcount(list));
 
-    if (n == 0 || (user && !(load && (list & 0x8000)))) {  // empty list or user-bank transfer
+    if (n == 0) {
         e.undefined(addr, ins);
         return;
     }
+    // LDM/STM with ^ and no PC loaded: r13 and r14 of the user/system bank, whatever the current mode
+    // (used by the SDK's thread switch in the IRQ handler).
+    const bool user_bank = user && !(load && (list & 0x8000));
     const int32_t start = up ? (pre ? 4 : 0) : (pre ? -4 * static_cast<int32_t>(n) : -4 * static_cast<int32_t>(n) + 4);
     e.line("t0 = " + E::reg(rn, addr + 8) + ";");
     e.line("t1 = t0" + (start >= 0 ? " + " + dec(static_cast<uint32_t>(start)) : " - " + dec(static_cast<uint32_t>(-start))) +
@@ -288,6 +291,7 @@ void block_transfer(E& e, const Insn& in) {
             if (!(list & (1u << i))) continue;
             const std::string src = "recomp::read32(cpu, t1 + " + dec(4 * k++) + ")";
             if (i == 15) e.line("t2 = " + src + ";");
+            else if (user_bank && i >= 13) e.line("recomp::set_user_reg(cpu, " + dec(i) + ", " + src + ");");
             else e.line(E::dst(i) + " = " + src + ";");
         }
         if (list & 0x8000) {
@@ -297,7 +301,9 @@ void block_transfer(E& e, const Insn& in) {
     } else {
         for (unsigned i = 0; i < 16; ++i) {
             if (!(list & (1u << i))) continue;
-            const std::string value = i == rn ? "t0" : E::reg(i, addr + 12);
+            const std::string value = i == rn                       ? std::string("t0")
+                                      : (user_bank && i >= 13 && i < 15) ? "recomp::user_reg(cpu, " + dec(i) + ")"
+                                                                         : E::reg(i, addr + 12);
             e.line("recomp::write32(cpu, t1 + " + dec(4 * k++) + ", " + value + ");");
         }
         if (writeback) e.line(wb);
