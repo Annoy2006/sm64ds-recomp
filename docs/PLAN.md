@@ -56,11 +56,14 @@
 - [x] Aufrufe mit fester Rücksprungadresse (`ldr lr, =X; bx rN`, so ruft der IRQ-Handler des SDK die
       Handler der Interruptquellen auf) und Sprünge über Register mit Ziel aus dem Literal-Pool.
 - [x] Touchscreen-Befehle des SDK (Stabilität, automatisches Abtasten) im ARM7-Ersatz.
-- [ ] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht.
+- [x] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht.
       Stand 0.3: Aufruf nach 0x02061128 mitten in `func_020610fc` (in 0.4 gelernt).
       Stand 0.4: beim ersten Interrupt sprang der IRQ-Handler des Spiels an der Thread-Umschaltung vorbei
       (in 0.5 behoben).
-- **Meilenstein:** Die Hauptschleife des Spiels läuft.
+      Stand 0.5: 20 s ohne Fehler, 1197 Bilder; 1,4 MB von der Karte gelesen, Overlay 7 geladen, die Szene
+      `dScDSMT_c` ruft jedes Bild ihren Grafik-Callback auf, dazwischen wartet das Spiel auf den VBlank.
+- [x] Energieverwaltung: Registerabfrage (`PMi_ReadRegister`) mit Wert beantworten.
+- **Meilenstein erreicht (0.5):** Die Hauptschleife des Spiels läuft.
 
 ### 3. 2D und Eingabe
 - [ ] 2D-Engines A und B, Fenster mit beiden Bildschirmen (SDL3).

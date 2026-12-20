@@ -40,6 +40,11 @@ enum TpCommand : uint32_t { kTpSampling = 0, kTpAutoOn = 1, kTpAutoOff = 2, kTpS
 enum SpiResult : uint32_t { kSpiSuccess = 0, kSpiIllegalStatus = 3 };
 uint32_t tp_frequency = 0;
 
+// Power management (SPI_PXI_COMMAND_PM_*, NitroSDK PM.c). Register 0 of the power chip: sound amplifier on
+// (bit 0), both backlights on (bits 2, 3); register 1: battery fine; registers 2 and 3: microphone off.
+enum PmCommand : uint32_t { kPmSync = 0x60, kPmUtility = 0x63, kPmRegRead = 0x65, kPmGetBlink = 0x67, kPmReg0Value = 0x70 };
+constexpr std::array<uint8_t, 4> kPmRegisters = {0x0D, 0x00, 0x00, 0x00};
+
 // Sound: the driver's shared work (finishCommandTag first) and the alarms that pace the ARM9's sound code.
 struct Alarm {
     uint32_t tick = 0, period = 0, id = 0;
@@ -121,7 +126,17 @@ void spi_request(recomp::Cpu& cpu, uint32_t tag, uint32_t data) {
     }
     if (!(data & (1u << 24))) return;
     const uint32_t cmd = spi_command[tag];
-    uint32_t result = tag == kTagTouch ? tp_request(cpu, cmd, spi_params[tag]) : ~0u;
+    uint32_t result = ~0u;
+    if (tag == kTagTouch) {
+        result = tp_request(cpu, cmd, spi_params[tag]);
+    } else if (tag == kTagPm) {
+        if (cmd == kPmRegRead && spi_params[tag] < kPmRegisters.size()) {  // the value comes as REGnVALUE
+            const uint32_t reg = spi_params[tag];
+            send(cpu, tag, (1u << 24) | ((kPmReg0Value + reg) << 8) | kPmRegisters[reg]);
+            return;
+        }
+        if (cmd == kPmSync || cmd == kPmUtility || cmd == kPmGetBlink) result = kSpiSuccess;  // blink: off
+    }
     if (result == ~0u) {  // not known: answered with success, so that the game goes on
         log_request(tag, tag | (data << 6), "SPI");
         result = kSpiSuccess;

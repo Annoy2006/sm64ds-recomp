@@ -232,6 +232,17 @@ TEST(arm7_touch_screen) {
     CHECK_EQ(read16(cpu, 0x027FFFAA) | read16(cpu, 0x027FFFAC), 0u);
 }
 
+// Power management: a register read is answered with REGnVALUE and the value.
+TEST(arm7_power_management) {
+    Cpu cpu = fresh();
+    write16(cpu, 0x04000184, 0x8408);
+    write32(cpu, 0x04000188, 8 | ((3u << 24 | (0x65 << 8) | 0) << 6));  // PMi_ReadRegister(0)
+    CHECK_EQ(read32(cpu, 0x04100000) >> 6, (1u << 24) | (0x70u << 8) | 0x0Du);
+    write32(cpu, 0x04000188, 8 | ((3u << 24 | (0x60 << 8)) << 6));  // PM sync
+    CHECK_EQ(read32(cpu, 0x04100000) >> 6, (1u << 24) | (0x60u << 8));
+    CHECK_EQ(read16(cpu, 0x04000184) & 0x100, 0x100u);  // nothing more
+}
+
 TEST(irq_delivery_like_bios) {
     Cpu cpu = with_irq_handler();
     write32(cpu, 0x04000210, ds::kIrqVBlank);
