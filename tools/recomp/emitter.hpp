@@ -36,6 +36,8 @@ public:
     void branch(uint32_t from, uint32_t target);          // target bit 0 = Thumb
     void call(uint32_t from, uint32_t target, uint32_t return_addr);  // sets LR, target bit 0 = Thumb
     void call_indirect(const std::string& target, std::optional<uint32_t> return_addr);
+    // IndirectCallTo: call `target` (LR already holds the constant), then continue there.
+    void call_indirect_to(const Insn& in, const std::string& target);
     void computed_jump(uint32_t from, const std::string& target);  // jump table inside the function
     void jump_indirect(const std::string& target);
     void ret();

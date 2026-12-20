@@ -1,8 +1,10 @@
 @ A miniature of the NitroSDK's threads: OS_RescheduleThread-style switching through ARMSaveContext /
 @ ARMRestoreContext (replaced by the runtime, tests/asm/runtime/overrides.txt), and a preemptive switch at
 @ the end of the IRQ handler that exchanges the BIOS stack frame and the user-bank sp/lr, as the SDK's
-@ OSi_IrqThreadSwitch does. Three threads (one in Thumb): first they take turns, then a timer interrupt
-@ preempts their endless loops. Results go to RESULTS (checked by tests/runtime_asm_test.py).
+@ OS_IrqHandler_ThreadSwitch does. As in the SDK, the switch is reached as the return address the IRQ
+@ handler gives the interrupt source's handler (ldr lr, =switch; bx r0). Three threads (one in Thumb):
+@ first they take turns, then a timer interrupt preempts their endless loops. Results go to RESULTS
+@ (checked by tests/runtime_asm_test.py).
     .syntax unified
     .text
     .arm
@@ -196,32 +198,56 @@ FUNC ARMRestoreContext
     subs pc, lr, #4
 ENDF ARMRestoreContext
 
-FUNC irq_handler
-    ldr r0, =IO
-    ldr r1, [r0, #0x210]
-    ldr r2, [r0, #0x214]
-    and r1, r1, r2
-    str r1, [r0, #0x214]
+FUNC irq_handler                     @ as the SDK's OS_IrqHandler: calls the handler of the lowest pending
+    stmfd sp!, {lr}                  @ source from a table with lr = irq_thread_switch (ldr lr, =X; bx r0),
+    ldr r12, =IO                     @ which returns through the lr pushed here
+    ldr r1, [r12, #0x210]
+    ldr r2, [r12, #0x214]
+    ands r1, r1, r2
+    ldmfdeq sp!, {pc}
+    rsb r2, r1, #0
+    and r1, r1, r2                   @ lowest pending source
+    str r1, [r12, #0x214]
     ldr r3, =(DTCM + 0x3FF8)
     ldr r2, [r3]
     orr r2, r2, r1
     str r2, [r3]
+    clz r3, r1
+    rsb r3, r3, #31
+    ldr r1, =irq_table
+    ldr r0, [r1, r3, lsl #2]
+    ldr lr, =irq_thread_switch
+    bx r0
+    .ltorg
+ENDF irq_handler
+
+FUNC irq_none
+    bx lr
+ENDF irq_none
+
+FUNC timer0_handler
     ldr r3, =VARS
     ldr r2, [r3, #0x1C]
     add r2, r2, #1
     str r2, [r3, #0x1C]
-    tst r1, #8
-    movne r2, #1
-    strne r2, [r3, #4]               @ timer: need_resched
-    b irq_thread_switch
+    mov r2, #1
+    str r2, [r3, #4]                 @ need_resched
+    bx lr
     .ltorg
-ENDF irq_handler
+ENDF timer0_handler
 
-FUNC irq_thread_switch               @ IRQ mode; sp: BIOS frame r0, r1, r2, r3, r12, lr (= PC + 4)
+    .p2align 2
+irq_table:
+    .word irq_none, irq_none, irq_none, timer0_handler
+    .rept 28
+    .word irq_none
+    .endr
+
+FUNC irq_thread_switch               @ IRQ mode; sp: lr of irq_handler, BIOS frame r0-r3, r12, lr (= PC + 4)
     ldr r12, =VARS
     ldr r0, [r12, #4]
     cmp r0, #0
-    bxeq lr
+    ldmfdeq sp!, {pc}
     mov r0, #0
     str r0, [r12, #4]
     ldr r1, [r12]                    @ current
@@ -229,42 +255,42 @@ FUNC irq_thread_switch               @ IRQ mode; sp: BIOS frame r0, r1, r2, r3, 
     str r0, [r12]
     mrs r2, spsr                     @ save the interrupted thread
     str r2, [r1, #0x00]
-    ldr r2, [sp, #0]
-    str r2, [r1, #0x04]
     ldr r2, [sp, #4]
-    str r2, [r1, #0x08]
+    str r2, [r1, #0x04]
     ldr r2, [sp, #8]
-    str r2, [r1, #0x0C]
+    str r2, [r1, #0x08]
     ldr r2, [sp, #12]
+    str r2, [r1, #0x0C]
+    ldr r2, [sp, #16]
     str r2, [r1, #0x10]
     add r2, r1, #0x14
     stmia r2, {r4-r11}
-    ldr r2, [sp, #16]
+    ldr r2, [sp, #20]
     str r2, [r1, #0x34]
     add r2, r1, #0x38
     stmia r2, {r13, r14}^
-    ldr r2, [sp, #20]
+    ldr r2, [sp, #24]
     str r2, [r1, #0x40]
     ldr r2, [r0, #0x00]              @ load the next one into the frame and the user bank
     msr spsr_fsxc, r2
     ldr r2, [r0, #0x04]
-    str r2, [sp, #0]
-    ldr r2, [r0, #0x08]
     str r2, [sp, #4]
-    ldr r2, [r0, #0x0C]
+    ldr r2, [r0, #0x08]
     str r2, [sp, #8]
-    ldr r2, [r0, #0x10]
+    ldr r2, [r0, #0x0C]
     str r2, [sp, #12]
-    ldr r2, [r0, #0x34]
+    ldr r2, [r0, #0x10]
     str r2, [sp, #16]
-    ldr r2, [r0, #0x40]
+    ldr r2, [r0, #0x34]
     str r2, [sp, #20]
+    ldr r2, [r0, #0x40]
+    str r2, [sp, #24]
     add r2, r0, #0x14
     ldmia r2, {r4-r11}
     add r2, r0, #0x38
     ldmia r2, {r13, r14}^
     nop
-    bx lr
+    ldmfd sp!, {pc}
     .ltorg
 ENDF irq_thread_switch
 

@@ -124,6 +124,9 @@ die das Spiel über den FIFO schickt, so wie es der ARM7-Code des Nintendo-SDK t
 - Handshake von `PXI_InitFifo` (der ARM7 zählt von 7 herunter), Liste der bedienten Kanäle bei 0x027FFF8C.
 - Uhr (Datum und Uhrzeit des PCs), Touchscreen, Energieverwaltung, Mikrofon, NVRAM: Antworten im
   SPI-Format des SDK; Touch und Mikrofon liefern vorerst „nicht berührt“ bzw. Stille.
+- Touchscreen wie `TP.c` des SDK: einmal abtasten, Stabilität einstellen, automatisches Abtasten an und
+  aus (dann pro Bild die eingestellte Zahl an Meldungen mit dem aktuellen Wert bei 0x027FFFAA);
+  doppeltes An- oder Ausschalten beantwortet der ARM7 mit „unzulässiger Zustand“.
 - Karte: Identifizieren, Lesen, Schreiben, Prüfen und Löschen des Spielstands.
 - Sound: Befehlslisten werden gezählt und quittiert (`finishCommandTag`), Alarme kommen im eingestellten
   Takt; Ton gibt es noch nicht.

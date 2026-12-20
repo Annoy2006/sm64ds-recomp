@@ -51,8 +51,10 @@ void f_main_02000064(recomp::Cpu& cpu) { f_main_02000064_body(cpu, 0x02000064u);
 void f_main_02000068(recomp::Cpu& cpu) { f_main_02000064_body(cpu, 0x02000068u); }
 ```
 
-Neue Einsprünge machen eventuell weiteren Code erreichbar, deshalb wiederholt `find_extra_entries` die
-Analyse, bis sich nichts mehr ändert.
+Auch Sprünge über ein Register, das kurz vorher aus dem Literal-Pool geladen wurde
+(`ldr r12, =0x02061128; ldr r0, =…; bx r12`), liefern so Einsprünge: `register_jump_literal` schaut bis
+zu drei Befehle zurück. Neue Einsprünge machen eventuell weiteren Code erreichbar, deshalb wiederholt
+`find_extra_entries` die Analyse, bis sich nichts mehr ändert.
 
 **Gelernte Einsprünge:** Manche Einsprünge stehen nirgends: das Spiel berechnet eine Adresse mitten in
 einer Funktion selbst (etwa mit `adr`) und ruft sie über ein Register auf. Dann findet der Dispatcher zur
@@ -118,6 +120,7 @@ weil `goto` in C++ nicht über Initialisierungen springen darf.
 | Sprung an den Anfang einer anderen Funktion | Tail-Call: `f_main_…(cpu); return;` |
 | `bl` / `blx` mit Ziel | `cpu.r[14] = Rücksprung; f_main_…(cpu);` |
 | `blx rX`, Funktionszeiger | `recomp::call(cpu, ziel);` (Dispatch über die Tabelle) |
+| `ldr lr, =X; bx rX` | `recomp::call(cpu, ziel);` und weiter bei X (siehe unten) |
 | `bx lr`, `pop {…, pc}`, `mov pc, lr` | `return;` |
 | Sprungtabelle | `switch` über die Ziele, sonst `recomp::jump` |
 | `ldr rX, =konstante` | Konstante direkt eingesetzt |
@@ -127,6 +130,22 @@ weil `goto` in C++ nicht über Initialisierungen springen darf.
 **Warum `return` bei `bx lr` stimmt:** Spielfunktionen werden als C++-Funktionen aufgerufen. Kehrt die
 Spielfunktion zu ihrem Aufrufer zurück, ist das genau die Rückkehr aus der C++-Funktion. Code, der den
 Rücksprung manipuliert (z. B. `longjmp`), braucht später eine Sonderbehandlung.
+
+**Aufruf mit fester Rücksprungadresse.** Der IRQ-Handler des SDK ruft den Handler der Interruptquelle so
+auf: `ldr lr, =OS_IrqHandler_ThreadSwitch; bx r0`. Der Handler kehrt mit `bx lr` in die
+Thread-Umschaltung zurück, und die räumt mit `ldmfd sp!, {pc}` den Stack des IRQ-Handlers ab. Als
+einfacher Sprung übersetzt, würde die Umschaltung übersprungen und der Stack bliebe ein Wort verschoben.
+Setzt einer der drei Befehle vor einem Sprung über ein Register LR auf eine Konstante X
+(`ldr lr, [pc, #n]`, `add/sub lr, pc, #n`), wird daraus ein Aufruf, nach dem es bei X weitergeht
+(`IndirectCallTo` in `flow.hpp`). Der erzeugte Code prüft vorher, ob LR wirklich X ist, sonst bleibt es
+ein Sprung:
+
+```cpp
+if (cpu.r[14] != 0x01FFD9D4u) { recomp::jump(cpu, t0); return; }
+recomp::call(cpu, t0);
+f_itcm_01ffd9d4(cpu);
+return;
+```
 
 **`RECOMP_POLL`** steht vor Rückwärtssprüngen und berechneten Sprüngen. Die Runtime setzt
 `cpu.poll_pending`, wenn ein Interrupt, ein Threadwechsel oder das Bildtiming den Spielthread braucht.

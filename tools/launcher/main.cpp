@@ -30,7 +30,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.4";
+constexpr const char* kVersion = "0.5";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {

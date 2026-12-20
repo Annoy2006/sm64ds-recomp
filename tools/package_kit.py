@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fetch_dsd  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VERSION = "0.4"
+VERSION = "0.5"
 BUILD = ROOT / "build-win"
 DIST = ROOT / "dist"
 DECOMP_URL = "https://github.com/tangOS-decomps/sm64ds-decomp"

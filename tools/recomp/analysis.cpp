@@ -6,6 +6,33 @@ namespace {
 
 bool is_data(const FunctionAnalysis& a, uint32_t addr) { return a.data_words.count(addr & ~3u) != 0; }
 
+// The value the ARM instruction `w` at `at` leaves in LR, when it is a constant: LDR LR, [PC, #imm] from
+// the module, or ADD/SUB LR, PC, #imm. `cond` is the condition of the jump it precedes: `w` must run
+// whenever that one does.
+std::optional<uint32_t> arm_lr_constant(const Module& m, uint32_t at, uint32_t w, uint32_t cond) {
+    if ((w >> 28) != 0xE && (w >> 28) != cond) return std::nullopt;
+    const uint32_t pc = at + 8;
+    if ((w & 0x0F7FF000) == 0x051FE000) {  // ldr lr, [pc, #+-imm]
+        const uint32_t lit = (w & 0x00800000) ? pc + (w & 0xFFF) : pc - (w & 0xFFF);
+        if ((lit & 3) || !m.contains(lit, 4)) return std::nullopt;
+        return m.read32(lit);
+    }
+    if ((w & 0x0FFFF000) == 0x028FE000) return pc + arm_imm(w);  // add lr, pc, #imm
+    if ((w & 0x0FFFF000) == 0x024FE000) return pc - arm_imm(w);  // sub lr, pc, #imm
+    return std::nullopt;
+}
+
+// LR set to a constant by one of the three instructions before the ARM jump at `addr` (nothing between
+// changes the flow). The emitted code checks LR at run time, so a guess here is never wrong, only slow.
+std::optional<uint32_t> arm_lr_before(const Module& m, const Function& f, uint32_t addr, uint32_t cond) {
+    for (uint32_t at = addr - 4, k = 0; k < 3 && at >= f.addr && at < addr; at -= 4, ++k) {
+        const uint32_t w = m.read32(at);
+        if (const std::optional<uint32_t> lr = arm_lr_constant(m, at, w, cond)) return lr;
+        if (arm_flow(at, w, 0).kind != FlowKind::Normal) break;
+    }
+    return std::nullopt;
+}
+
 Insn decode(const Module& m, const Function& f, uint32_t addr) {
     Insn in;
     in.addr = addr;
@@ -20,6 +47,14 @@ Insn decode(const Module& m, const Function& f, uint32_t addr) {
         in.prev = addr >= f.addr + 4 ? m.read32(addr - 4) : 0;
         in.raw = m.read32(addr);
         in.flow = arm_flow(addr, in.raw, in.prev);
+        // LDR LR, =X; BX Rx (the SDK's IRQ handler calls the source's handler this way, X being the
+        // thread switch): a call that continues at X. Not when the jump loads LR itself (LDM ... {LR, PC}).
+        const bool loads_lr = (in.raw & 0x0E108000) == 0x08108000 && (in.raw & 0x4000);
+        if (in.flow.kind == FlowKind::Indirect && !loads_lr)
+            if (const std::optional<uint32_t> lr = arm_lr_before(m, f, addr, in.raw >> 28)) {
+                in.flow.kind = FlowKind::IndirectCallTo;
+                in.flow.target = *lr;
+            }
     }
     return in;
 }
@@ -115,7 +150,8 @@ FunctionAnalysis analyze(const Module& m, const Function& f) {
         if (f.thumb && in.flow.size == 4) covered.insert(addr + 2);
 
         if (in.flow.falls_through()) work.push_back(addr + in.flow.size);
-        if (in.flow.kind == FlowKind::Branch) {
+        const bool same_mode = in.flow.target && ((*in.flow.target & 1u) != 0) == f.thumb;
+        if (in.flow.kind == FlowKind::Branch || (in.flow.kind == FlowKind::IndirectCallTo && same_mode)) {
             const uint32_t t = *in.flow.target & ~1u;
             if (f.contains(t)) {
                 a.labels.insert(t);

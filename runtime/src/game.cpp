@@ -107,7 +107,10 @@ void on_poll(recomp::Cpu&) {
     if (m) log(std::string("missing entry: ") + m->name + " " + hex(at) + (thumb ? " thumb" : " arm") + " after " + last_function());
     auto words = [&](uint32_t from, int count) {
         std::string line;
-        for (int i = 0; i < count; ++i) line += (i ? " " : "") + hex(recomp::read32(cpu, from + 4 * i));
+        for (int i = 0; i < count; ++i) {
+            const uint32_t a = from + 4 * i;
+            line += (i ? " " : "") + (cpu_readable(a) ? hex(recomp::read32(cpu, a)) : std::string("--------"));
+        }
         return line;
     };
     log("  code at " + hex((at & ~3u) - 16) + ": " + words((at & ~3u) - 16, 4) + " | " + words(at & ~3u, 8));

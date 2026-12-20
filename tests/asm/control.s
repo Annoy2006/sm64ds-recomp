@@ -144,6 +144,52 @@ arm_func mov_lr_pc_call         @ old-style indirect call: mov lr, pc; bx rX
     .ltorg
     .size mov_lr_pc_call, .-mov_lr_pc_call
 
+arm_func ldr_lr_call            @ call with a constant return address (ldr lr, =X; bx rX), as the SDK's
+    push {r4, lr}               @ IRQ handler does; X lies in the same function
+    mov r4, r1
+    ldr r3, =loop_sum
+    ldr lr, =1f
+    bx r3
+    .ltorg
+1:  add r0, r0, r4
+    pop {r4, pc}
+    .ltorg
+    .size ldr_lr_call, .-ldr_lr_call
+
+arm_func ldr_lr_call_other      @ the same with X inside another function (ldr_lr_tail_mid): the callee
+    push {r4, lr}               @ returns there, and that code pops this function's frame
+    mov r4, r2
+    ldr lr, =ldr_lr_tail_mid    @ two instructions before the jump
+    ldr r3, =fib
+    bx r3
+    .ltorg
+    .size ldr_lr_call_other, .-ldr_lr_call_other
+
+arm_func ldr_lr_tail            @ on its own: a normal function
+    push {r4, lr}
+    mov r4, #7
+ldr_lr_tail_mid:
+    eor r0, r0, r4
+    pop {r4, pc}
+    .size ldr_lr_tail, .-ldr_lr_tail
+
+arm_func literal_jump           @ ldr r12, =X; ...; bx r12 with X inside another function: the recompiler
+    push {r4, lr}               @ finds X before the program runs
+    mov r4, r3
+    ldr r12, =lit_tail_mid
+    ldr r1, =0x1234
+    bx r12
+    .ltorg
+    .size literal_jump, .-literal_jump
+
+arm_func lit_tail               @ on its own: a normal function
+    push {r4, lr}
+    mov r4, #3
+lit_tail_mid:
+    add r0, r0, r4
+    pop {r4, pc}
+    .size lit_tail, .-lit_tail
+
 arm_func literal_mix            @ literal pool in the middle of the code
     ldr r1, =0xDEADBEEF
     ldr r2, =0x12345678
@@ -263,6 +309,22 @@ thumb_func thumb_blx_reg        @ BLX register into ARM, MOV PC, LR return
     mov pc, lr
     .ltorg
     .size thumb_blx_reg, .-thumb_blx_reg
+
+thumb_func thumb_literal_jump   @ the same in Thumb: ldr r3, =X; bx r3
+    push {r4, lr}
+    movs r4, #5
+    ldr r3, =(thumb_lit_tail_mid + 1)
+    bx r3
+    .ltorg
+    .size thumb_literal_jump, .-thumb_literal_jump
+
+thumb_func thumb_lit_tail
+    push {r4, lr}
+    movs r4, #9
+thumb_lit_tail_mid:
+    eors r0, r4
+    pop {r4, pc}
+    .size thumb_lit_tail, .-thumb_lit_tail
 
 @ User-bank LDM/STM (^) from IRQ mode, as the SDK's IRQ thread switch uses them: stores and loads r13/r14
 @ of the system bank while the IRQ bank is active. r8 points at data memory.

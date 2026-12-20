@@ -279,6 +279,12 @@ void cpu_write(recomp::Cpu& cpu, uint32_t addr, T value) {
 
 const ViewInfo& view_info(View v) { return kViews[static_cast<size_t>(v)]; }
 
+bool cpu_readable(uint32_t addr) {
+    if (in_itcm(addr) || in_dtcm(addr) || page_bus[addr >> kPageShift]) return true;
+    const uint32_t region = addr >> 24;
+    return region >= 0x04 && region <= 0x0A;
+}
+
 void memory_reset() {
     mem.main_ram.assign(kMainRamSize, 0);
     mem.itcm.assign(kItcmSize, 0);

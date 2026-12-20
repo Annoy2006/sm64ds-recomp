@@ -4,6 +4,7 @@
 #include <cmath>
 #include <random>
 
+#include "arm7.hpp"
 #include "hw.hpp"
 #include "memory.hpp"
 #include "pxi.hpp"
@@ -192,6 +193,43 @@ TEST(pxi_fifo_and_sync) {
     CHECK_EQ(read16(cpu, 0x04000184) & 0x4000, 0u);
     ds::pxi.arm7_receive = nullptr;
     ds::pxi.arm7_sync = nullptr;
+}
+
+// The touch screen requests of the SDK's TP.c as the ARM7 replacement answers them.
+TEST(arm7_touch_screen) {
+    Cpu cpu = fresh();
+    write16(cpu, 0x04000184, 0x8408);  // FIFO on
+    constexpr uint32_t kTag = 6, kStart = 1u << 25, kEnd = 1u << 24;
+    auto request = [&](std::initializer_list<uint32_t> words) {
+        for (uint32_t w : words) write32(cpu, 0x04000188, kTag | (w << 6));
+    };
+    auto replies = [&]() {
+        std::vector<uint32_t> r;
+        while (!(read16(cpu, 0x04000184) & 0x100)) r.push_back(read32(cpu, 0x04100000) >> 6);
+        return r;
+    };
+    using V = std::vector<uint32_t>;
+    request({kStart | (3 << 8) | 4, kEnd | (1 << 16) | 20});  // TP_RequestSetStability(4, 20)
+    CHECK(replies() == V{kEnd | (3 << 8)});
+    request({kStart | (1 << 8) | 2, kEnd | (1 << 16) | 100});  // auto sampling: 2 per frame from line 100
+    CHECK(replies() == V{kEnd | (1 << 8)});
+    ds::arm7_input.touching = true;
+    ds::arm7_input.touch_x = 10;
+    ds::arm7_input.touch_y = 20;
+    ds::arm7_vblank(cpu);
+    CHECK(replies() == (V{kEnd | (0x10 << 8), kEnd | (0x10 << 8)}));
+    CHECK_EQ(read16(cpu, 0x027FFFAA), 160u);                      // x raw, low bits of y
+    CHECK_EQ(read16(cpu, 0x027FFFAC), (320u >> 4) | 0x100u);      // rest of y, touched
+    request({kStart | (1 << 8) | 2, kEnd | (1 << 16) | 100});     // already on
+    CHECK(replies() == V{kEnd | (1 << 8) | 3});                   // illegal status
+    request({kStart | kEnd | (2 << 8)});                          // off
+    CHECK(replies() == V{kEnd | (2 << 8)});
+    ds::arm7_vblank(cpu);
+    CHECK(replies().empty());
+    ds::arm7_input = {};
+    request({kStart | kEnd | (0 << 8)});  // sample once: not touched
+    CHECK(replies() == V{kEnd});
+    CHECK_EQ(read16(cpu, 0x027FFFAA) | read16(cpu, 0x027FFFAC), 0u);
 }
 
 TEST(irq_delivery_like_bios) {

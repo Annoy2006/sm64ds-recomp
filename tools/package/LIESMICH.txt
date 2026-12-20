@@ -41,6 +41,11 @@ Benutzung
 4. Beim nächsten Start fragt das Programm, ob es denselben Dump wieder verwenden soll.
    Einen anderen Dump wählst du mit:  SM64DS-Recomp.exe --choose-rom
 
+Von einer älteren Version umsteigen: Den Ordner tools\{LLVM_MINGW}\ aus dem
+alten Ordner in den tools\-Ordner der neuen Version verschieben, dann wird der Compiler nicht
+noch einmal geladen. Die Datei data\learned_entries.txt kann mit in den neuen data\-Ordner
+(den Ordner vorher anlegen); dann muss nichts neu gelernt werden.
+
 
 Deine Daten
 -----------

@@ -16,6 +16,8 @@ enum class FlowKind {
     LocalTable,       // computed jump within the function (ADD PC, PC, Rx / LDR PC, [PC, Rx])
     Indirect,         // jump to a register value that leaves the function
     IndirectCall,     // call through a register (BLX Rx, or MOV LR, PC; BX Rx), continues afterwards
+    IndirectCallTo,   // jump through a register right after LR was set to a known address (LDR LR, =X;
+                      // BX Rx): a call that continues at `target` (bit 0 set when it is Thumb code)
     ExceptionReturn,  // writes PC and restores CPSR from SPSR
     Undefined,        // cannot be translated
 };

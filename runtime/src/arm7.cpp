@@ -1,5 +1,6 @@
 #include "arm7.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 
@@ -32,6 +33,12 @@ constexpr uint32_t kReadyTags = 0x7FF8;
 uint32_t card_command = 0;      // address of the CARDiCommandArg block (CARD_REQ_INIT)
 bool card_expect_command = false;
 std::array<uint32_t, 32> spi_command{};  // per SPI-style tag: the command of the request being received
+std::array<uint32_t, 32> spi_params{};   // per SPI-style tag: the parameter of the request's first word
+
+// Touch screen (SPI_PXI_COMMAND_TP_*): auto sampling sends `tp_frequency` samples per frame (0: off).
+enum TpCommand : uint32_t { kTpSampling = 0, kTpAutoOn = 1, kTpAutoOff = 2, kTpSetupStability = 3, kTpAutoSampling = 0x10 };
+enum SpiResult : uint32_t { kSpiSuccess = 0, kSpiIllegalStatus = 3 };
+uint32_t tp_frequency = 0;
 
 // Sound: the driver's shared work (finishCommandTag first) and the alarms that pace the ARM9's sound code.
 struct Alarm {
@@ -76,23 +83,50 @@ void rtc_request(recomp::Cpu& cpu, uint32_t data) {
     send(cpu, kTagRtc, cmd << 8);  // command, result 0 (success)
 }
 
+// The touch screen's state as the ARM7 leaves it in shared RAM (SPITpData: x and y raw in bits 0-11 and
+// 12-23, bit 24 touched). Raw values are 16 per pixel, matching the calibration firmware_boot stores.
+void tp_store_sample(recomp::Cpu& cpu) {
+    uint32_t raw = 0;
+    if (arm7_input.touching)
+        raw = (static_cast<uint32_t>(arm7_input.touch_x) * 16) | ((static_cast<uint32_t>(arm7_input.touch_y) * 16) << 12) |
+              (1u << 24);
+    recomp::write16(cpu, kTouchRaw, static_cast<uint16_t>(raw));
+    recomp::write16(cpu, kTouchRaw + 2, static_cast<uint16_t>(raw >> 16));
+}
+
+// Touch screen requests (NitroSDK TP.c): sample once, start/stop auto sampling, stability setting.
+uint32_t tp_request(recomp::Cpu& cpu, uint32_t cmd, uint32_t word0_param) {
+    switch (cmd) {
+        case kTpSampling: tp_store_sample(cpu); return kSpiSuccess;
+        case kTpAutoOn:  // first word: samples per frame; second word: the line of the first sample
+            if (tp_frequency) return kSpiIllegalStatus;
+            tp_frequency = std::max<uint32_t>(1, word0_param & 0xFF);
+            return kSpiSuccess;
+        case kTpAutoOff:
+            if (!tp_frequency) return kSpiIllegalStatus;
+            tp_frequency = 0;
+            return kSpiSuccess;
+        case kTpSetupStability: return kSpiSuccess;  // retries and range of the ARM7's sampling: nothing to do
+        default: return ~0u;
+    }
+}
+
 // NVRAM, touch screen, power management and microphone use the SPI request format: data bit 25 marks a
-// request's first word (the command in bits 8-14), bit 24 its last. The reply: bit 24, the command in bits
-// 8-14, the result in bits 0-7 (0: success).
+// request's first word (the command in bits 8-14, a parameter in bits 0-7), bit 24 its last. The reply:
+// bit 24, the command in bits 8-14, the result in bits 0-7 (0: success).
 void spi_request(recomp::Cpu& cpu, uint32_t tag, uint32_t data) {
-    if (data & (1u << 25)) spi_command[tag] = (data >> 8) & 0x7F;
+    if (data & (1u << 25)) {
+        spi_command[tag] = (data >> 8) & 0x7F;
+        spi_params[tag] = data & 0xFF;
+    }
     if (!(data & (1u << 24))) return;
     const uint32_t cmd = spi_command[tag];
-    if (tag == kTagTouch && cmd == 0) {  // sample once
-        uint32_t raw = 0;
-        if (arm7_input.touching)
-            raw = (static_cast<uint32_t>(arm7_input.touch_x) * 16) | ((static_cast<uint32_t>(arm7_input.touch_y) * 16) << 12) | (1u << 24);
-        recomp::write16(cpu, kTouchRaw, static_cast<uint16_t>(raw));
-        recomp::write16(cpu, kTouchRaw + 2, static_cast<uint16_t>(raw >> 16));
-    } else {
+    uint32_t result = tag == kTagTouch ? tp_request(cpu, cmd, spi_params[tag]) : ~0u;
+    if (result == ~0u) {  // not known: answered with success, so that the game goes on
         log_request(tag, tag | (data << 6), "SPI");
+        result = kSpiSuccess;
     }
-    send(cpu, tag, (1u << 24) | (cmd << 8));
+    send(cpu, tag, (1u << 24) | (cmd << 8) | result);
 }
 
 void card_request(recomp::Cpu& cpu, uint32_t data) {
@@ -189,6 +223,8 @@ void arm7_reset(recomp::Cpu& cpu) {
     card_command = 0;
     card_expect_command = false;
     spi_command.fill(0);
+    spi_params.fill(0);
+    tp_frequency = 0;
     sound_shared_work = 0;
     alarms = {};
     schedule(kEventArm7, kNever);
@@ -207,6 +243,11 @@ void arm7_vblank(recomp::Cpu& cpu) {
     if (arm7_input.button_y) xy &= ~0x0800;
     if (arm7_input.lid_closed) xy |= 0x8000;
     recomp::write16(cpu, kButtonsXY, xy);
+    // Auto sampling: the ARM7 samples `frequency` times per frame and reports each sample.
+    for (uint32_t i = 0; i < tp_frequency; ++i) {
+        tp_store_sample(cpu);
+        send(cpu, kTagTouch, (1u << 24) | (kTpAutoSampling << 8));
+    }
 }
 
 void arm7_event(recomp::Cpu& cpu) {

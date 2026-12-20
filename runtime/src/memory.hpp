@@ -71,6 +71,9 @@ uint16_t view_read16(View v, uint32_t offset);
 // of the slot (1 << slot_shift).
 const uint8_t* view_pointer(View v, uint32_t offset);
 
+// Whether a CPU read of `addr` reaches memory or I/O (false: unmapped, it would read 0 and be logged).
+bool cpu_readable(uint32_t addr);
+
 // Bus access as DMA and the card see it: like the CPU, but without the TCMs.
 uint32_t bus_read32(recomp::Cpu& cpu, uint32_t addr);
 uint16_t bus_read16(recomp::Cpu& cpu, uint32_t addr);

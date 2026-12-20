@@ -106,6 +106,19 @@ void Emitter::call_indirect(const std::string& target, std::optional<uint32_t> r
     line("recomp::call(cpu, " + target + ");");
 }
 
+void Emitter::call_indirect_to(const Insn& in, const std::string& target) {
+    const uint32_t to = *in.flow.target;
+    // The analysis found LR set to `to` shortly before; another path to this jump may set it otherwise.
+    line("if (cpu.r[14] != " + hex32(to) + ") { recomp::jump(cpu, " + target + "); return; }");
+    line("recomp::call(cpu, " + target + ");");
+    if (((to & 1u) != 0) != func_.thumb && analysis_.labels.count(to & ~1u)) {  // the other mode: not a label
+        line("recomp::jump(cpu, " + hex32(to) + ");");
+        line("return;");
+    } else {
+        branch(in.addr, to);
+    }
+}
+
 void Emitter::computed_jump(uint32_t from, const std::string& target) {
     std::set<uint32_t> seen;
     line("RECOMP_POLL(cpu);");
@@ -144,6 +157,7 @@ void Emitter::pc_write(const Insn& in, const std::string& value) {
         case FlowKind::Return: ret(); break;
         case FlowKind::LocalTable: computed_jump(in.addr, value); break;
         case FlowKind::IndirectCall: call_indirect(value, std::nullopt); break;
+        case FlowKind::IndirectCallTo: call_indirect_to(in, value); break;
         case FlowKind::ExceptionReturn: exception_return(value); break;
         default: jump_indirect(value); break;
     }

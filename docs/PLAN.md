@@ -53,9 +53,13 @@
 - [x] ARM7-Seite des FIFO-Protokolls (Handshake, Touch, Uhr, Energie; Sound zunächst nur bestätigt).
 - [x] Starterprogramm baut das Spiel (geladener Compiler) und startet es; Ticker-Thread im Paced-Modus.
 - [x] Fehlende Einsprünge (berechnete Adressen mitten in Funktionen) im Testlauf lernen und neu bauen.
-- [ ] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht. Stand 0.3: Start,
-      SDK-Initialisierung und erste statische Konstruktoren laufen; dann ein Aufruf nach 0x02061128,
-      mitten in `func_020610fc`.
+- [x] Aufrufe mit fester Rücksprungadresse (`ldr lr, =X; bx rN`, so ruft der IRQ-Handler des SDK die
+      Handler der Interruptquellen auf) und Sprünge über Register mit Ziel aus dem Literal-Pool.
+- [x] Touchscreen-Befehle des SDK (Stabilität, automatisches Abtasten) im ARM7-Ersatz.
+- [ ] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht.
+      Stand 0.3: Aufruf nach 0x02061128 mitten in `func_020610fc` (in 0.4 gelernt).
+      Stand 0.4: beim ersten Interrupt sprang der IRQ-Handler des Spiels an der Thread-Umschaltung vorbei
+      (in 0.5 behoben).
 - **Meilenstein:** Die Hauptschleife des Spiels läuft.
 
 ### 3. 2D und Eingabe

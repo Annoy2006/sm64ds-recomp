@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 
 #include "analysis.hpp"
@@ -96,6 +97,51 @@ std::map<std::pair<const Module*, uint32_t>, Check> overlay_checks(const Program
     return checks;
 }
 
+// Where a BX/BLX through a register goes when the register was loaded from a literal pool just before
+// (ldr r12, =X; ldr r0, =Y; bx r12, as in veneers and far calls): the address of that literal. Looks back
+// at most three instructions, through literal loads and data processing that leave the register alone.
+std::optional<uint32_t> register_jump_literal(const Function& f, const FunctionAnalysis& a, const Insn& in) {
+    unsigned rn;
+    if (f.thumb) {
+        if (in.flow.size != 2 || (in.raw & 0xFF07) != 0x4700) return std::nullopt;  // BX, BLX Rm
+        rn = (in.raw >> 3) & 0xF;
+    } else {
+        if ((in.raw & 0x0FFFFFD0) != 0x012FFF10) return std::nullopt;  // BX, BLX Rm
+        rn = in.raw & 0xF;
+    }
+    if (rn >= 13 || a.labels.count(in.addr)) return std::nullopt;  // a label: other paths may set rn
+    const uint32_t step = f.thumb ? 2 : 4;
+    uint32_t p = in.addr;
+    for (int i = 0; i < 3 && p >= f.addr + step; ++i) {
+        p -= step;
+        const auto it = a.code.find(p);
+        if (it == a.code.end() || it->second.flow.kind != FlowKind::Normal) return std::nullopt;
+        const uint32_t w = it->second.raw;
+        bool literal = false, writes = true;
+        unsigned rd = 0;
+        if (f.thumb) {
+            if ((w & 0xF800) == 0x4800) literal = true;           // ldr rd, [pc, #imm]
+            else if ((w & 0xF800) != 0x2000) return std::nullopt;  // mov rd, #imm
+            rd = (w >> 8) & 7;
+        } else if ((w & 0x0F7F0000) == 0x051F0000) {  // ldr rd, [pc, #+-imm]
+            literal = (w >> 28) == 0xE;
+            rd = (w >> 12) & 0xF;
+        } else if (arm_is_dp(w)) {
+            const uint32_t opcode = (w >> 21) & 0xF;
+            writes = opcode < 8 || opcode > 11;  // CMP, CMN, TST, TEQ write no register
+            rd = (w >> 12) & 0xF;
+        } else {
+            return std::nullopt;
+        }
+        if (writes && rd == rn) {
+            if (!literal || !it->second.flow.literal) return std::nullopt;
+            return *it->second.flow.literal;
+        }
+        if (a.labels.count(p)) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 size_t find_extra_entries(Program& program) {
@@ -123,17 +169,26 @@ size_t find_extra_entries(Program& program) {
                     it = f.extra_entries.erase(it);
                 }
             }
-            for (const auto& [addr, in] : a.code) {
-                if ((in.flow.kind != FlowKind::Branch && in.flow.kind != FlowKind::Call) || !in.flow.target) continue;
-                const uint32_t t = *in.flow.target & ~1u;
-                if (in.flow.kind == FlowKind::Branch && f.contains(t)) continue;  // local
-                const Target target = program.resolve(m, addr, t);
-                if (!target.function || t == target.function->addr) continue;
+            // `t` inside another function (or this one, for a computed target): an extra entry of it.
+            auto add_entry = [&](const Target& target, uint32_t t) {
+                if (!target.function || t == target.function->addr) return;
                 const FunctionKey tkey{static_cast<size_t>(target.module - program.modules.data()), target.function->addr};
                 Function& tf = program.modules[tkey.first].functions.at(tkey.second);
-                if (tf.extra_entries.count(t) || rejected[tkey].count(t)) continue;
+                if (tf.extra_entries.count(t) || rejected[tkey].count(t)) return;
                 tf.extra_entries.insert(t);
                 next.insert(tkey);
+            };
+            for (const auto& [addr, in] : a.code) {
+                if (const std::optional<uint32_t> lit = register_jump_literal(f, a, in); lit && m.contains(*lit, 4)) {
+                    const uint32_t value = m.read32(*lit);
+                    const Target target = program.resolve(m, *lit, value);
+                    if (target.function && target.function->thumb == ((value & 1u) != 0)) add_entry(target, value & ~1u);
+                }
+                const bool jump = in.flow.kind == FlowKind::Branch || in.flow.kind == FlowKind::IndirectCallTo;
+                if ((!jump && in.flow.kind != FlowKind::Call) || !in.flow.target) continue;
+                const uint32_t t = *in.flow.target & ~1u;
+                if (jump && f.contains(t) && ((*in.flow.target & 1u) != 0) == f.thumb) continue;  // local
+                add_entry(program.resolve(m, addr, t), t);
             }
         }
         dirty = std::move(next);
