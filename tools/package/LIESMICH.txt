@@ -19,7 +19,10 @@ Was das Programm macht
    Mal den freien C++-Compiler llvm-mingw von GitHub (181 MB, entpackt etwa 690 MB im Ordner
    tools\). Vorher fragt es nach. Der Download wird anhand seiner SHA-256-Prüfsumme geprüft.
    Das erste Bauen dauert einige Minuten; danach werden unveränderte Dateien wiederverwendet.
-7. Es startet das Spiel für einen Testlauf von 20 Sekunden, noch ohne Fenster.
+7. Es startet das Spiel für einen Testlauf von 20 Sekunden, noch ohne Fenster. Ruft das Spiel
+   Code an einer Stelle auf, die der Recompiler nicht kannte, merkt sich das Programm die Stelle
+   (data\learned_entries.txt), übersetzt und baut neu (nur geänderte Dateien) und startet noch
+   einmal, bis zu 40 Mal.
 8. Es schreibt einen Bericht nach data\report.txt und öffnet ihn. Darin steht auch, wie weit
    das Spiel im Testlauf gekommen ist.
 
@@ -48,6 +51,7 @@ Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\saves\     Spielstände (z. B. ASMP.sav)
   data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
   data\logs\      Protokolle von dsd, vom Bauen und vom Testlauf (game.log)
+  data\learned_entries.txt  im Testlauf gelernte Einsprünge (darf gelöscht werden)
   data\report.txt der Bericht
 Diese Dateien stammen aus deinem Spiel: bitte nicht weitergeben.
 Den Ordner data\ kannst du jederzeit löschen; das Programm legt ihn neu an.

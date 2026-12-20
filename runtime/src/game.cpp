@@ -97,8 +97,24 @@ void on_poll(recomp::Cpu&) {
     }
 }
 
-[[noreturn]] void on_dispatch_failed(recomp::Cpu&, uint32_t target) {
-    throw Fatal("code at " + hex(target) + " was called, but no recompiled function starts there (from " + last_function() + ")");
+// A call to code no recompiled function starts at. One line the launcher reads (it learns the address as an extra
+// entry point and builds again), and the machine words around the target and at the start of the last function
+// entered, to see why.
+[[noreturn]] void on_dispatch_failed(recomp::Cpu& cpu, uint32_t target) {
+    const recomp::ModuleInfo* m = recomp::module_at(cpu, target);
+    const bool thumb = target & 1;
+    const uint32_t at = target & ~1u;
+    if (m) log(std::string("missing entry: ") + m->name + " " + hex(at) + (thumb ? " thumb" : " arm") + " after " + last_function());
+    auto words = [&](uint32_t from, int count) {
+        std::string line;
+        for (int i = 0; i < count; ++i) line += (i ? " " : "") + hex(recomp::read32(cpu, from + 4 * i));
+        return line;
+    };
+    log("  code at " + hex((at & ~3u) - 16) + ": " + words((at & ~3u) - 16, 4) + " | " + words(at & ~3u, 8));
+    const recomp::TraceEntry& last = recomp::trace_ring[(recomp::trace_pos + recomp::kTraceSize - 1) % recomp::kTraceSize];
+    if (last.module) log("  code at " + hex(last.addr) + " (" + last_function() + "): " + words(last.addr & ~3u, 8));
+    throw Fatal("code at " + hex(target) + " was called, but no recompiled function starts there (from " + last_function() +
+                (m ? ")" : "; no module has code there)"));
 }
 
 std::vector<uint8_t> read_secure_area(const std::filesystem::path& extract_dir) {

@@ -52,7 +52,10 @@
 - [x] Kartenbus: ROM-Lesen, Card-DMA, Speicherstand.
 - [x] ARM7-Seite des FIFO-Protokolls (Handshake, Touch, Uhr, Energie; Sound zunächst nur bestätigt).
 - [x] Starterprogramm baut das Spiel (geladener Compiler) und startet es; Ticker-Thread im Paced-Modus.
-- [ ] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht.
+- [x] Fehlende Einsprünge (berechnete Adressen mitten in Funktionen) im Testlauf lernen und neu bauen.
+- [ ] Das echte Spiel im Testlauf so weit bringen, dass es seine Hauptschleife erreicht. Stand 0.3: Start,
+      SDK-Initialisierung und erste statische Konstruktoren laufen; dann ein Aufruf nach 0x02061128,
+      mitten in `func_020610fc`.
 - **Meilenstein:** Die Hauptschleife des Spiels läuft.
 
 ### 3. 2D und Eingabe

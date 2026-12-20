@@ -15,6 +15,7 @@ struct Slot {
 };
 
 std::vector<Slot> slots;  // all entries of all modules, sorted by address (module order within an address)
+std::vector<const ModuleInfo*> registered;
 
 [[noreturn]] void default_failed(Cpu&, uint32_t target) {
     std::fprintf(stderr, "recomp: no recompiled function at %08x\n", target);
@@ -34,6 +35,7 @@ bool matches(Cpu& cpu, const FunctionEntry& e) {
 
 void register_modules(const ModuleInfo* const* modules, size_t count) {
     slots.clear();
+    registered.assign(modules, modules + count);
     for (size_t m = 0; m < count; ++m)
         for (size_t i = 0; i < modules[m]->function_count; ++i) {
             const FunctionEntry& e = modules[m]->functions[i];
@@ -47,6 +49,19 @@ GameFunction find_function(Cpu& cpu, uint32_t addr) {
     auto it = std::lower_bound(slots.begin(), slots.end(), addr, [](const Slot& s, uint32_t a) { return s.addr < a; });
     for (; it != slots.end() && it->addr == addr; ++it)
         if (matches(cpu, *it->entry)) return it->entry->fn;
+    return nullptr;
+}
+
+const ModuleInfo* module_at(Cpu& cpu, uint32_t addr) {
+    addr &= ~1u;
+    for (const ModuleInfo* m : registered) {
+        if (addr < m->base || addr - m->base >= m->size) continue;
+        if (m->kind != ModuleKind::Overlay) return m;
+        // Entries are sorted by address within a module (see the generated tables).
+        const FunctionEntry* below = nullptr;
+        for (size_t i = 0; i < m->function_count && m->functions[i].addr <= addr; ++i) below = &m->functions[i];
+        if (below && matches(cpu, *below)) return m;
+    }
     return nullptr;
 }
 

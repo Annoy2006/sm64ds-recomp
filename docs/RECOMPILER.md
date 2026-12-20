@@ -54,6 +54,14 @@ void f_main_02000068(recomp::Cpu& cpu) { f_main_02000064_body(cpu, 0x02000068u);
 Neue Einsprünge machen eventuell weiteren Code erreichbar, deshalb wiederholt `find_extra_entries` die
 Analyse, bis sich nichts mehr ändert.
 
+**Gelernte Einsprünge:** Manche Einsprünge stehen nirgends: das Spiel berechnet eine Adresse mitten in
+einer Funktion selbst (etwa mit `adr`) und ruft sie über ein Register auf. Dann findet der Dispatcher zur
+Laufzeit keine Funktion; das Spielprogramm schreibt `missing entry: MODULE ADRESSE arm|thumb` ins Protokoll.
+Das Starterprogramm trägt die Adresse in `data/learned_entries.txt` ein, übersetzt und baut neu (nur die
+geänderten Dateien) und startet noch einmal. Der Recompiler liest die Datei mit `--entries`
+(`apply_learned_entries`): innerhalb einer Funktion wird die Adresse ein zusätzlicher Einsprung, in einer
+Lücke zwischen Funktionen beginnt dort eine neue Funktion bis zur nächsten.
+
 **Funktionstabellen und Dispatcher:** Jedes Modul bekommt eine nach Adressen sortierte Tabelle aller
 Einsprünge und eine `recomp::ModuleInfo`; `gen/modules.cpp` listet alle Module. Der Dispatcher
 (`runtime/src/dispatch.cpp`) sucht darin bei Funktionszeigern und mehrdeutigen Aufrufen. Ein

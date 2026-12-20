@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -29,7 +30,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.3";
+constexpr const char* kVersion = "0.4";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -266,9 +267,18 @@ fs::path choose_config(Report& r, const Options& opt, const fs::path& base, cons
     return own;
 }
 
-void recompile(Report& r, const fs::path& config, const fs::path& rom_config, const fs::path& gen,
-               const fs::path& overrides) {
-    r.title("Recompilation");
+// `quiet`: a repeat after a learned entry; the report only gets problems, the rest goes to the console.
+void recompile(Report& report, const fs::path& config, const fs::path& rom_config, const fs::path& gen,
+               const fs::path& overrides, const fs::path& learned, bool quiet = false) {
+    struct Sink {
+        Report& report;
+        bool quiet;
+        void line(const std::string& s) {
+            if (quiet) std::cout << s << "\n";
+            else report.line(s);
+        }
+    } r{report, quiet};
+    if (!quiet) report.title("Recompilation");
     rc::Program program;
     for (const rc::ModuleSpec& spec : rc::read_dsd_project(config, rom_config))
         program.modules.push_back(rc::load_module(spec));
@@ -278,6 +288,12 @@ void recompile(Report& r, const fs::path& config, const fs::path& rom_config, co
         r.line("Von der Runtime ersetzte Funktionen: " + std::to_string(list.size() - missing.size()) + " von " +
                std::to_string(list.size()));
         for (const std::string& m : missing) r.line("  nicht gefunden: " + m);
+    }
+    const std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
+    if (!entries.empty()) {
+        const auto problems = rc::apply_learned_entries(program, entries);
+        r.line("Gelernte Einsprünge (" + rc::path_text(learned.filename()) + "): " + std::to_string(entries.size()));
+        for (const std::string& p : problems) report.line("  nicht verwendet: " + p);
     }
     std::cout << program.modules.size() << " Module geladen, suche Einsprünge mitten in Funktionen ...\n" << std::flush;
     const size_t extra = rc::find_extra_entries(program);
@@ -322,25 +338,54 @@ void recompile(Report& r, const fs::path& config, const fs::path& rom_config, co
     for (const std::string& n : notes) r.line("  " + n);
 }
 
-// Starts the game for a few seconds (no picture yet) and puts what it logged into the report.
-void test_run(Report& r, const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
-              const fs::path& data, const fs::path& logs, const std::string& game_code) {
-    r.title("Testlauf");
+// One start of the game program for a few seconds (no picture yet).
+struct GameRun {
+    int code = 0;
+    std::vector<std::string> lines;             // the log
+    std::optional<rc::LearnedEntry> missing;    // a call into code no recompiled function starts at
+    std::vector<std::string> missing_context;   // the machine words the game logged with it
+};
+
+GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
+                   const fs::path& data, const fs::path& logs, const std::string& game_code) {
     const fs::path log = logs / "game.log";
     fs::remove(log);
     fs::create_directories(data / "saves");
-    const int seconds = static_cast<int>(opt.game_seconds);
-    r.line("Starte das Spiel für " + std::to_string(seconds) + " Sekunden (noch ohne Bild und Ton) ...");
-    const int code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", data / "saves" / (game_code + ".sav"),
-                                       "--seconds", std::to_string(seconds), "--status", "2"},
-                                 log);
-    switch (code) {
+    GameRun run;
+    run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", data / "saves" / (game_code + ".sav"),
+                                 "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2"},
+                           log);
+    std::istringstream in(read_text(log));
+    for (std::string l; std::getline(in, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        run.lines.push_back(l);
+        // "[runtime] missing entry: MODULE ADDR arm|thumb after MODULE:ADDR" (the last function entered)
+        const std::string tag = "[runtime] missing entry: ";
+        if (l.rfind(tag, 0) == 0) {
+            std::istringstream words(l.substr(tag.size()));
+            rc::LearnedEntry e;
+            std::string addr, mode, after_word, after;
+            if (words >> e.module >> addr >> mode >> after_word >> after && (mode == "arm" || mode == "thumb")) {
+                e.addr = static_cast<uint32_t>(std::stoul(addr, nullptr, 16));
+                e.thumb = mode == "thumb";
+                e.note = "after " + after;
+                run.missing = e;
+            }
+        } else if (run.missing && l.rfind("[runtime]   code at ", 0) == 0) {
+            run.missing_context.push_back(l.substr(10));
+        }
+    }
+    return run;
+}
+
+void report_run(Report& r, const GameRun& run, const fs::path& logs) {
+    switch (run.code) {
         case 0: r.line("Ergebnis: Das Spiel lief bis zum Zeitlimit ohne Fehler der Runtime."); break;
         case 1: r.line("Ergebnis: Das Spiel hat etwas getan, das die Runtime noch nicht kann (Details unten)."); break;
         case 2: r.line("Ergebnis: Das Spiel ließ sich nicht starten (Details unten)."); break;
         case 3: r.line("Ergebnis: Das Spiel ist abgestürzt; wo, steht unten nach \"CRASH\"."); break;
         default: {
-            const auto u = static_cast<uint32_t>(code);
+            const auto u = static_cast<uint32_t>(run.code);
             const std::string what = u == 0xC0000005u ? " (Speicherzugriffsfehler)"
                                      : u == 0xC00000FDu ? " (Stapelüberlauf)"
                                      : u == 0xC0000409u ? " (Abbruch)"
@@ -350,13 +395,8 @@ void test_run(Report& r, const Options& opt, const fs::path& exe, const fs::path
         }
     }
     // The whole log if short, otherwise its start and end (the report section is at the end).
-    std::istringstream in(read_text(log));
-    std::vector<std::string> lines;
-    for (std::string l; std::getline(in, l);) {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
-        lines.push_back(l);
-    }
-    r.line("Protokoll (" + rc::path_text(log) + "):");
+    r.line("Protokoll (" + rc::path_text(logs / "game.log") + "):");
+    const std::vector<std::string>& lines = run.lines;
     const size_t head = 40, tail = 120;
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines.size() > head + tail && i == head) r.line("  [... " + std::to_string(lines.size() - head - tail) + " Zeilen ...]");
@@ -436,19 +476,58 @@ int main(int argc, char** argv) {
         if (!fs::exists(rom_config)) throw Failure("Entpacktes ROM nicht gefunden: " + rc::path_text(rom_config));
 
         const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
-        recompile(report, config, rom_config, data / "gen", base / "overrides.txt");
+        const fs::path learned = data / "learned_entries.txt";
+        recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned);
         if (!opt.no_build) {
             const Say say = [&](const std::string& s) { report.line(s); };
+            const Say console = [](const std::string& s) { std::cout << s << "\n"; };
+            const fs::path runtime = opt.runtime.value_or(base / "runtime");
             report.title("Spiel bauen");
             const Toolchain tc = ensure_toolchain(say, base / "tools", opt.yes, opt.cxx);
-            const BuildResult built = build_game(say, tc, opt.runtime.value_or(base / "runtime"), data / "gen",
-                                                 data / "build", logs);
-            if (opt.game_seconds > 0) test_run(report, opt, built.exe, rom, extract, data, logs, info.game_code);
+            BuildResult built = build_game(say, tc, runtime, data / "gen", data / "build", logs);
+            if (opt.game_seconds > 0) {
+                report.title("Testlauf");
+                report.line("Starte das Spiel für " + std::to_string(static_cast<int>(opt.game_seconds)) +
+                            " Sekunden (noch ohne Bild und Ton) ...");
+                // A call into code no recompiled function starts at: learn the address as an entry point,
+                // translate and build again (only the changed files), start again.
+                constexpr int kMaxRounds = 40;
+                GameRun run;
+                for (int round = 1;; ++round) {
+                    std::cout << "Testlauf " << round << " ...\n" << std::flush;
+                    run = start_game(opt, built.exe, rom, extract, data, logs, info.game_code);
+                    if (!run.missing) break;
+                    std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
+                    const rc::LearnedEntry& e = *run.missing;
+                    bool known = false;
+                    for (const rc::LearnedEntry& k : entries) known |= k.module == e.module && k.addr == e.addr;
+                    const std::string what = e.module + " 0x" + hex(e.addr, 8) + (e.thumb ? " (Thumb)" : " (ARM)") + ", " +
+                                             (e.note.rfind("after ", 0) == 0 ? "zuletzt betreten: " + e.note.substr(6) : e.note);
+                    if (known) {
+                        report.line("Fehlender Einsprung " + what + " war schon gelernt, wurde aber nicht übernommen.");
+                        break;
+                    }
+                    if (round == kMaxRounds) {
+                        report.line("Nach " + std::to_string(kMaxRounds) + " Durchläufen abgebrochen; beim nächsten Start geht es weiter.");
+                        break;
+                    }
+                    report.line("Durchlauf " + std::to_string(round) + ": Einsprung " + what + " gelernt.");
+                    for (const std::string& c : run.missing_context) report.line("    " + c);
+                    entries.push_back(e);
+                    rc::write_learned_entries(learned, entries);
+                    std::cout << "Neuer Einsprung gelernt, übersetze und baue neu ...\n" << std::flush;
+                    recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned, true);
+                    built = build_game(console, tc, runtime, data / "gen", data / "build", logs);
+                }
+                report_run(report, run, logs);
+            }
         }
 
         report.title("Wie es weitergeht");
         report.line("Das Spiel startet jetzt aus dem übersetzten Code, aber noch ohne Bild, Ton und Eingabe: dieser");
-        report.line("Testlauf zeigt, wie weit es kommt. Grafik, Eingabe und Ton kommen in den nächsten Versionen.");
+        report.line("Testlauf zeigt, wie weit es kommt. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht");
+        report.line("kannte, lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");
+        report.line("Grafik, Eingabe und Ton kommen in den nächsten Versionen.");
     } catch (const std::exception& e) {
         report.line("");
         report.line(std::string("FEHLER: ") + e.what());

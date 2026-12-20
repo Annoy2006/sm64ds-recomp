@@ -3,8 +3,10 @@
 is put into a .nds file that looks like the EU release (game code ASMP, valid header checksum), with an
 extract folder and a dsd config whose module hash fits. The launcher (Linux build, copied into a kit folder
 like the Windows package) then recompiles it, builds the game program from runtime/src and the generated
-code with the given compiler, and starts it for a short test run. Checked: the report shows the build and a
-run up to the time limit; a second run reuses every object and the link.
+code with the given compiler, and starts it for a short test run. The stand-in game calls a computed address
+in the middle of a function, which no symbol names: the launcher must learn it from the game's log, build
+again and start again. Checked: the report shows the build, the learned entry and a run up to the time
+limit; a second run learns nothing new and reuses every object and the link.
 
 With MINGW_CXX set to an x86_64-w64-mingw32-clang++ (llvm-mingw), the game is also cross-built for Windows
 through the same code path (not run).
@@ -83,23 +85,33 @@ def main():
     if code != 0:
         print(out)
         sys.exit(f"launcher exited with {code}")
+    mid = next(value for sym, value, *_ in rom_boot_test.elf_symbols(WORK / "game.elf") if sym == "helper_mid")
     expect(out, "Spielcode:       ASMP (Europa)", "Sie passt zu deinem ROM", "Spiel bauen", "Compiler: " + cxx,
-           "Testlauf", "Ergebnis: Das Spiel lief bis zum Zeitlimit", "boot: ", "end: time limit reached (3 s)",
+           "Testlauf", f"Durchlauf 1: Einsprung main {mid:#010x} (ARM), zuletzt betreten: main:",
+           "    code at ", "Ergebnis: Das Spiel lief bis zum Zeitlimit", "boot: ", "end: time limit reached (3 s)",
            "----- report -----")
+    if "Durchlauf 2" in out:
+        print(out)
+        sys.exit("more than one round of learning")
+    learned = (kit / "data/learned_entries.txt").read_text()
+    if f"main {mid:#010x} arm  # after main:" not in learned:
+        sys.exit(f"learned_entries.txt does not hold the entry:\n{learned}")
     game = kit / "data/build/SM64DS-Game"
     if not game.exists():
         sys.exit("no game program built")
     save = kit / "data/saves/ASMP.sav"
     if not save.exists() or save.stat().st_size != 512:
         sys.exit(f"save file missing or wrong size: {save}")
-    print("launcher build: first run ok (built, ran to the time limit, save file written)")
+    print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
 
     stamp = game.stat().st_mtime_ns
     code, out = launcher(kit, *common, "--cxx", cxx, "--game-seconds", "1")
     if code != 0:
         print(out)
         sys.exit(f"second launcher run exited with {code}")
-    expect(out, "Spiel ist aktuell (alle", "end: time limit reached (1 s)")
+    expect(out, "Gelernte Einsprünge (learned_entries.txt): 1", "Spiel ist aktuell (alle", "end: time limit reached (1 s)")
+    if "Durchlauf" in out:
+        sys.exit("the second run learned again")
     if game.stat().st_mtime_ns != stamp:
         sys.exit("the game program was linked again although nothing changed")
     print("launcher build: second run ok (all objects and the link reused)")

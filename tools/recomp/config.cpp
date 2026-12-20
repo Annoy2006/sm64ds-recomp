@@ -263,6 +263,75 @@ std::vector<std::string> apply_overrides(Program& program, const std::vector<Ove
     return missing;
 }
 
+std::vector<LearnedEntry> read_learned_entries(const fs::path& path) {
+    std::vector<LearnedEntry> out;
+    std::ifstream in(path);
+    if (!in) return out;
+    std::string line;
+    for (size_t number = 1; std::getline(in, line); ++number) {
+        std::string note;
+        if (const size_t hash = line.find('#'); hash != std::string::npos) {
+            note = line.substr(hash + 1);
+            line.resize(hash);
+            const size_t start = note.find_first_not_of(' ');
+            note = start == std::string::npos ? "" : note.substr(start);
+        }
+        std::istringstream words(line);
+        LearnedEntry e;
+        std::string addr, mode;
+        if (!(words >> e.module)) continue;  // empty or comment
+        if (!(words >> addr >> mode) || (mode != "arm" && mode != "thumb"))
+            throw std::runtime_error(path_text(path) + ":" + std::to_string(number) + ": expected MODULE 0xADDR arm|thumb");
+        e.addr = static_cast<uint32_t>(std::stoul(addr, nullptr, 16));
+        e.thumb = mode == "thumb";
+        e.note = note;
+        out.push_back(e);
+    }
+    return out;
+}
+
+void write_learned_entries(const fs::path& path, const std::vector<LearnedEntry>& entries) {
+    std::string text = "# Entry points the game program reported at run time (written by SM64DS-Recomp).\n";
+    for (const LearnedEntry& e : entries)
+        text += e.module + " 0x" + hex8(e.addr) + (e.thumb ? " thumb" : " arm") + (e.note.empty() ? "" : "  # " + e.note) + "\n";
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+std::vector<std::string> apply_learned_entries(Program& program, const std::vector<LearnedEntry>& entries) {
+    std::vector<std::string> problems;
+    for (const LearnedEntry& e : entries) {
+        const std::string what = e.module + " 0x" + hex8(e.addr);
+        Module* m = nullptr;
+        for (Module& candidate : program.modules)
+            if (candidate.name == e.module) m = &candidate;
+        if (!m) {
+            problems.push_back(what + ": no such module");
+            continue;
+        }
+        if (!m->contains(e.addr, e.thumb ? 2 : 4) || (e.addr & (e.thumb ? 1u : 3u))) {
+            problems.push_back(what + ": not an instruction address in the module");
+            continue;
+        }
+        auto next = m->functions.upper_bound(e.addr);
+        if (next != m->functions.begin()) {
+            Function& f = std::prev(next)->second;
+            if (f.contains(e.addr)) {
+                if (f.thumb != e.thumb) problems.push_back(what + ": " + f.name + " is " + (f.thumb ? "Thumb" : "ARM") + " code");
+                else if (e.addr != f.addr) f.extra_entries.insert(e.addr);
+                continue;
+            }
+        }
+        Function f;
+        f.name = "func_" + hex8(e.addr);
+        f.module = m->name;
+        f.addr = e.addr;
+        f.thumb = e.thumb;
+        f.size = (next != m->functions.end() ? next->first : m->base + static_cast<uint32_t>(m->bytes.size())) - e.addr;
+        m->functions.emplace(e.addr, f);
+    }
+    return problems;
+}
+
 std::vector<uint8_t> read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("cannot open " + path_text(path));

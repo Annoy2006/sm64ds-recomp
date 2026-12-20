@@ -141,6 +141,12 @@ ARM7-Nachrichten je Kanal, Kartenzugriffe, Register und die zuletzt betretenen F
 Recompiler an den Anfang jeder Funktion `RECOMP_ENTER`, das Modul und Adresse in einen Ring von 64 Einträgen
 schreibt.
 
+Ruft das Spiel Code auf, an dem keine übersetzte Funktion beginnt, schreibt der Host eine Zeile
+`missing entry: MODULE ADRESSE arm|thumb after MODUL:ADRESSE` (dazu die Maschinenwörter um das Ziel und am
+Anfang der zuletzt betretenen Funktion) und beendet den Lauf mit Code 1. Das Modul bestimmt `module_at`:
+ein residentes Modul über seinen Adressbereich, ein Overlay nur, wenn es gerade geladen ist. Das
+Starterprogramm lernt daraus den Einsprung (siehe RECOMPILER.md).
+
 Stürzt das Programm hart ab (Speicherzugriffsfehler, Stapelüberlauf), schreibt `crash.cpp` noch Art des
 Absturzes, Register und die letzten Funktionen nach stderr und beendet es mit Code 3. Dafür haben die
 Koroutinen-Stacks unter Linux eine Schutzseite (Windows-Fibers haben sie ohnehin), und das Spielprogramm

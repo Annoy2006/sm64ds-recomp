@@ -25,7 +25,8 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 - **Starterprogramm (`SM64DS-Recomp.exe`):** fragt per Dateidialog nach dem ROM, prüft den Header,
   entpackt mit dsd, vergleicht die Prüfsummen der Decomp-Konfiguration mit dem ROM (sonst `dsd init`),
   recompiliert alles nach C++, baut daraus das Spielprogramm (unter Windows mit llvm-mingw, das es einmalig
-  lädt und per SHA-256 prüft), startet es für einen Testlauf und schreibt einen Bericht. Für Windows als
+  lädt und per SHA-256 prüft), startet es für einen Testlauf und schreibt einen Bericht. Ruft das Spiel
+  Code auf, den der Recompiler nicht kannte, lernt der Starter den Einsprung und baut neu. Für Windows als
   ZIP-Paket mit dsd, Konfiguration und dem Quelltext der Runtime.
 - **Runtime (Phase 2, Grundlage):** Speicherkarte mit VRAM-Bänken, I/O, Interrupts wie im BIOS, Timer, DMA,
   Divider/Wurzel, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-Funktionen und die SDK-Threads auf Koroutinen;

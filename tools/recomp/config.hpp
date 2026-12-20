@@ -54,4 +54,20 @@ std::vector<Override> read_overrides(const std::filesystem::path& path);
 // Marks the functions; returns messages for overrides whose function was not found.
 std::vector<std::string> apply_overrides(Program& program, const std::vector<Override>& overrides);
 
+// Entry points learned at run time: calls into code that no symbol, relocation or direct branch names (a
+// callback address the game computes, for example). The game program reports them, the launcher collects
+// them. One per line: "MODULE 0xADDR arm|thumb [# note]".
+struct LearnedEntry {
+    std::string module;
+    uint32_t addr = 0;
+    bool thumb = false;
+    std::string note;
+};
+std::vector<LearnedEntry> read_learned_entries(const std::filesystem::path& path);  // no file: none
+void write_learned_entries(const std::filesystem::path& path, const std::vector<LearnedEntry>& entries);
+// Inside a function an entry becomes one of its extra entries; in a gap between functions it starts a new
+// function that reaches up to the next one. Returns messages for entries that do not fit (unknown module,
+// address outside it, mode different from the function's). find_extra_entries drops entries that are not code.
+std::vector<std::string> apply_learned_entries(Program& program, const std::vector<LearnedEntry>& entries);
+
 }  // namespace rc

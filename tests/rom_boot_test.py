@@ -88,6 +88,7 @@ def expected(first_run):
         ("X/Y buttons", lambda v: v == 0x2C00),
         ("language German, brightest backlight", lambda v: v == 0x33),
         ("MAC address", lambda v: v == 0x45BF0900),
+        ("callback in the middle of a function (learned entry)", lambda v: v == 0x1EA4ED00),
         ("end marker", lambda v: v == 0x600DF00D),
     ]
 
@@ -105,14 +106,22 @@ def assemble(work):
     return binary.read_bytes()
 
 
+def learned_entries(work):
+    """The entry point the game reaches only through a computed address, as the launcher would learn it."""
+    mid = next(value for sym, value, *_ in elf_symbols(work / "game.elf") if sym == "helper_mid")
+    return f"main {mid:#010x} arm  # after main:02000bc8\n"
+
+
 def build(work):
     assemble(work)
     binary = work / "game.bin"
     gen = work / "gen"
     for f in gen.glob("*.cpp") if gen.exists() else []:
         f.unlink()
+    entries = work / "learned_entries.txt"
+    entries.write_text(learned_entries(work))
     print(run([str(BUILD / "recomp"), "--module", "main", "--binary", str(binary), "--base", hex(BASE),
-               "--symbols", str(work / "symbols.txt"), "--out", str(gen)]).strip())
+               "--symbols", str(work / "symbols.txt"), "--entries", str(entries), "--out", str(gen)]).strip())
     game = work / "game"
     run(["clang++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined",
          "-fsanitize-trap=undefined", "-I", str(ROOT / "runtime/include"), "-I", str(ROOT / "runtime/src"),
@@ -123,7 +132,7 @@ def build(work):
 
 def start(game, rom, save, extract=None, extra=()):
     args = [str(game), "--rom", str(rom), "--virtual", "--frames", "40", "--status", "0", "--save", str(save),
-            "--dump", f"{RESULTS:x}", "28", *extra]
+            "--dump", f"{RESULTS:x}", "29", *extra]
     if extract:
         args += ["--extract", str(extract)]
     p = subprocess.run(args, capture_output=True, text=True, timeout=120)

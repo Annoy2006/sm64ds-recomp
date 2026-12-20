@@ -8,7 +8,8 @@
 //       a single module (used by the tests)
 //
 // Common options: --chunk N (functions per generated file, default 200), --overrides FILE (functions the
-// runtime replaces, config/overrides.txt)
+// runtime replaces, config/overrides.txt), --entries FILE (entry points learned at run time, see
+// rc::LearnedEntry)
 
 #include <cctype>
 #include <filesystem>
@@ -20,7 +21,7 @@
 namespace {
 
 struct Options {
-    std::string project, rom_config, overrides;
+    std::string project, rom_config, overrides, entries;
     rc::ModuleSpec single;
     bool have_base = false;
     std::string out;
@@ -45,6 +46,7 @@ Options parse(int argc, char** argv) {
         if (a == "--project") o.project = value();
         else if (a == "--rom-config") o.rom_config = value();
         else if (a == "--overrides") o.overrides = value();
+        else if (a == "--entries") o.entries = value();
         else if (a == "--module") o.single.name = value();
         else if (a == "--binary") o.single.binary = value();
         else if (a == "--symbols") o.single.symbols = value();
@@ -85,6 +87,9 @@ int main(int argc, char** argv) try {
     if (!opt.overrides.empty())
         for (const std::string& m : rc::apply_overrides(program, rc::read_overrides(opt.overrides)))
             std::cerr << "recomp: override target not found: " << m << "\n";
+    if (!opt.entries.empty())
+        for (const std::string& p : rc::apply_learned_entries(program, rc::read_learned_entries(opt.entries)))
+            std::cerr << "recomp: learned entry not used: " << p << "\n";
     const size_t extra = rc::find_extra_entries(program);
 
     std::vector<std::string> files;

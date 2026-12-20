@@ -279,10 +279,24 @@ FUNC entry
     ldr r0, [r0]
     str r0, [r10, #104]              @ 26: MAC address, first 4 bytes
 
+    @ A callback address the game computes itself (into the middle of a function) and calls through a
+    @ register: no symbol, relocation or direct branch names it, so only a learned entry makes it callable.
+    adr r0, helper_mid
+    blx r0
+    str r0, [r10, #108]              @ 27: value from the learned entry
+
     ldr r0, =0x600DF00D
-    str r0, [r10, #108]              @ 27: end marker
+    str r0, [r10, #112]              @ 28: end marker
 1:  b 1b                             @ the host stops after its frame limit
 ENDF entry
+
+FUNC helper_with_mid
+    mov r0, #0x11
+    bx lr
+helper_mid:
+    ldr r0, =0x1EA4ED00
+    bx lr
+ENDF helper_with_mid
 
 @ Waits for a word in the receive FIFO.
 FUNC recv_word
