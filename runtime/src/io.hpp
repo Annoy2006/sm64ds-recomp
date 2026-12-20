@@ -17,4 +17,8 @@ void write8(recomp::Cpu& cpu, uint32_t addr, uint8_t value);
 void write16(recomp::Cpu& cpu, uint32_t addr, uint16_t value);
 void write32(recomp::Cpu& cpu, uint32_t addr, uint32_t value);
 
+// Registers kept as written (2D engines, POWCNT1, ...), by offset from 0x04000000: for the renderer.
+uint16_t reg16(uint32_t off);
+uint32_t reg32(uint32_t off);
+
 }  // namespace ds::io

@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "arm7.hpp"
+#include "gpu2d.hpp"
 #include "hw.hpp"
 
 namespace ds {
@@ -122,6 +123,7 @@ void line_event(recomp::Cpu& cpu) {
         if (display.dispstat & 0x0008) raise_irq(cpu, kIrqVBlank);
         dma_trigger(cpu, kDmaVBlank);
         arm7_vblank(cpu);
+        gpu2d_vblank();
         if (display.on_vblank) display.on_vblank();
     } else if (line == kLines - 1) {
         display.dispstat &= ~0x0001;  // VBlank flag clears in the last line
@@ -139,11 +141,14 @@ void line_event(recomp::Cpu& cpu) {
 
 void hblank_event(recomp::Cpu& cpu) {
     display.dispstat |= 0x0002;
-    if (display.dispstat & 0x0010) raise_irq(cpu, kIrqHBlank);
     if (display.vcount < 192) {
-        dma_trigger(cpu, kDmaHBlank);
+        // The line is drawn with the registers as they are now; HBlank DMA and the HBlank interrupt
+        // change them for the next one.
+        gpu2d_render_line(display.vcount);
         if (display.on_hblank) display.on_hblank(display.vcount);
     }
+    if (display.dispstat & 0x0010) raise_irq(cpu, kIrqHBlank);
+    if (display.vcount < 192) dma_trigger(cpu, kDmaHBlank);
 }
 
 void hw_reset(ClockMode mode) {

@@ -6,6 +6,7 @@
 #include <array>
 
 #include "card.hpp"
+#include "gpu2d.hpp"
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -176,6 +177,11 @@ void write_word(recomp::Cpu& cpu, uint32_t addr, uint32_t value, uint32_t mask) 
     if (off < kRawSize) {
         if (!plain(off)) log_once("I/O write to an unhandled register", addr);
         raw_write(off, value, mask);
+        // BG2/BG3 reference points (BGxX, BGxY): the engine reloads its internal copy.
+        const uint32_t e = off & 0xFFF;
+        if ((off < 0x70 || (off >= 0x1000 && off < 0x1070)) && ((e >= 0x28 && e < 0x30) || (e >= 0x38 && e < 0x40)))
+            gpu2d_affine_written(off >= 0x1000 ? 1 : 0, e >= 0x38 ? 3 : 2);
+        if (e == 0x64 && off < 0x70 && (raw_read(0x64) & 0x80000000u)) log_once("display capture is not emulated yet", raw_read(0x64));
         return;
     }
     log_once("I/O write outside the register area", addr);
@@ -184,6 +190,9 @@ void write_word(recomp::Cpu& cpu, uint32_t addr, uint32_t value, uint32_t mask) 
 }  // namespace
 
 void reset() { raw.fill(0); }
+
+uint16_t reg16(uint32_t off) { return off + 1 < kRawSize ? static_cast<uint16_t>(raw[off] | (raw[off + 1] << 8)) : 0; }
+uint32_t reg32(uint32_t off) { return off + 3 < kRawSize ? raw_read(off) : 0; }
 
 uint8_t read8(recomp::Cpu& cpu, uint32_t addr) { return static_cast<uint8_t>(read_word(cpu, addr & ~3u) >> ((addr & 3) * 8)); }
 uint16_t read16(recomp::Cpu& cpu, uint32_t addr) { return static_cast<uint16_t>(read_word(cpu, addr & ~3u) >> ((addr & 2) * 8)); }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds the Windows package: SM64DS-Recomp.exe, dsd, the sm64ds-decomp configuration, the runtime
-sources (the launcher compiles them with the generated code on the user's PC), a readme and the licenses,
-as dist/SM64DS-Recomp-<version>-windows.zip. Contains no ROM data.
+sources (the launcher compiles them with the generated code on the user's PC), SDL3 for the window
+(headers, import library, SDL3.dll from the pinned release), a readme and the licenses, as
+dist/SM64DS-Recomp-<version>-windows.zip. Contains no ROM data.
 
     python3 tools/package_kit.py        (needs MinGW-w64, CMake, Ninja, git, network)
 """
@@ -16,12 +17,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fetch_dsd  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VERSION = "0.5"
+VERSION = "0.6"
 BUILD = ROOT / "build-win"
 DIST = ROOT / "dist"
 DECOMP_URL = "https://github.com/tangOS-decomps/sm64ds-decomp"
 DECOMP_COMMIT = "9e2d3a961e9f6394dd092c3be3a9a0ab26ab7815"
 DSD_LICENSE_URL = "https://github.com/AetiasHax/ds-decomp"
+SDL3_VERSION = "3.4.22"
+SDL3_URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL3_VERSION}/SDL3-devel-{SDL3_VERSION}-mingw.zip"
+SDL3_SHA256 = "18ae5d4d6fd5ee3d2f1b1333d317f849a3e0ac4dc1c607e2d8adc20a652ad24f"
 
 
 def run(cmd, **kw):
@@ -56,6 +60,30 @@ def dsd_license():
     return repo / "LICENSE"
 
 
+def fetch_sdl3():
+    """SDL3's MinGW development package at the pinned version, checked against its SHA-256. Returns its
+    x86_64-w64-mingw32 folder."""
+    import hashlib
+    import urllib.request
+    base = ROOT / "build" / "sdl3"
+    archive = base / f"SDL3-devel-{SDL3_VERSION}-mingw.zip"
+    if not archive.exists():
+        base.mkdir(parents=True, exist_ok=True)
+        tmp = archive.with_suffix(".part")
+        with urllib.request.urlopen(SDL3_URL) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f)
+        tmp.rename(archive)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if digest != SDL3_SHA256:
+        archive.unlink()
+        sys.exit(f"SDL3 download has SHA-256 {digest}, expected {SDL3_SHA256}")
+    out = base / f"SDL3-{SDL3_VERSION}"
+    if not out.exists():
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(base)
+    return out / "x86_64-w64-mingw32"
+
+
 def build_game_release():
     """The llvm-mingw release name pinned in tools/launcher/build_game.cpp (for the readme)."""
     import re
@@ -67,6 +95,7 @@ def main():
     exe = build_exe()
     dsd = fetch_dsd.fetch("windows")
     decomp = fetch_decomp()
+    sdl3 = fetch_sdl3()
 
     name = f"SM64DS-Recomp-{VERSION}-windows"
     stage = DIST / name / "SM64DS-Recomp"
@@ -82,12 +111,18 @@ def main():
         (stage / "runtime" / sub_dir).mkdir(parents=True, exist_ok=True)
         for f in sorted((ROOT / "runtime" / sub_dir).glob(pattern)):
             shutil.copy(f, stage / "runtime" / sub_dir / f.name)
+    shutil.copytree(sdl3 / "include/SDL3", stage / "sdl3/include/SDL3")
+    (stage / "sdl3/lib").mkdir()
+    (stage / "sdl3/bin").mkdir()
+    shutil.copy(sdl3 / "lib/libSDL3.dll.a", stage / "sdl3/lib/libSDL3.dll.a")
+    shutil.copy(sdl3 / "bin/SDL3.dll", stage / "sdl3/bin/SDL3.dll")
+    shutil.copy(sdl3 / "share/licenses/SDL3/LICENSE.txt", stage / "licenses/SDL3-LICENSE.txt")
     shutil.copy(decomp / "LICENSE", stage / "licenses/sm64ds-decomp-LICENSE.txt")
     shutil.copy(dsd_license(), stage / "licenses/dsd-LICENSE.txt")
     readme = (ROOT / "tools/package/LIESMICH.txt").read_text(encoding="utf-8")
     readme = readme.replace("{VERSION}", VERSION).replace("{DSD_VERSION}", fetch_dsd.VERSION)
     readme = readme.replace("{DECOMP_COMMIT}", DECOMP_COMMIT[:7])
-    readme = readme.replace("{LLVM_MINGW}", build_game_release())
+    readme = readme.replace("{LLVM_MINGW}", build_game_release()).replace("{SDL3_VERSION}", SDL3_VERSION)
     (stage / "LIESMICH.txt").write_bytes(readme.replace("\n", "\r\n").encode("utf-8"))
 
     archive = DIST / f"{name}.zip"

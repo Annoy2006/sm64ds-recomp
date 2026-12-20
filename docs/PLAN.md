@@ -66,8 +66,10 @@
 - **Meilenstein erreicht (0.5):** Die Hauptschleife des Spiels läuft.
 
 ### 3. 2D und Eingabe
-- [ ] 2D-Engines A und B, Fenster mit beiden Bildschirmen (SDL3).
-- [ ] Tasten, Touchscreen über die Maus.
+- [x] 2D-Engines A und B (zeilenweise; BGs, OBJs, Fenster, Farbeffekte, Helligkeit), Tests nach GBATEK.
+- [x] Fenster mit beiden Bildschirmen (SDL3), Bildschirmfotos (PNG und Textbild) im Testlauf.
+- [x] Tastatur, Gamepad, Touchscreen über die Maus; das Spiel startet auch für sich (`Spielen.bat`).
+- [ ] Mosaik, Display-Capture, Main-Memory-Display (bisher nicht gebraucht; das Spiel meldet es im Protokoll).
 - **Meilenstein:** Titelbild und Menüs sind zu sehen.
 
 ### 4. 3D

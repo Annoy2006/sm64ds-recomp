@@ -50,6 +50,7 @@ struct Memory {
 
     // Per view and slot: the banks mapped there.
     std::array<std::vector<std::vector<Mapping>>, static_cast<size_t>(View::Count)> views;
+    uint32_t view_generation = 0;  // counts changes of `views` (the 2D engines cache their slot pointers)
 };
 
 extern Memory mem;

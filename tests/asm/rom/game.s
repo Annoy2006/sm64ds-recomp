@@ -35,6 +35,21 @@ FUNC entry
     add r11, r4, #0x100              @ for halfword accesses above 0xFF
     ldr r10, =RESULTS
 
+    @ Both screens a known color for the screenshot check: engine A on top with a red backdrop, engine B
+    @ below with a blue one (display mode 1, no layers).
+    ldr r0, =0x8203
+    str r0, [r4, #0x304]             @ POWCNT1: LCDs, engines A and B, A on the top screen
+    mov r0, #0x10000
+    str r0, [r4]                     @ DISPCNT A
+    add r1, r4, #0x1000
+    str r0, [r1]                     @ DISPCNT B
+    mov r1, #0x05000000
+    ldr r0, =0x001F
+    strh r0, [r1]                    @ engine A backdrop: red
+    ldr r0, =0x7C00
+    add r1, r1, #0x400
+    strh r0, [r1]                    @ engine B backdrop: blue
+
     ldr r0, =secure_area             @ 0, 1: secure area as loaded
     ldr r1, [r0]
     str r1, [r10, #0]

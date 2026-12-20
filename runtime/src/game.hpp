@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 
+#include "frontend.hpp"
 #include "hw.hpp"
 #include "recomp/ops.hpp"
 #include "rom.hpp"
@@ -21,6 +22,10 @@ struct GameOptions {
     uint64_t max_frames = 0;     // stop after this many frames (0: no limit)
     double status_interval = 5;  // host seconds between status lines in the log (0: none)
     FirmwareSettings firmware;
+    std::filesystem::path screenshot_dir;  // PNGs of both screens go here (empty: none)
+    uint64_t screenshot_every = 0;         // a screenshot every this many frames, and one at the end (last.png)
+    bool window = false;                   // show the game in a window and take input from it (needs SDL3)
+    FrontendOptions frontend;
     std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3
 };
 

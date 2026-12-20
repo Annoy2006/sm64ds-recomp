@@ -20,6 +20,9 @@ NitroSDK-Spiel erprobt hat.
 | `src/cpu.cpp` | CP15, Poll-Punkte, Fehler |
 | `src/bios.cpp` | BIOS-Funktionen (SWI) |
 | `src/threads.*`, `src/coroutine*` | SDK-Threads auf Koroutinen |
+| `src/gpu2d.*` | 2D-Engines A und B, zeilenweise; die fertigen Bildschirme |
+| `src/png.*` | Bildschirmfotos (PNG) und Textbild für den Bericht |
+| `src/frontend*`, `src/input.cpp` | Fenster mit SDL3, Tastatur, Gamepad, Maus als Touchscreen |
 
 ## Speicher
 
@@ -134,6 +137,48 @@ die das Spiel über den FIFO schickt, so wie es der ARM7-Code des Nintendo-SDK t
 
 Unbekannte Anfragen werden protokolliert (je Kanal die ersten zwölf), damit der Testlauf zeigt, was fehlt.
 
+## 2D-Grafik
+
+`gpu2d.cpp` zeichnet die beiden 2D-Engines Zeile für Zeile in der HBlank jeder sichtbaren Zeile, wie die
+Hardware: Registeränderungen mitten im Bild (HBlank-DMA, Interrupts) wirken ab der Zeile, in der sie
+geschehen. Zu Beginn der VBlank kopiert `gpu2d_vblank` beide Ausgaben nach `screens` (oben, unten; Bit 15 von
+POWCNT1 tauscht die Engines). Nach GBATEK "DS Video":
+
+- BGs: Text (4 und 8 bpp, erweiterte Paletten, Spiegeln, Scrollen, große Karten), Affin, erweitert (affine
+  16-Bit-Karten, 256-Farben- und Direktfarben-Bitmaps) und große Bitmaps; die internen Referenzpunkte
+  wachsen je Zeile um PB/PD und werden zu Bildbeginn und nach einem Schreibzugriff neu geladen.
+- OBJs: 16 und 256 Farben, erweiterte Paletten, 1D/2D-Zuordnung, Bitmap-OBJs, affine und doppelt große
+  OBJs, OBJ-Fenster, halbtransparente OBJs.
+- Fenster 0/1/OBJ, Alpha-Blending, Aufhellen, Abdunkeln, Master-Helligkeit (auf 6 Bit je Kanal).
+- Anzeigemodi: aus (weiß), normal, VRAM-Anzeige eines Bankes. Main-Memory-Display und Display-Capture
+  meldet das Protokoll einmal; Mosaik fehlt noch.
+- Die 3D-Ebene (BG0 von Engine A im 3D-Modus) bleibt durchsichtig, bis es die 3D-Engine gibt.
+
+Geschwindigkeit: Die Zeiger auf die VRAM-Bänke werden nur neu bestimmt, wenn sich die Zuordnung ändert
+(`mem.view_generation`); Text-BGs und normale OBJs lesen eine Kachelzeile auf einmal; die Farbumrechnung
+mit Helligkeit ist eine Tabelle. Ein extremer Fall (beide Engines mit 4 BGs und 128 OBJs von 64x64) braucht
+hier etwa 3 ms je Bild.
+
+`png.cpp` schreibt Bildschirmfotos (beide Bildschirme untereinander, 256x384) als PNG ohne Kompression und
+ein grobes Textbild für den Bericht. `--screenshots ORDNER --shot-every N` macht alle N Bilder eines
+(`frame_NNNNN.png`) und am Ende `last.png`; der Bericht des Spiels zeigt das Textbild des letzten Bildes.
+
+## Fenster und Eingabe
+
+`frontend_sdl.cpp` (mit `RECOMP_HAVE_SDL3`, sonst ohne Fenster) zeigt beide Bildschirme in einem Fenster
+(Vielfaches von 256x384, skalierbar, F11 Vollbild) und liest Tastatur, Gamepads und Maus. Es läuft im
+Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
+Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
+KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchscreen des ARM7; Links und
+Rechts (bzw. Oben und Unten) zugleich gelten als keines von beiden.
+
+Belegung (Tasten nach Lage): Pfeiltasten = Steuerkreuz, D/S/W/A = A/B/X/Y, Q/E = L/R, Enter = Start,
+Rücktaste oder rechte Umschalttaste = Select. Gamepads nach Lage der Tasten wie beim DS, Schultertasten und
+Trigger = L/R, linker Stick = Steuerkreuz. Linke Maustaste auf dem unteren Bild = Touch.
+
+Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie),
+öffnet das Fenster und schreibt sein Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es.
+
 ## Spiel-Host
 
 `game.cpp` (`run_game`) verbindet alles: ROM laden, Runtime zurücksetzen, Module des übersetzten Codes
@@ -157,15 +202,22 @@ bekommt unter Windows 16 MiB Stack für den ersten Thread statt 1 MiB.
 
     SM64DS-Game --rom DATEI [--extract ORDNER] [--save DATEI] [--seconds N] [--frames N]
                 [--language N] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
+                [--screenshots ORDNER] [--shot-every N] [--window] [--scale N] [--fullscreen]
 
 Das Starterprogramm baut dieses Programm auf dem PC des Nutzers (`tools/launcher/build_game.cpp`): unter
 Windows mit llvm-mingw, das es einmalig lädt und per SHA-256 prüft; die Objekte werden parallel übersetzt
-und über einen Schlüssel aus Quelltext, Headern, Flags und Compiler wiederverwendet.
+und über einen Schlüssel aus Quelltext, Headern, Flags und Compiler wiederverwendet. Liegt SDL3 im
+Paket (`sdl3/`: Header, Importbibliothek, `SDL3.dll`), wird das Spiel mit Fenster gebaut und `SDL3.dll`
+neben das Spiel kopiert.
 
 ## Tests
 
 - `build/runtime_tests`: Unit-Tests für Speicherkarte, VRAM-Zuordnung, Divider, Wurzel, Timer,
-  Anzeige-Timing, DMA, FIFO, Interrupt-Eintritt, CP15 und BIOS (LZ77-Daten von ndspy).
+  Anzeige-Timing, DMA, FIFO, Interrupt-Eintritt, CP15 und BIOS (LZ77-Daten von ndspy); 2D-Grafik mit
+  selbst gebauten Grafikdaten, deren Pixel von Hand nach GBATEK berechnet sind, und ein Vergleich des
+  schnellen OBJ-Wegs mit dem allgemeinen (300 zufällige OBJs); PNG-Prüfsummen und -Aufbau; Eingabe; mit
+  SDL3 das Fenster auf SDLs Offscreen-Treiber (Bild zurückgelesen, Tasten, Gamepad, Maus, Schließen).
+  Mit SDL3 bauen: `cmake -B build -DSDL3_DIR=.../lib/cmake/SDL3`.
 - `tests/runtime_asm_test.py`: zwei Assemblerprogramme, recompiliert und auf der Runtime ausgeführt.
   `boot.s` macht, was ein SDK-Spiel beim Start macht (CP15, IRQ-Stack und -Handler, Warteschleife auf
   einen Zähler aus dem Handler, BIOS-Waits aus ARM und Thumb, Divider, Wurzel, DMA, Timer). `threads.s`
@@ -174,13 +226,16 @@ und über einen Schlüssel aus Quelltext, Headern, Flags und Compiler wiederverw
 - Die Differenztests (`tests/difftest.py`) laufen auf dem Speichersystem der Runtime.
 - `tests/rom_boot_test.py`: `tests/asm/rom/game.s` als kleines `.nds` mit SDK-artigem Start: Handshake, Uhr,
   ROM-Lesen per CPU und per DMA, Spielstand schreiben und in einem zweiten Lauf wieder lesen, Sound-Listen
-  und Alarme, VBlank-Zähler, Firmware-Werte; einmal mit verschlüsselter Secure Area.
+  und Alarme, VBlank-Zähler, Firmware-Werte; einmal mit verschlüsselter Secure Area. Das Spiel färbt
+  beide Bildschirme; die Bildschirmfotos (mit zlib dekodiert) und das Textbild müssen die Farben zeigen.
+  Mit SDL3 läuft es zusätzlich einmal im (Offscreen-)Fenster.
 - `tests/launcher_build_test.py`: das Starterprogramm baut dasselbe Spiel und startet es (zweiter Lauf
-  verwendet alles wieder); mit `MINGW_CXX` zusätzlich als Windows-Programm gebaut.
+  verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` im Fenster; mit `MINGW_CXX`
+  zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster.
 
 ## Noch offen
 
-- **Grafik:** 2D-Engines, 3D-Geometrie und -Renderer, SDL3-Fenster, Eingabe.
+- **Grafik:** 3D-Geometrie und -Renderer; im 2D Mosaik, Display-Capture, Main-Memory-Display.
 - **Sound:** SDAT/SSEQ-Wiedergabe nach den Befehlen des Spiels.
 - **Das echte Spiel:** was der Testlauf mit dem ROM zeigt (unbekannte Anfragen, fehlende Register,
   die zwei unaufgelösten Sprünge im ITCM).

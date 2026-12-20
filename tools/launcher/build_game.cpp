@@ -208,17 +208,20 @@ Toolchain ensure_toolchain(const Say& say, const fs::path& tools_dir, bool assum
 }
 
 BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runtime_dir, const fs::path& gen_dir,
-                       const fs::path& build_dir, const fs::path& logs) {
+                       const fs::path& build_dir, const fs::path& logs, const fs::path& sdl_dir) {
     BuildResult result;
+    const bool sdl = !sdl_dir.empty() && fs::exists(sdl_dir / "include" / "SDL3" / "SDL.h");
     const fs::path include = runtime_dir / "include", src = runtime_dir / "src", obj = build_dir / "obj";
     fs::create_directories(obj);
     if (!fs::exists(src / "game_main.cpp")) throw Failure("Die Runtime-Quellen fehlen: " + text(src));
     if (!fs::exists(gen_dir / "modules.cpp")) throw Failure("Der erzeugte Code fehlt: " + text(gen_dir));
 
-    const std::vector<std::string> flags = {"-std=c++20", "-O1", "-fno-strict-aliasing", "-w"};
+    std::vector<std::string> flags = {"-std=c++20", "-O1", "-fno-strict-aliasing", "-w"};
+    if (sdl) flags.push_back("-DRECOMP_HAVE_SDL3");
     std::vector<fs::path> compile_args(flags.begin(), flags.end());
     compile_args.push_back(flag_path("-I", include));
     compile_args.push_back(flag_path("-I", src));
+    if (sdl) compile_args.push_back(flag_path("-I", sdl_dir / "include"));
     // Every object depends on the headers, the flags and the compiler.
     Sha256 common;
     for (const fs::path& h : files_with(include / "recomp", ".hpp")) common.update(read_text(h).data(), fs::file_size(h));
@@ -293,7 +296,15 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     result.exe = build_dir / (tc.windows ? "SM64DS-Game.exe" : "SM64DS-Game");
     Sha256 link_key;
     for (const Unit& u : units) link_key.update(u.key.data(), u.key.size());
+    link_key.update(sdl ? "sdl3" : "-", sdl ? 4 : 1);
     const std::string lkey = link_key.hex_digest();
+    // The window needs SDL3.dll next to the game (Windows looks there first).
+    const fs::path sdl_dll = sdl_dir / "bin" / "SDL3.dll";
+    if (sdl && tc.windows && fs::exists(sdl_dll)) {
+        std::error_code ec;
+        fs::copy_file(sdl_dll, build_dir / "SDL3.dll", fs::copy_options::update_existing, ec);
+        if (ec) throw Failure("SDL3.dll ließ sich nicht neben das Spiel kopieren: " + ec.message());
+    }
     const fs::path link_key_file = build_dir / "link.key";
     if (todo.empty() && fs::exists(result.exe) && read_text(link_key_file) == lkey) {
         say("Spiel ist aktuell (alle " + std::to_string(units.size()) + " Dateien unverändert): " + text(result.exe));
@@ -306,6 +317,11 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
         r << "-o\n" << rsp_arg(result.exe) << "\n";
         // Windows: a 16 MiB main stack (the default is 1 MiB); the game's first thread runs on it.
         r << (tc.windows ? "-static\n-Wl,--stack,16777216\n" : "-pthread\n");
+        if (sdl && tc.windows) {  // the import library as a file: with -static, -lSDL3 would only look for libSDL3.a
+            r << rsp_arg(sdl_dir / "lib" / "libSDL3.dll.a") << "\n";
+        } else if (sdl) {
+            r << rsp_arg(flag_path("-L", sdl_dir / "lib")) << "\n-lSDL3\n" << rsp_arg(flag_path("-Wl,-rpath,", sdl_dir / "lib")) << "\n";
+        }
     }
     const fs::path log = logs / "link.log";
     std::error_code ec;
@@ -316,6 +332,7 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
         throw Failure("Linken fehlgeschlagen (Code " + std::to_string(code) + "):\n" + tail(log, 30));
     std::ofstream(link_key_file, std::ios::binary) << lkey;
     result.linked = true;
+    if (!sdl) say("(ohne SDL3 gebaut: das Spiel hat kein Fenster)");
     say("Gebaut: " + text(result.exe) + " (" + std::to_string(result.compiled) + " Dateien kompiliert, " +
         std::to_string(result.reused) + " wiederverwendet)");
     return result;

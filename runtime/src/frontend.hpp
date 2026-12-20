@@ -1,0 +1,42 @@
+// The window: both screens one above the other, the keyboard, gamepads and the mouse as the DS's
+// buttons and touch screen. With SDL3 (RECOMP_HAVE_SDL3); without it, frontend_open says so and fails.
+//
+// Keys (by position, as on a German or US keyboard): arrow keys = D-pad, D = A, S = B, W = X, A = Y,
+// Q = L, E = R, Enter = Start, Backspace or right Shift = Select; F11 = full screen.
+// Gamepads by position: right/bottom/top/left face button = A/B/X/Y, shoulders and triggers = L/R,
+// Start/Back = Start/Select, D-pad and left stick = D-pad. Left mouse button on the lower screen = touch.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace ds {
+
+enum Button : uint8_t { kButtonA, kButtonB, kSelect, kStart, kRight, kLeft, kUp, kDown, kButtonR, kButtonL, kButtonX, kButtonY, kButtonCount };
+
+struct InputState {
+    std::array<bool, kButtonCount> held{};
+    bool touching = false;
+    int touch_x = 0, touch_y = 0;  // pixels on the lower screen
+};
+
+// Into the DS: KEYINPUT (active low), the ARM7's X/Y buttons and touch screen. Opposite directions held
+// together (the D-pad cannot do that) count as neither; touch positions are clamped to the screen.
+void apply_input(const InputState& s);
+
+struct FrontendOptions {
+    int scale = 0;  // window size in multiples of 256x384 (0: as large as fits, at most 3)
+    bool fullscreen = false;
+};
+
+bool frontend_available();  // built with SDL3
+// Opens the window. False (with a log line saying why) if there is no SDL3 or no display.
+bool frontend_open(const FrontendOptions& options);
+// Shows the newest complete frame (if a new one exists) and takes the input. False once the window was closed.
+bool frontend_update();
+void frontend_close();
+// For tests: what the window shows (0xFFRRGGBB, row by row); empty without a window.
+std::vector<uint32_t> frontend_capture(int& width, int& height);
+
+}  // namespace ds

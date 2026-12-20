@@ -19,15 +19,35 @@ Was das Programm macht
    Mal den freien C++-Compiler llvm-mingw von GitHub (181 MB, entpackt etwa 690 MB im Ordner
    tools\). Vorher fragt es nach. Der Download wird anhand seiner SHA-256-Prüfsumme geprüft.
    Das erste Bauen dauert einige Minuten; danach werden unveränderte Dateien wiederverwendet.
-7. Es startet das Spiel für einen Testlauf von 20 Sekunden, noch ohne Fenster. Ruft das Spiel
-   Code an einer Stelle auf, die der Recompiler nicht kannte, merkt sich das Programm die Stelle
+7. Es startet das Spiel für einen Testlauf von 20 Sekunden ohne Fenster und macht alle
+   5 Sekunden ein Bildschirmfoto beider Bildschirme (data\screens\). Ruft das Spiel Code an
+   einer Stelle auf, die der Recompiler nicht kannte, merkt sich das Programm die Stelle
    (data\learned_entries.txt), übersetzt und baut neu (nur geänderte Dateien) und startet noch
    einmal, bis zu 40 Mal.
-8. Es schreibt einen Bericht nach data\report.txt und öffnet ihn. Darin steht auch, wie weit
-   das Spiel im Testlauf gekommen ist.
+8. Es schreibt einen Bericht nach data\report.txt. Darin steht, wie weit das Spiel im Testlauf
+   gekommen ist, mit einem groben Textbild der Bildschirme.
+9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
+   Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Was es noch nicht kann: Bild, Ton und Eingabe. Das Spiel läuft im Testlauf unsichtbar; der
-Bericht zeigt, wie weit es kommt. Grafik, Eingabe und Ton kommen in den nächsten Versionen.
+Was es noch nicht kann: 3D-Grafik und Ton. Zu sehen sind nur die 2D-Ebenen der beiden
+Bildschirme; Mario, die Level und alles andere in 3D fehlen noch. Kommt in den nächsten Versionen.
+
+
+Steuerung im Fenster
+--------------------
+Tastatur (nach Lage der Tasten):
+  Pfeiltasten         Steuerkreuz
+  D / S / W / A       A / B / X / Y  (wie die Tasten des DS angeordnet: rechts, unten, oben, links)
+  Q / E               L / R
+  Enter               Start
+  Rücktaste           Select
+  F11                 Vollbild an/aus (Esc: Vollbild aus)
+Maus: linke Taste auf dem unteren Bild = Touchscreen.
+Gamepad (XInput, PlayStation, Switch und andere, die SDL kennt): die vier Tasten rechts nach
+  ihrer Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten und Trigger L/R,
+  Start/Back = Start/Select, Steuerkreuz und linker Stick = Steuerkreuz.
+Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu
+(bitte offen lassen); das Protokoll steht in data\logs\game-window.log.
 
 
 Benutzung
@@ -55,7 +75,9 @@ Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\build\     das gebaute Spielprogramm und seine Zwischendateien
   data\saves\     Spielstände (z. B. ASMP.sav)
   data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
-  data\logs\      Protokolle von dsd, vom Bauen und vom Testlauf (game.log)
+  data\logs\      Protokolle von dsd, vom Bauen, vom Testlauf (game.log) und vom Spielen
+                  im Fenster (game-window.log)
+  data\screens\   Bildschirmfotos des letzten Testlaufs
   data\learned_entries.txt  im Testlauf gelernte Einsprünge (darf gelöscht werden)
   data\report.txt der Bericht
 Diese Dateien stammen aus deinem Spiel: bitte nicht weitergeben.
@@ -77,6 +99,11 @@ Inhalt und Lizenzen
 -------------------
 SM64DS-Recomp.exe   dieses Projekt (Starterprogramm mit eingebautem Recompiler)
 runtime\            dieses Projekt: Quelltext der Runtime, aus dem das Spielprogramm gebaut wird
+Spielen.bat         wird beim ersten Bauen angelegt: startet data\build\SM64DS-Game.exe
+sdl3\               SDL {SDL3_VERSION} (Fenster, Eingabe), unverändert, zlib-Lizenz
+                    https://github.com/libsdl-org/SDL
+                    licenses\SDL3-LICENSE.txt
+                    SDL3.dll wird neben das gebaute Spielprogramm kopiert.
 tools\dsd.exe       dsd {DSD_VERSION} von Aetias, unverändert, MIT-Lizenz
                     https://github.com/AetiasHax/ds-decomp
                     licenses\dsd-LICENSE.txt

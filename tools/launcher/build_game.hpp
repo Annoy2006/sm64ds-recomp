@@ -42,8 +42,10 @@ struct BuildResult {
 };
 
 // Compiles runtime_dir/src/*.cpp and gen_dir/*.cpp into build_dir/obj and links build_dir/SM64DS-Game.
+// `sdl_dir`: SDL3 for the window (include/SDL3, lib with libSDL3.dll.a or libSDL3.so, bin/SDL3.dll, which
+// is copied next to the game); empty or missing: a game without a window.
 BuildResult build_game(const Say& say, const Toolchain& tc, const std::filesystem::path& runtime_dir,
                        const std::filesystem::path& gen_dir, const std::filesystem::path& build_dir,
-                       const std::filesystem::path& logs);
+                       const std::filesystem::path& logs, const std::filesystem::path& sdl_dir = {});
 
 }  // namespace launcher

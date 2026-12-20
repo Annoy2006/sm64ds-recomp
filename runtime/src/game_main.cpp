@@ -2,12 +2,18 @@
 // The launcher builds it on the user's machine and starts it.
 //
 //   game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]
-//        [--virtual] [--status N] [--dump ADDR COUNT]
+//        [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]
+//        [--window] [--scale N] [--fullscreen]
+//
+// Without arguments it reads them from game_settings.txt next to it (one "name=value" per line, UTF-8:
+// rom, extract, save, screenshots, scale, fullscreen, seconds, log), shows the window and writes the log to `log`.
+// The launcher writes that file, so the game can be started by itself.
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -32,7 +38,8 @@ namespace {
 int usage() {
     std::fprintf(stderr,
                  "usage: game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]\n"
-                 "            [--virtual] [--status N] [--dump ADDR COUNT]\n");
+                 "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]\n"
+                 "            [--window] [--scale N] [--fullscreen]\n");
     return ds::kGameSetup;
 }
 
@@ -53,17 +60,87 @@ std::vector<std::filesystem::path> arguments(int argc, char** argv) {
     return out;
 }
 
+std::filesystem::path executable_dir() {
+#ifdef _WIN32
+    std::wstring buf(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    buf.resize(n);
+    return std::filesystem::path(buf).parent_path();
+#else
+    std::error_code ec;
+    return std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+#endif
+}
+
+std::filesystem::path utf8_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+
+// game_settings.txt as arguments; `log` is where stderr goes. Empty if the file is missing.
+std::vector<std::filesystem::path> settings_arguments(const std::filesystem::path& file, std::filesystem::path& log) {
+    std::vector<std::filesystem::path> out;
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return out;
+    out.emplace_back("--window");
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == "rom" || key == "extract" || key == "save" || key == "screenshots") {
+            out.emplace_back("--" + key);
+            out.push_back(utf8_path(value));
+        } else if (key == "scale" || key == "seconds") {
+            out.emplace_back("--" + key);
+            out.emplace_back(value);
+        } else if (key == "fullscreen" && value == "1") {
+            out.emplace_back("--fullscreen");
+        } else if (key == "log") {
+            log = utf8_path(value);
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     ds::GameOptions options;
     uint32_t dump_addr = 0, dump_count = 0;
-    const std::vector<std::filesystem::path> args = arguments(argc, argv);
+    std::vector<std::filesystem::path> args = arguments(argc, argv);
+    // Started by itself (double click, Spielen.bat): the settings the launcher wrote.
+    const bool from_settings = args.empty();
+    std::filesystem::path log_file;
+    if (from_settings) {
+#ifdef _WIN32
+        SetConsoleOutputCP(CP_UTF8);
+#endif
+        const std::filesystem::path settings = executable_dir() / "game_settings.txt";
+        args = settings_arguments(settings, log_file);
+        if (args.empty()) {
+            std::printf("Keine Einstellungen gefunden (%s).\nBitte zuerst SM64DS-Recomp.exe ausführen; es baut das Spiel und legt sie an.\n",
+                        reinterpret_cast<const char*>(settings.u8string().c_str()));
+            std::getchar();
+            return ds::kGameSetup;
+        }
+        if (!log_file.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(log_file.parent_path(), ec);
+#ifdef _WIN32
+            const bool redirected = _wfreopen(log_file.c_str(), L"w", stderr) != nullptr;
+#else
+            const bool redirected = std::freopen(log_file.c_str(), "w", stderr) != nullptr;
+#endif
+            std::printf("SM64DS-Recomp läuft. Dieses Fenster bitte offen lassen; schließe das Spielfenster zum Beenden.\n");
+            if (redirected) std::printf("Protokoll: %s\n", reinterpret_cast<const char*>(log_file.u8string().c_str()));
+            std::fflush(stdout);
+        }
+    }
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string a = args[i].string();
         auto value = [&]() -> const std::filesystem::path* { return i + 1 < args.size() ? &args[++i] : nullptr; };
-        if (a == "--virtual") {
-            options.mode = ds::ClockMode::Virtual;
+        if (a == "--virtual" || a == "--window" || a == "--fullscreen") {
+            if (a == "--virtual") options.mode = ds::ClockMode::Virtual;
+            if (a == "--window") options.window = true;
+            if (a == "--fullscreen") options.frontend.fullscreen = true;
             continue;
         }
         if (a == "--dump") {
@@ -76,15 +153,18 @@ int main(int argc, char** argv) {
         }
         const std::filesystem::path* p = value();
         if (!p) return usage();
-        const std::string v = a == "--rom" || a == "--extract" || a == "--save" ? std::string() : p->string();
+        const std::string v = a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" ? std::string() : p->string();
         if (a == "--rom") options.rom_path = *p;
         else if (a == "--extract") options.extract_dir = *p;
         else if (a == "--save") options.save_path = *p;
+        else if (a == "--screenshots") options.screenshot_dir = *p;
+        else if (a == "--shot-every") options.screenshot_every = std::strtoull(v.c_str(), nullptr, 0);
         else if (a == "--seconds") options.seconds = std::atof(v.c_str());
         else if (a == "--frames") options.max_frames = std::strtoull(v.c_str(), nullptr, 0);
         else if (a == "--language") options.firmware.language = std::atoi(v.c_str());
         else if (a == "--status") options.status_interval = std::atof(v.c_str());
         else if (a == "--crash-test") options.crash_test = v;
+        else if (a == "--scale") options.frontend.scale = std::atoi(v.c_str());
         else return usage();
     }
     if (options.rom_path.empty()) return usage();
@@ -92,8 +172,17 @@ int main(int argc, char** argv) {
     recomp::Cpu cpu;
     ds::crash_handler_install(&cpu);
     const int result = ds::run_game(cpu, options, recomp_modules, recomp_module_count);
-    if (result == ds::kGameSetup) return result;
-    std::fprintf(stderr, "\n----- report -----\n%s", ds::game_report(cpu).c_str());
-    for (uint32_t i = 0; i < dump_count; ++i) std::printf("%08x\n", recomp::read32(cpu, dump_addr + 4 * i));
+    if (result != ds::kGameSetup) {
+        std::fprintf(stderr, "\n----- report -----\n%s", ds::game_report(cpu).c_str());
+        for (uint32_t i = 0; i < dump_count; ++i) std::printf("%08x\n", recomp::read32(cpu, dump_addr + 4 * i));
+    }
+    std::fflush(stderr);
+    if (from_settings && result != ds::kGameStopped) {
+        std::printf("\nDas Spiel wurde mit einem Fehler beendet (Code %d). Was passiert ist, steht im Protokoll%s%s.\n"
+                    "Enter drücken zum Schließen.\n",
+                    result, log_file.empty() ? "" : ": ", reinterpret_cast<const char*>(log_file.u8string().c_str()));
+        std::fflush(stdout);
+        std::getchar();
+    }
     return result;
 }

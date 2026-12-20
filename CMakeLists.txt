@@ -30,11 +30,15 @@ add_library(recomp_runtime_core STATIC
   runtime/src/dispatch.cpp
   runtime/src/dma.cpp
   runtime/src/game.cpp
+  runtime/src/frontend_sdl.cpp
+  runtime/src/gpu2d.cpp
+  runtime/src/input.cpp
   runtime/src/io.cpp
   runtime/src/irq.cpp
   runtime/src/log.cpp
   runtime/src/math.cpp
   runtime/src/memory.cpp
+  runtime/src/png.cpp
   runtime/src/pxi.cpp
   runtime/src/rom.cpp
   runtime/src/runtime.cpp
@@ -42,13 +46,23 @@ add_library(recomp_runtime_core STATIC
   runtime/src/threads.cpp
   runtime/src/timers.cpp)
 target_include_directories(recomp_runtime_core PUBLIC runtime/include PRIVATE runtime/src)
+# The window (runtime/src/frontend_sdl.cpp) with SDL3 if it is found (-DSDL3_DIR=.../lib/cmake/SDL3);
+# without it the runtime builds and runs, but has no window.
+find_package(SDL3 CONFIG QUIET)
+if(SDL3_FOUND)
+  message(STATUS "SDL3 ${SDL3_VERSION}: the runtime gets a window")
+  target_compile_definitions(recomp_runtime_core PUBLIC RECOMP_HAVE_SDL3)
+  target_link_libraries(recomp_runtime_core PUBLIC SDL3::SDL3)
+else()
+  message(STATUS "SDL3 not found: the runtime has no window")
+endif()
 
 add_library(recomp_runtime STATIC runtime/src/bios.cpp)
 target_include_directories(recomp_runtime PRIVATE runtime/src)
 target_link_libraries(recomp_runtime PUBLIC recomp_runtime_core)
 
 add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp tests/runtime/memory_test.cpp
-  tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp)
+  tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp tests/runtime/gpu2d_test.cpp tests/runtime/frontend_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

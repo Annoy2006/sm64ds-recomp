@@ -8,6 +8,7 @@
 //   SM64DS-Recomp [--rom FILE] [--choose-rom] [--data DIR] [--dsd FILE] [--decomp-config FILE]
 //                 [--extracted DIR] [--cxx FILE] [--runtime DIR] [--game-seconds N] [--no-build] [--yes]
 
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <fstream>
@@ -30,11 +31,11 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.5";
+constexpr const char* kVersion = "0.6";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
-    std::optional<fs::path> rom, data, dsd, decomp_config, extracted, cxx, runtime;
+    std::optional<fs::path> rom, data, dsd, decomp_config, extracted, cxx, runtime, sdl3;
     std::optional<std::string> fetch_toolchain;  // test hook: only download and unpack llvm-mingw from this URL
     double game_seconds = 20;
     bool no_build = false;  // stop after the recompilation
@@ -344,6 +345,7 @@ struct GameRun {
     std::vector<std::string> lines;             // the log
     std::optional<rc::LearnedEntry> missing;    // a call into code no recompiled function starts at
     std::vector<std::string> missing_context;   // the machine words the game logged with it
+    std::vector<fs::path> screenshots;          // both screens every 5 seconds (frame_NNNNN.png) and at the end (last.png)
 };
 
 GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
@@ -351,10 +353,21 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
     const fs::path log = logs / "game.log";
     fs::remove(log);
     fs::create_directories(data / "saves");
+    // Screenshots of this run only: the ones of an earlier run go first.
+    const fs::path shots = data / "screens";
+    std::error_code ec;
+    if (fs::is_directory(shots, ec))
+        for (const auto& f : fs::directory_iterator(shots, ec))
+            if (f.path().extension() == ".png") fs::remove(f.path(), ec);
     GameRun run;
     run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", data / "saves" / (game_code + ".sav"),
-                                 "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2"},
+                                 "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2",
+                                 "--screenshots", shots, "--shot-every", "300"},
                            log);
+    if (fs::is_directory(shots, ec))
+        for (const auto& f : fs::directory_iterator(shots, ec))
+            if (f.path().extension() == ".png") run.screenshots.push_back(f.path());
+    std::sort(run.screenshots.begin(), run.screenshots.end());
     std::istringstream in(read_text(log));
     for (std::string l; std::getline(in, l);) {
         if (!l.empty() && l.back() == '\r') l.pop_back();
@@ -394,6 +407,13 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
             break;
         }
     }
+    if (!run.screenshots.empty()) {
+        r.line("Bildschirmfotos (oben der obere, darunter der untere Bildschirm), in " + rc::path_text(run.screenshots[0].parent_path()) + ":");
+        std::string names;
+        for (const fs::path& p : run.screenshots) names += (names.empty() ? "  " : ", ") + rc::path_text(p.filename());
+        r.line(names);
+        r.line("Ein grobes Textbild des letzten Bildes steht im Protokoll unter \"screens at frame\".");
+    }
     // The whole log if short, otherwise its start and end (the report section is at the end).
     r.line("Protokoll (" + rc::path_text(logs / "game.log") + "):");
     const std::vector<std::string>& lines = run.lines;
@@ -403,6 +423,32 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
         if (lines.size() > head + tail && i >= head && i < lines.size() - tail) continue;
         r.line("  " + lines[i]);
     }
+}
+
+// What the game needs to start by itself (game_main.cpp reads game_settings.txt next to it when it has no
+// arguments), and on Windows Spielen.bat next to the launcher, which starts it.
+void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs::path& extract, const fs::path& data,
+                         const std::string& game_code, const fs::path& base, bool default_data) {
+    auto utf8 = [](const fs::path& p) {
+        const std::u8string u = fs::absolute(p).u8string();
+        return std::string(u.begin(), u.end());
+    };
+    std::ofstream f(game_exe.parent_path() / "game_settings.txt", std::ios::binary);
+    f << "# Von SM64DS-Recomp geschrieben: womit SM64DS-Game ohne Argumente startet.\n"
+      << "rom=" << utf8(rom) << "\n"
+      << "extract=" << utf8(extract) << "\n"
+      << "save=" << utf8(data / "saves" / (game_code + ".sav")) << "\n"
+      << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
+      << "scale=0\n"
+      << "fullscreen=0\n";
+    if (!f) throw Failure("Konnte " + rc::path_text(game_exe.parent_path() / "game_settings.txt") + " nicht schreiben.");
+#ifdef _WIN32
+    if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
+        std::ofstream(base / "Spielen.bat", std::ios::binary) << "@echo off\r\n\"%~dp0data\\build\\SM64DS-Game.exe\"\r\n";
+#else
+    (void)base;
+    (void)default_data;
+#endif
 }
 
 Options parse(const std::vector<std::string>& args) {
@@ -421,6 +467,7 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--extracted") o.extracted = value();
         else if (a == "--cxx") o.cxx = value();
         else if (a == "--runtime") o.runtime = value();
+        else if (a == "--sdl3") o.sdl3 = value();
         else if (a == "--game-seconds") o.game_seconds = std::atof(rc::path_text(value()).c_str());
         else if (a == "--no-build") o.no_build = true;
         else if (a == "--fetch-toolchain") o.fetch_toolchain = rc::path_text(value());
@@ -428,7 +475,7 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--help" || a == "-h") {
             std::cout << "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
                          "              [--decomp-config DATEI] [--extracted ORDNER] [--cxx DATEI]\n"
-                         "              [--runtime ORDNER] [--game-seconds N] [--no-build] [--yes]\n";
+                         "              [--runtime ORDNER] [--sdl3 ORDNER] [--game-seconds N] [--no-build] [--yes]\n";
             std::exit(0);
         } else throw Failure("Unbekannte Option: " + a);
     }
@@ -442,6 +489,7 @@ int main(int argc, char** argv) {
     Options opt;
     Report report;
     fs::path data;
+    int last_run_code = 0;  // the test run's exit code
     int status = 0;
     try {
         opt = parse(utf8_args(argc, argv));
@@ -484,11 +532,13 @@ int main(int argc, char** argv) {
             const fs::path runtime = opt.runtime.value_or(base / "runtime");
             report.title("Spiel bauen");
             const Toolchain tc = ensure_toolchain(say, base / "tools", opt.yes, opt.cxx);
-            BuildResult built = build_game(say, tc, runtime, data / "gen", data / "build", logs);
+            const fs::path sdl3 = opt.sdl3.value_or(base / "sdl3");
+            const bool window = fs::exists(sdl3 / "include" / "SDL3" / "SDL.h");
+            BuildResult built = build_game(say, tc, runtime, data / "gen", data / "build", logs, sdl3);
             if (opt.game_seconds > 0) {
                 report.title("Testlauf");
                 report.line("Starte das Spiel für " + std::to_string(static_cast<int>(opt.game_seconds)) +
-                            " Sekunden (noch ohne Bild und Ton) ...");
+                            " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto ...");
                 // A call into code no recompiled function starts at: learn the address as an entry point,
                 // translate and build again (only the changed files), start again.
                 constexpr int kMaxRounds = 40;
@@ -517,17 +567,43 @@ int main(int argc, char** argv) {
                     rc::write_learned_entries(learned, entries);
                     std::cout << "Neuer Einsprung gelernt, übersetze und baue neu ...\n" << std::flush;
                     recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned, true);
-                    built = build_game(console, tc, runtime, data / "gen", data / "build", logs);
+                    built = build_game(console, tc, runtime, data / "gen", data / "build", logs, sdl3);
                 }
                 report_run(report, run, logs);
+                last_run_code = run.code;
+            }
+            write_game_settings(built.exe, rom, extract, data, info.game_code, base, !opt.data);
+            if (window) {
+                report.title("Spielen");
+#ifdef _WIN32
+                report.line(opt.data ? "Starten: " + rc::path_text(built.exe) + " (ohne Argumente)"
+                                     : "Starten: Spielen.bat (neben SM64DS-Recomp.exe) oder " + rc::path_text(built.exe));
+#else
+                report.line("Starten: " + rc::path_text(built.exe) + " (ohne Argumente)");
+#endif
+                report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
+                report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild. Maus auf dem unteren Bild = Touchscreen.");
+                report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
+                report.line("        linker Stick oder Steuerkreuz = Steuerkreuz.");
+                report.line("Noch ohne 3D-Grafik und Ton: das 3D-Bild (Mario, Level) fehlt, nur die 2D-Ebenen sind zu sehen.");
+            } else {
+                report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
+            }
+            const bool play_now = window && !opt.yes && (opt.game_seconds <= 0 || last_run_code == 0) &&
+                                  ask(opt, "\nSpiel jetzt im Fenster starten?", true);
+            if (play_now) {
+                std::cout << "Starte " << rc::path_text(built.exe) << " ...\n" << std::flush;
+                const int code = run_process_console(built.exe, {});
+                report.line("Spiel im Fenster beendet (Code " + std::to_string(code) + "); Protokoll: " +
+                            rc::path_text(logs / "game-window.log"));
             }
         }
 
         report.title("Wie es weitergeht");
-        report.line("Das Spiel startet jetzt aus dem übersetzten Code, aber noch ohne Bild, Ton und Eingabe: dieser");
-        report.line("Testlauf zeigt, wie weit es kommt. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht");
-        report.line("kannte, lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");
-        report.line("Grafik, Eingabe und Ton kommen in den nächsten Versionen.");
+        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D-Grafik und Eingabe im Fenster. Der Testlauf zeigt,");
+        report.line("wie weit es kommt; seine Bildschirmfotos liegen in data\\screens. Ruft das Spiel Code an einer Stelle");
+        report.line("auf, die der Recompiler nicht kannte, lernt das Programm sie (data\\learned_entries.txt), baut neu und");
+        report.line("startet noch einmal. 3D-Grafik und Ton kommen in den nächsten Versionen.");
     } catch (const std::exception& e) {
         report.line("");
         report.line(std::string("FEHLER: ") + e.what());

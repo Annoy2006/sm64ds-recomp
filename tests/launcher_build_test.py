@@ -8,8 +8,12 @@ in the middle of a function, which no symbol names: the launcher must learn it f
 again and start again. Checked: the report shows the build, the learned entry and a run up to the time
 limit; a second run learns nothing new and reuses every object and the link.
 
+If the CMake build has SDL3 (rom_boot_test.sdl3_lib), the kit gets it as sdl3/: the game is built with the
+window, and then started by itself from the game_settings.txt the launcher wrote, on SDL's offscreen driver.
+
 With MINGW_CXX set to an x86_64-w64-mingw32-clang++ (llvm-mingw), the game is also cross-built for Windows
-through the same code path (not run).
+through the same code path (not run); with MINGW_SDL3 set to SDL3's x86_64-w64-mingw32 folder (from
+SDL3-devel-*-mingw.zip), with the window.
 
     python3 tests/launcher_build_test.py
 """
@@ -78,6 +82,11 @@ def main():
     kit.mkdir()
     shutil.copy(BUILD / "SM64DS-Recomp", kit / "SM64DS-Recomp")
     shutil.copy(ROOT / "config/overrides.txt", kit / "overrides.txt")
+    sdl3 = rom_boot_test.sdl3_lib()
+    if sdl3:
+        (kit / "sdl3").mkdir()
+        for sub in ("include", "lib"):
+            (kit / "sdl3" / sub).symlink_to(sdl3.parent / sub)
     cxx = shutil.which("clang++")
     common = ["--rom", rom, "--extracted", extract, "--decomp-config", config, "--runtime", ROOT / "runtime"]
 
@@ -89,7 +98,11 @@ def main():
     expect(out, "Spielcode:       ASMP (Europa)", "Sie passt zu deinem ROM", "Spiel bauen", "Compiler: " + cxx,
            "Testlauf", f"Durchlauf 1: Einsprung main {mid:#010x} (ARM), zuletzt betreten: main:",
            "    code at ", "Ergebnis: Das Spiel lief bis zum Zeitlimit", "boot: ", "end: time limit reached (3 s)",
-           "----- report -----")
+           "----- report -----", "Bildschirmfotos", "last.png", "screens at frame")
+    if sdl3:
+        expect(out, "Spielen", "Tasten: Pfeiltasten = Steuerkreuz")
+    else:
+        expect(out, "Ohne SDL3 gebaut")
     if "Durchlauf 2" in out:
         print(out)
         sys.exit("more than one round of learning")
@@ -102,7 +115,27 @@ def main():
     save = kit / "data/saves/ASMP.sav"
     if not save.exists() or save.stat().st_size != 512:
         sys.exit(f"save file missing or wrong size: {save}")
+    if not (kit / "data/screens/last.png").exists():
+        sys.exit("no screenshot from the test run")
+    settings = (kit / "data/build/game_settings.txt").read_text()
+    if f"rom={rom}" not in settings or "log=" not in settings:
+        sys.exit(f"game_settings.txt is incomplete:\n{settings}")
     print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
+
+    # The game by itself, as Spielen.bat starts it: no arguments, the settings file, the window.
+    if sdl3:
+        with open(kit / "data/build/game_settings.txt", "a") as f:
+            f.write("seconds=2\n")
+        p = subprocess.run([str(game)], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "SDL_VIDEO_DRIVER": "offscreen"})
+        log = (kit / "data/logs/game-window.log").read_text() if (kit / "data/logs/game-window.log").exists() else ""
+        if p.returncode != 0 or "window: " not in log or "end: time limit reached (2 s)" not in log \
+                or "SM64DS-Recomp läuft" not in p.stdout:
+            print(p.stdout, p.stderr, log)
+            sys.exit(f"the game did not run by itself in a window (exit {p.returncode})")
+        print("launcher build: game started by itself in a window (settings file, offscreen driver) ok")
+    else:
+        print("launcher build: window skipped (this build has no SDL3)")
 
     stamp = game.stat().st_mtime_ns
     code, out = launcher(kit, *common, "--cxx", cxx, "--game-seconds", "1")
@@ -119,14 +152,19 @@ def main():
     mingw = os.environ.get("MINGW_CXX")
     if mingw:
         data = WORK / "data-win"
-        code, out = launcher(kit, *common, "--data", data, "--cxx", mingw, "--game-seconds", "0")
+        mingw_sdl3 = os.environ.get("MINGW_SDL3")
+        extra = ["--sdl3", mingw_sdl3] if mingw_sdl3 else []
+        code, out = launcher(kit, *common, "--data", data, "--cxx", mingw, "--game-seconds", "0", *extra)
         if code != 0:
             print(out)
             sys.exit(f"Windows cross build exited with {code}")
         exe = data / "build/SM64DS-Game.exe"
         if not exe.exists() or exe.read_bytes()[:2] != b"MZ":
             sys.exit("no Windows game program built")
-        print(f"launcher build: Windows cross build ok ({exe.stat().st_size // 1024} KiB)")
+        if mingw_sdl3 and (b"SDL3.dll" not in exe.read_bytes() or not (data / "build/SDL3.dll").exists()):
+            sys.exit("the Windows game does not use SDL3.dll, or SDL3.dll was not copied next to it")
+        print(f"launcher build: Windows cross build ok ({exe.stat().st_size // 1024} KiB"
+              f"{', with the window (SDL3)' if mingw_sdl3 else ', without SDL3'})")
     else:
         print("launcher build: Windows cross build skipped (MINGW_CXX not set)")
 

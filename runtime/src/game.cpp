@@ -11,6 +11,7 @@
 #include "card.hpp"
 #include "log.hpp"
 #include "memory.hpp"
+#include "png.hpp"
 #include "pxi.hpp"
 #include "recomp/dispatch.hpp"
 #include "runtime.hpp"
@@ -27,6 +28,7 @@ struct Run {
     Clock::time_point start;
     Clock::time_point next_status;
     std::atomic<bool> time_up{false};
+    uint64_t next_shot = 0;  // the frame of the next screenshot
     bool stopping = false;  // a limit was reached: the Fatal that unwinds the game is the regular end
     std::string stop_reason;
 };
@@ -87,10 +89,17 @@ void crash_test(const std::string& kind) {
 void on_poll(recomp::Cpu&) {
     if (run->stopping) return;  // already unwinding (another coroutine)
     if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
+    if (run->options.window && !frontend_update()) stop("window closed");
     if (run->time_up.load(std::memory_order_relaxed))
         stop("time limit reached (" + std::to_string(static_cast<int>(run->options.seconds)) + " s)");
     if (run->options.max_frames && display.frames >= run->options.max_frames)
         stop("frame limit reached (" + std::to_string(run->options.max_frames) + " frames)");
+    if (run->options.screenshot_every && screens.frame >= run->next_shot) {
+        char name[32];
+        std::snprintf(name, sizeof name, "frame_%05llu.png", static_cast<unsigned long long>(screens.frame));
+        if (!write_screens_png(run->options.screenshot_dir / name, screens)) log_once("could not write a screenshot", 0);
+        run->next_shot = (screens.frame / run->options.screenshot_every + 1) * run->options.screenshot_every;
+    }
     if (run->options.status_interval > 0 && Clock::now() >= run->next_status) {
         run->next_status += std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(run->options.status_interval));
         status_line();
@@ -157,7 +166,14 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
         return kGameSetup;
     }
 
+    if (options.window && !frontend_open(options.frontend)) {
+        log("cannot start: no window (see above)");
+        run = nullptr;
+        return kGameSetup;
+    }
+
     state.start = Clock::now();
+    state.next_shot = options.screenshot_every;
     state.next_status = state.start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.status_interval));
     poll_hook = on_poll;
     // Paced: a host thread asks for a poll every half millisecond, so the game keeps up with the clock and
@@ -191,7 +207,10 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     ticking.store(false);
     if (ticker.joinable()) ticker.join();
     poll_hook = nullptr;
+    if (options.window) frontend_close();
     log("end: " + end);
+    if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
+        log("could not write " + (options.screenshot_dir / "last.png").string());
     run = nullptr;
     return result;
 }
@@ -216,6 +235,7 @@ std::string game_report(recomp::Cpu& cpu) {
                   static_cast<unsigned long long>(card_stats.rom_reads), static_cast<unsigned long long>(card_stats.rom_bytes),
                   static_cast<unsigned long long>(card_stats.backup_reads), static_cast<unsigned long long>(card_stats.backup_writes));
     s += buf;
+    if (screens.frame > 0) s += "screens at frame " + std::to_string(screens.frame) + ":\n" + screens_text(screens);
     s += "registers:";
     for (int i = 0; i < 16; ++i) s += (i % 8 == 0 ? "\n " : "") + std::string(" r") + std::to_string(i) + "=" + hex(cpu.r[i]);
     s += "\nlast functions entered (oldest first):\n";

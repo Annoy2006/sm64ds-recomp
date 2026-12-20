@@ -109,6 +109,7 @@ void map_bank(int bank) {
 }
 
 void rebuild_views() {
+    ++mem.view_generation;
     for (size_t v = 0; v < std::size(kViews); ++v) {
         mem.views[v].assign(kViews[v].size >> kViews[v].slot_shift, {});
     }

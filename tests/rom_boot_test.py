@@ -112,6 +112,16 @@ def learned_entries(work):
     return f"main {mid:#010x} arm  # after main:02000bc8\n"
 
 
+def sdl3_lib():
+    """The lib folder of the SDL3 the CMake build found (-DSDL3_DIR=.../lib/cmake/SDL3), or None."""
+    cache = BUILD / "CMakeCache.txt"
+    for line in cache.read_text().splitlines() if cache.exists() else []:
+        if line.startswith("SDL3_DIR:") and not line.endswith("NOTFOUND"):
+            lib = pathlib.Path(line.split("=", 1)[1]).parent.parent
+            return lib if any(lib.glob("libSDL3.*")) else None
+    return None
+
+
 def build(work):
     assemble(work)
     binary = work / "game.bin"
@@ -126,7 +136,8 @@ def build(work):
     run(["clang++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined",
          "-fsanitize-trap=undefined", "-I", str(ROOT / "runtime/include"), "-I", str(ROOT / "runtime/src"),
          str(ROOT / "runtime/src/game_main.cpp"), *map(str, sorted(gen.glob("*.cpp"))),
-         str(BUILD / "librecomp_runtime.a"), str(BUILD / "librecomp_runtime_core.a"), "-o", str(game)])
+         str(BUILD / "librecomp_runtime.a"), str(BUILD / "librecomp_runtime_core.a"), "-o", str(game),
+         *([f"-L{sdl3_lib()}", "-lSDL3", f"-Wl,-rpath,{sdl3_lib()}"] if sdl3_lib() else [])])
     return game, binary.read_bytes()
 
 
@@ -158,6 +169,48 @@ def check(name, returncode, values, log, checks):
     return failures == 0
 
 
+def png_pixels(path):
+    """RGB rows of a PNG as written by the runtime (8-bit RGB, filter 0), decoded with zlib."""
+    import zlib
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, idat, width, height = 8, b"", 0, 0
+    while pos < len(data):
+        n = int.from_bytes(data[pos:pos + 4], "big")
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        assert zlib.crc32(data[pos + 4:pos + 8 + n]) == int.from_bytes(data[pos + 8 + n:pos + 12 + n], "big"), kind
+        if kind == b"IHDR":
+            width, height = struct.unpack(">II", body[:8])
+            assert body[8:13] == bytes([8, 2, 0, 0, 0])
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    stride = 1 + 3 * width
+    rows = [raw[y * stride + 1:(y + 1) * stride] for y in range(height)]
+    assert all(raw[y * stride] == 0 for y in range(height))
+    return width, height, rows
+
+
+def check_screenshots(shots, log):
+    """The game colors the top screen red and the bottom one blue: every 16 frames and at the end."""
+    names = sorted(f.name for f in shots.glob("*.png"))
+    want = ["frame_00016.png", "frame_00032.png", "last.png"]
+    good = names == want
+    print(f"  {'ok  ' if good else 'FAIL'} screenshots: {', '.join(names) or 'none'}")
+    if good:
+        width, height, rows = png_pixels(shots / "last.png")
+        red, blue = bytes([0xFB, 0, 0]), bytes([0, 0, 0xFB])
+        pixels_ok = (width, height) == (256, 384) and all(rows[y] == red * 256 for y in range(192)) \
+            and all(rows[y] == blue * 256 for y in range(192, 384))
+        print(f"  {'ok  ' if pixels_ok else 'FAIL'} last.png: {width}x{height}, top red, bottom blue")
+        good &= pixels_ok
+    text_ok = "screens at frame" in log and "top screen: 1 colors; most common: #fb0000 100%" in log \
+        and "bottom screen: 1 colors; most common: #0000fb 100%" in log
+    print(f"  {'ok  ' if text_ok else 'FAIL'} text picture in the report")
+    return good and text_ok
+
+
 def main():
     run(["cmake", "--build", str(BUILD), "--target", "recomp", "recomp_runtime"])
     WORK.mkdir(parents=True, exist_ok=True)
@@ -168,8 +221,12 @@ def main():
     save.unlink(missing_ok=True)
     ok = True
 
-    code, values, log = start(game, rom, save)
+    shots = WORK / "screens"
+    for f in shots.glob("*.png"):
+        f.unlink()
+    code, values, log = start(game, rom, save, extra=("--screenshots", str(shots), "--shot-every", "16"))
     ok &= check("first run", code, values, log, expected(True))
+    ok &= check_screenshots(shots, log)
     data = save.read_bytes() if save.exists() else b""
     want = bytearray(b"\xff" * 512)
     want[0x10:0x20] = bytes.fromhex("44332211 88776655 ccbbaa99 00ffeedd".replace(" ", ""))
@@ -179,6 +236,19 @@ def main():
 
     code, values, log = start(game, rom, save)
     ok &= check("second run (same save file)", code, values, log, expected(False))
+
+    # The window (a build with SDL3), on SDL's offscreen video driver: the game runs the same in it.
+    if sdl3_lib():
+        import os
+        os.environ["SDL_VIDEO_DRIVER"] = "offscreen"
+        save.unlink(missing_ok=True)
+        code, values, log = start(game, rom, save, extra=("--window", "--scale", "1"))
+        del os.environ["SDL_VIDEO_DRIVER"]
+        good = "window: 256x384" in log and "end: frame limit reached" in log
+        print(f"  {'ok  ' if good else 'FAIL'} window opened, game ran to the frame limit")
+        ok &= check("in a window", code, values, log, expected(True)) and good
+    else:
+        print("in a window: skipped (this build has no SDL3)")
 
     # Encrypted secure area: the dump has other bytes there; dsd's extract has the decrypted ones.
     encrypted = WORK / "encrypted.nds"
