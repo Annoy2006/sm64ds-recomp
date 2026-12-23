@@ -279,6 +279,22 @@ FUNC entry
     bl recv_word
     str r0, [r10, #88]               @ 22: third alarm message
 
+    @ A third list: START_SEQ (id 0): player 0 plays snd_seq with snd_bank (the test checks the WAV file).
+    ldr r8, =(BUF + 0xB60)
+    mov r0, #0
+    str r0, [r8, #0]                 @ next
+    str r0, [r8, #4]                 @ id 0
+    str r0, [r8, #8]                 @ player 0
+    ldr r0, =snd_seq
+    str r0, [r8, #12]
+    mov r0, #0
+    str r0, [r8, #16]                @ offset 0
+    ldr r0, =snd_bank
+    str r0, [r8, #20]
+    mov r0, #7
+    orr r0, r0, r8, lsl #6
+    str r0, [r4, #0x188]
+
     @ What the ARM7 keeps in shared RAM: VBlank counter, X/Y buttons; the firmware's user settings.
     ldr r8, =0x027FFC3C
     ldr r5, [r8]
@@ -384,3 +400,30 @@ gx_words:
     .word 0                          @ SWAP_BUFFERS parameter
 gx_words_end:
 ENDF draw_3d
+
+@ Sound data as the SDK has it in main RAM: a wave archive (SWAR) with one wave, a bank (SBNK) with one
+@ instrument playing it at key 60, a sequence (SSEQ data): instrument 0, key 60 for 48 ticks, end.
+    .p2align 2
+snd_arc:
+    .space 0x38
+    .word 1                          @ waves
+    .word snd_wave - snd_arc         @ offset of wave 0
+snd_wave:
+    .byte 0, 1                       @ PCM8, looping
+    .hword 32728, 512, 0             @ rate, timer (512: 32728 Hz), loop start (words)
+    .word 4                          @ loop length (words): 16 samples
+    .byte 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40
+    .byte 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0
+snd_bank:
+    .space 0x18
+    .word snd_arc, 0, 0, 0, 0, 0, 0, 0   @ wave archives 0-3
+    .word 1                          @ instruments
+    .word 1 | ((snd_inst - snd_bank) << 8)  @ instrument 0: a wave (type 1)
+snd_inst:
+    .hword 0, 0                      @ wave 0 of archive 0
+    .byte 60, 127, 127, 127, 127, 64 @ its key, attack, decay, sustain, release, pan
+snd_seq:
+    .byte 0x81, 0x00                 @ instrument 0
+    .byte 0x3C, 0x7F, 0x30           @ key 60, velocity 127, 48 ticks
+    .byte 0xFF                       @ end
+    .p2align 2

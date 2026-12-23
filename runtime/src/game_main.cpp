@@ -3,10 +3,10 @@
 //
 //   game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]
 //        [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]
-//        [--window] [--scale N] [--fullscreen]
+//        [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE]
 //
 // Without arguments it reads them from game_settings.txt next to it (one "name=value" per line, UTF-8:
-// rom, extract, save, screenshots, scale, fullscreen, seconds, log), shows the window and writes the log to `log`.
+// rom, extract, save, screenshots, scale, fullscreen, volume, seconds, log), shows the window and writes the log to `log`.
 // The launcher writes that file, so the game can be started by itself.
 
 #include <cstdio>
@@ -39,7 +39,8 @@ int usage() {
     std::fprintf(stderr,
                  "usage: game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]\n"
                  "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES] [--shot-pairs]\n"
-                 "            [--window] [--scale N] [--fullscreen] [--input FRAME+FRAMES=WHAT,...]\n"
+                 "            [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--input FRAME+FRAMES=WHAT,...]\n"
+                 "  --volume: sound in the window, 0 for none (default 100); --wav: record the sound into FILE\n"
                  "  --input: without a window, hold buttons or touch at fixed frames: WHAT is A B X Y L R START SELECT\n"
                  "           UP DOWN LEFT RIGHT or touch:X:Y, several joined by '&' (\"300+10=touch:128:96,600+5=A\")\n");
     return ds::kGameSetup;
@@ -90,7 +91,7 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
         if (key == "rom" || key == "extract" || key == "save" || key == "screenshots") {
             out.emplace_back("--" + key);
             out.push_back(utf8_path(value));
-        } else if (key == "scale" || key == "seconds") {
+        } else if (key == "scale" || key == "seconds" || key == "volume") {
             out.emplace_back("--" + key);
             out.emplace_back(value);
         } else if (key == "fullscreen" && value == "1") {
@@ -156,11 +157,14 @@ int main(int argc, char** argv) {
         }
         const std::filesystem::path* p = value();
         if (!p) return usage();
-        const std::string v = a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" ? std::string() : p->string();
+        const std::string v =
+            a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" || a == "--wav" ? std::string() : p->string();
         if (a == "--rom") options.rom_path = *p;
         else if (a == "--extract") options.extract_dir = *p;
         else if (a == "--save") options.save_path = *p;
         else if (a == "--screenshots") options.screenshot_dir = *p;
+        else if (a == "--wav") options.wav_path = *p;
+        else if (a == "--volume") options.frontend.volume = std::atoi(v.c_str());
         else if (a == "--shot-every") options.screenshot_every = std::strtoull(v.c_str(), nullptr, 0);
         else if (a == "--seconds") options.seconds = std::atof(v.c_str());
         else if (a == "--frames") options.max_frames = std::strtoull(v.c_str(), nullptr, 0);

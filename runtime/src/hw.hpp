@@ -27,7 +27,7 @@ enum class ClockMode {
     Paced,
 };
 
-enum Event { kEventLine, kEventHBlank, kEventTimer0, kEventTimer1, kEventTimer2, kEventTimer3, kEventArm7, kEventCount };
+enum Event { kEventLine, kEventHBlank, kEventTimer0, kEventTimer1, kEventTimer2, kEventTimer3, kEventArm7, kEventSound, kEventCount };
 
 struct Scheduler {
     ClockMode mode = ClockMode::Virtual;

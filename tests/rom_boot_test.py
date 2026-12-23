@@ -164,6 +164,33 @@ def start(game, rom, save, extract=None, extra=()):
     return p.returncode, [int(x, 16) for x in p.stdout.split()], p.stderr
 
 
+def check_sound(wav, log):
+    """The sequence the ROM starts, as the WAV file has it: silence until the driver's first interval
+    (0x10000 * 64 cycles, 0.125 s), then the wave (+-0x40 as PCM8: +-16384) at 0 dB, half to each side."""
+    ok = True
+    good = "sound: player 0 starts a sequence at" in log and "(1 instruments)" in log
+    print(f"  {'ok  ' if good else 'FAIL'} sound: the sequence start in the log")
+    ok &= good
+    data = wav.read_bytes() if wav.exists() else b""
+    good = len(data) > 44 and data[:4] == b"RIFF" and data[8:16] == b"WAVEfmt " and \
+        struct.unpack_from("<HHI", data, 20) == (1, 2, 32728) and data[36:40] == b"data"
+    print(f"  {'ok  ' if good else 'FAIL'} sound: WAV file (PCM, stereo, 32728 Hz)")
+    if not good:
+        return False
+    samples = struct.unpack_from(f"<{(len(data) - 44) // 2}h", data, 44)
+    frames = len(samples) // 2
+    first = next((i for i in range(frames) if samples[2 * i] or samples[2 * i + 1]), None)
+    peak = max(abs(v) for v in samples)
+    # 40 frames of 560190 cycles at 1024 cycles per sound frame.
+    good = 38 * 560190 // 1024 <= frames <= 41 * 560190 // 1024 and first is not None and 0.12 < first / 32728 < 0.14 and peak == 8192
+    print(f"  {'ok  ' if good else 'FAIL'} sound: {frames} frames, the first audible at "
+          f"{(first or 0) / 32728:.3f} s, peak {peak} (8192 expected)")
+    ok &= good
+    good = "sound output:" in log and "channel starts (channels used 0010)" in log
+    print(f"  {'ok  ' if good else 'FAIL'} sound: summary in the report (channel 4 used)")
+    return ok & good
+
+
 def check(name, returncode, values, log, checks):
     failures = 0
     if returncode != 0:
@@ -244,10 +271,13 @@ def main():
     shots = WORK / "screens"
     for f in shots.glob("*.png"):
         f.unlink()
+    wav = WORK / "sound.wav"
+    wav.unlink(missing_ok=True)
     code, values, log = start(game, rom, save,
                               extra=("--screenshots", str(shots), "--shot-every", "16", "--shot-pairs",
-                                     "--input", INPUT_SCRIPT))
+                                     "--input", INPUT_SCRIPT, "--wav", str(wav)))
     ok &= check("first run", code, values, log, expected(True, scripted=True))
+    ok &= check_sound(wav, log)
     good = "input: frame 25, A+RIGHT+Y for 10 frames" in log
     print(f"  {'ok  ' if good else 'FAIL'} scripted input in the log")
     ok &= good

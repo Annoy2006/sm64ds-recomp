@@ -3,7 +3,7 @@
 //
 // Keys (by position, as on a German or US keyboard): arrow keys = D-pad, D = A, S = B, W = X, A = Y,
 // Q = L, E = R, Enter = Start, Backspace or right Shift = Select; F11 = full screen, F12 = a snapshot for
-// the log (a screenshot, the threads and the display registers).
+// the log (a screenshot, the threads and the display registers), M = sound off and on.
 // Gamepads by position: right/bottom/top/left face button = A/B/X/Y, shoulders and triggers = L/R,
 // Start/Back = Start/Select, D-pad and left stick = D-pad. Left mouse button on the lower screen = touch.
 #pragma once
@@ -29,6 +29,7 @@ void apply_input(const InputState& s);
 struct FrontendOptions {
     int scale = 0;  // window size in multiples of 256x384 (0: as large as fits, at most 3)
     bool fullscreen = false;
+    int volume = 100;  // sound in percent (0: no sound device opened)
 };
 
 bool frontend_available();  // built with SDL3
@@ -36,6 +37,9 @@ bool frontend_available();  // built with SDL3
 bool frontend_open(const FrontendOptions& options);
 // Shows the newest complete frame (if a new one exists) and takes the input. False once the window was closed.
 bool frontend_update();
+// Sound: stereo 16-bit frames at kSpuSampleRate, queued for the sound device. The queue is held near
+// 60 ms by playing up to 1% faster or slower; what comes while it is too long is dropped.
+void frontend_audio(const std::vector<int16_t>& frames);
 // True once after each press of F12.
 bool frontend_snapshot_requested();
 void frontend_close();

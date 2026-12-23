@@ -9,6 +9,7 @@
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
 #include "hw.hpp"
+#include "snd_driver.hpp"
 
 namespace ds {
 
@@ -51,6 +52,7 @@ void run_event(recomp::Cpu& cpu, int e) {
         case kEventTimer2:
         case kEventTimer3: timer_overflow_event(cpu, e - kEventTimer0); break;
         case kEventArm7: arm7_event(cpu); break;
+        case kEventSound: snd_event(cpu); break;
         default: break;
     }
 }

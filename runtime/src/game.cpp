@@ -21,6 +21,8 @@
 #include "pxi.hpp"
 #include "recomp/dispatch.hpp"
 #include "runtime.hpp"
+#include "snd_driver.hpp"
+#include "spu.hpp"
 #include "threads.hpp"
 
 namespace ds {
@@ -45,8 +47,22 @@ struct Run {
     uint64_t stall_since = 0;
     bool stalled = false;
     int stall_reports = 0;
+    // Sound: taken from the sound hardware once per frame, to the window and the WAV file.
+    uint64_t audio_frame = ~0ull;
+    std::vector<int16_t> audio;
+    WavWriter wav;
 };
 Run* run = nullptr;
+
+void pump_audio(bool force = false) {
+    if (!force && display.frames == run->audio_frame) return;
+    run->audio_frame = display.frames;
+    snd_render_to_now();
+    run->audio.clear();
+    spu_take(run->audio);
+    if (run->options.window) frontend_audio(run->audio);
+    if (run->wav.is_open()) run->wav.write(run->audio);
+}
 
 // What the hang detection saw in the last run (for the report, which comes after the run).
 struct StallStats {
@@ -290,6 +306,7 @@ void on_poll(recomp::Cpu& cpu) {
     if (run->stopping) return;  // already unwinding (another coroutine)
     watch_progress(cpu);
     if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
+    pump_audio();
     if (run->options.window && !frontend_update()) stop("window closed");
     if (run->options.window && frontend_snapshot_requested()) {
         std::string shot;
@@ -436,6 +453,12 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
         return kGameSetup;
     }
 
+    if (!options.wav_path.empty()) {
+        if (state.wav.open(options.wav_path.string(), kSpuSampleRate))
+            log("sound: recording to " + path_text(options.wav_path));
+        else
+            log("sound: cannot write " + path_text(options.wav_path));
+    }
     state.start = Clock::now();
     state.next_shot = options.screenshot_every;
     stall_stats = {};
@@ -472,6 +495,8 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     ticking.store(false);
     if (ticker.joinable()) ticker.join();
     poll_hook = nullptr;
+    pump_audio(true);
+    state.wav.close();
     if (options.window) frontend_close();
     stall_stats.at_end = state.stalled;
     log("end: " + end);

@@ -44,6 +44,8 @@ add_library(recomp_runtime_core STATIC
   runtime/src/render3d.cpp
   runtime/src/rom.cpp
   runtime/src/rom_files.cpp
+  runtime/src/snd_driver.cpp
+  runtime/src/spu.cpp
   runtime/src/runtime.cpp
   runtime/src/sched.cpp
   runtime/src/threads.cpp
@@ -66,7 +68,7 @@ target_link_libraries(recomp_runtime PUBLIC recomp_runtime_core)
 
 add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp tests/runtime/memory_test.cpp
   tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp tests/runtime/gpu2d_test.cpp tests/runtime/gpu3d_test.cpp
-  tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp)
+  tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

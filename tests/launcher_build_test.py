@@ -98,7 +98,11 @@ def main():
     expect(out, "Spielcode:       ASMP (Europa)", "Sie passt zu deinem ROM", "Spiel bauen", "Compiler: " + cxx,
            "Testlauf", f"Durchlauf 1: Einsprung main {mid:#010x} (ARM), zuletzt betreten: main:",
            "    code at ", "Ergebnis: Das Spiel lief bis zum Zeitlimit", "boot: ", "end: time limit reached (3 s)",
-           "----- report -----", "Bildschirmfotos", "last.png", "screens at frame")
+           "----- report -----", "Bildschirmfotos", "last.png", "screens at frame",
+           "Ton: ", "davon 0.5 s hörbar, lauteste Stelle -12.0 dB.", "1 Musikstücke und Geräusche (Sequenzen) gestartet, 1 Noten",
+           "Mitschnitt zum Anhören: ", "testlauf.wav")
+    if "Im Testlauf war nichts zu hören" in out or not (kit / "data/logs/testlauf.wav").exists():
+        sys.exit("the test run's sound is missing")
     if sdl3:
         expect(out, "Spielen", "Tasten: Pfeiltasten = Steuerkreuz")
     else:
@@ -122,7 +126,7 @@ def main():
     if not (kit / "data/screens/last.png").exists():
         sys.exit("no screenshot from the test run")
     settings = (kit / "data/build/game_settings.txt").read_text()
-    if f"rom={rom}" not in settings or "log=" not in settings:
+    if f"rom={rom}" not in settings or "log=" not in settings or "volume=100" not in settings:
         sys.exit(f"game_settings.txt is incomplete:\n{settings}")
     print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
 
@@ -131,13 +135,14 @@ def main():
         with open(kit / "data/build/game_settings.txt", "a") as f:
             f.write("seconds=2\n")
         p = subprocess.run([str(game)], capture_output=True, text=True, timeout=60,
-                           env={**os.environ, "SDL_VIDEO_DRIVER": "offscreen"})
+                           env={**os.environ, "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "dummy"})
         log = (kit / "data/logs/game-window.log").read_text() if (kit / "data/logs/game-window.log").exists() else ""
         if p.returncode != 0 or "window: " not in log or "end: time limit reached (2 s)" not in log \
+                or "sound: 32728 Hz stereo to the default device, volume 100%" not in log \
                 or "SM64DS-Recomp läuft" not in p.stdout:
             print(p.stdout, p.stderr, log)
             sys.exit(f"the game did not run by itself in a window (exit {p.returncode})")
-        print("launcher build: game started by itself in a window (settings file, offscreen driver) ok")
+        print("launcher build: game started by itself in a window with sound (settings file, offscreen and dummy drivers) ok")
     else:
         print("launcher build: window skipped (this build has no SDL3)")
 

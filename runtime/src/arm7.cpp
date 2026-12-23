@@ -8,6 +8,7 @@
 #include "hw.hpp"
 #include "log.hpp"
 #include "pxi.hpp"
+#include "snd_driver.hpp"
 
 namespace ds {
 
@@ -58,19 +59,49 @@ std::array<Alarm, 8> alarms;
 // The SDK's sound command IDs changed between its versions (commands were added in the middle of the
 // list). SND_CommandInit sends SHARED_WORK alone in the very first list in all of them, so its ID there
 // tells the version: 29 from about 2006 on (NitroSDK 3 and later), 27 in 2005 (e.g. Advance Wars: Dual
-// Strike), 25 in 2004 (Super Mario 64 DS: no SURROUND_DECAY, one SEQ command fewer). Before the first
+// Strike: no PREPARE_SEQ, START_PREPARED_SEQ), 25 in 2004 (Super Mario 64 DS: also no SKIP_SEQ and no
+// SURROUND_DECAY; inferred from where its timer, alarm and shared work commands sit). Before the first
 // list the newest numbering applies.
+using C = SndCmd;
+constexpr std::array<SndCmd, 34> kIdsModern = {
+    C::StartSeq, C::StopSeq, C::PrepareSeq, C::StartPreparedSeq, C::PauseSeq, C::SkipSeq, C::PlayerParam,
+    C::TrackParam, C::MuteTrack, C::AllocatableChannel, C::PlayerLocalVar, C::PlayerGlobalVar, C::StartTimer,
+    C::StopTimer, C::SetupChannelPcm, C::SetupChannelPsg, C::SetupChannelNoise, C::SetupCapture, C::SetupAlarm,
+    C::ChannelTimer, C::ChannelVolume, C::ChannelPan, C::SurroundDecay, C::MasterVolume, C::MasterPan,
+    C::OutputSelector, C::LockChannel, C::UnlockChannel, C::StopUnlockedChannel, C::SharedWork, C::InvalidateSeq,
+    C::InvalidateBank, C::InvalidateWave, C::ReadDriverInfo};
+constexpr std::array<SndCmd, 32> kIds2005 = {
+    C::StartSeq, C::StopSeq, C::PauseSeq, C::SkipSeq, C::PlayerParam, C::TrackParam, C::MuteTrack,
+    C::AllocatableChannel, C::PlayerLocalVar, C::PlayerGlobalVar, C::StartTimer, C::StopTimer, C::SetupChannelPcm,
+    C::SetupChannelPsg, C::SetupChannelNoise, C::SetupCapture, C::SetupAlarm, C::ChannelTimer, C::ChannelVolume,
+    C::ChannelPan, C::SurroundDecay, C::MasterVolume, C::MasterPan, C::OutputSelector, C::LockChannel,
+    C::UnlockChannel, C::StopUnlockedChannel, C::SharedWork, C::InvalidateSeq, C::InvalidateBank, C::InvalidateWave,
+    C::ReadDriverInfo};
+constexpr std::array<SndCmd, 30> kIds2004 = {
+    C::StartSeq, C::StopSeq, C::PauseSeq, C::PlayerParam, C::TrackParam, C::MuteTrack, C::AllocatableChannel,
+    C::PlayerLocalVar, C::PlayerGlobalVar, C::StartTimer, C::StopTimer, C::SetupChannelPcm, C::SetupChannelPsg,
+    C::SetupChannelNoise, C::SetupCapture, C::SetupAlarm, C::ChannelTimer, C::ChannelVolume, C::ChannelPan,
+    C::MasterVolume, C::MasterPan, C::OutputSelector, C::LockChannel, C::UnlockChannel, C::StopUnlockedChannel,
+    C::SharedWork, C::InvalidateSeq, C::InvalidateBank, C::InvalidateWave, C::ReadDriverInfo};
+static_assert(kIdsModern[29] == C::SharedWork && kIds2005[27] == C::SharedWork && kIds2004[25] == C::SharedWork);
+
 struct SoundIds {
-    uint32_t shared_work, start_timer, stop_timer, setup_alarm;
+    uint32_t shared_work;
+    const SndCmd* map;
+    uint32_t count;
     const char* name;
 };
-constexpr std::array<SoundIds, 3> kSoundIds = {{
-    {29, 12, 13, 18, "NitroSDK 3 and later"},
-    {27, 10, 11, 16, "NitroSDK of 2005"},
-    {25, 9, 10, 15, "NitroSDK of 2004"},
+const std::array<SoundIds, 3> kSoundIds = {{
+    {29, kIdsModern.data(), kIdsModern.size(), "NitroSDK 3 and later"},
+    {27, kIds2005.data(), kIds2005.size(), "NitroSDK of 2005"},
+    {25, kIds2004.data(), kIds2004.size(), "NitroSDK of 2004"},
 }};
-const SoundIds* sound_ids = &kSoundIds[0];
+const SoundIds* sound_ids = &kSoundIds[0];  // nullptr: numbering not known, commands ignored
 bool sound_first_list = true;
+std::array<bool, 64> sound_logged{};
+int sound_log_lines = 0;
+
+SndCmd sound_cmd(uint32_t id) { return sound_ids && id < sound_ids->count ? sound_ids->map[id] : SndCmd::Unknown; }
 
 void send(recomp::Cpu& cpu, uint32_t tag, uint32_t data, bool flag = false) {
     ++arm7_stats.replies;
@@ -184,19 +215,36 @@ void reschedule_alarms() {
 
 void sound_command(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     ++arm7_stats.sound_commands[id & 63];
-    const SoundIds& ids = *sound_ids;
-    if (id == ids.start_timer || id == ids.stop_timer) {  // channels a0, captures a1, alarms a2
-        for (uint32_t i = 0; i < alarms.size(); ++i) {
-            if (!(a2 & (1u << i))) continue;
-            Alarm& a = alarms[i];
-            a.active = id == ids.start_timer;
-            a.next = sched.now + uint64_t{a.tick ? a.tick : a.period} * kTickCycles;
-        }
-        reschedule_alarms();
-    } else if (id == ids.setup_alarm) {
-        if (a0 < alarms.size()) alarms[a0] = {a1, a2, a3 & 0xFF, false, 0};
-    } else if (id == ids.shared_work) {
-        sound_shared_work = a0;
+    const SndCmd cmd = sound_cmd(id);
+    // The first command of each ID with its arguments: shows whether the numbering fits the game.
+    if (!sound_logged[id & 63] && sound_log_lines < 40) {
+        sound_logged[id & 63] = true;
+        ++sound_log_lines;
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "arm7: sound command %u (%s): %08x %08x %08x %08x", id, snd_cmd_name(cmd), a0, a1,
+                      a2, a3);
+        log(buf);
+    }
+    switch (cmd) {
+        case SndCmd::StartTimer:
+        case SndCmd::StopTimer:  // channels a0, captures a1 (the driver's), alarms a2
+            for (uint32_t i = 0; i < alarms.size(); ++i) {
+                if (!(a2 & (1u << i))) continue;
+                Alarm& a = alarms[i];
+                a.active = cmd == SndCmd::StartTimer;
+                a.next = sched.now + uint64_t{a.tick ? a.tick : a.period} * kTickCycles;
+            }
+            reschedule_alarms();
+            snd_command(cmd, a0, a1, a2, a3);
+            break;
+        case SndCmd::SetupAlarm:
+            if (a0 < alarms.size()) alarms[a0] = {a1, a2, a3 & 0xFF, false, 0};
+            break;
+        case SndCmd::SharedWork:
+            sound_shared_work = a0;
+            snd_command(cmd, a0, a1, a2, a3);
+            break;
+        default: snd_command(cmd, a0, a1, a2, a3); break;
     }
 }
 
@@ -222,8 +270,10 @@ void first_sound_list(recomp::Cpu& cpu, uint32_t list) {
         sound_shared_work = work;
         std::snprintf(buf, sizeof buf, "arm7: sound shared work at %08x (command %u: %s)", work, found->shared_work, found->name);
     } else if (count == 1 && plausible(work)) {
+        sound_ids = nullptr;
         sound_shared_work = work;
-        std::snprintf(buf, sizeof buf, "arm7: sound shared work at %08x (command %u: a numbering not known, timers and alarms ignored)",
+        snd_command(SndCmd::SharedWork, work, 0, 0, 0);
+        std::snprintf(buf, sizeof buf, "arm7: sound shared work at %08x (command %u: a numbering not known, sound commands ignored)",
                       work, first_id);
     } else {
         std::snprintf(buf, sizeof buf, "arm7: the first sound command list (%08x, %u commands, the first %u) does not set the shared work",
@@ -236,17 +286,14 @@ void sound_request(recomp::Cpu& cpu, uint32_t data) {
     if (data == 0) return;  // "process the commands now": they already were
     ++arm7_stats.sound_lists;
     if (sound_first_list) first_sound_list(cpu, data);
+    snd_list_begin();
     int guard = 0;
     for (uint32_t c = data; c && guard < 4096; c = recomp::read32(cpu, c), ++guard)
         sound_command(recomp::read32(cpu, c + 4), recomp::read32(cpu, c + 8), recomp::read32(cpu, c + 12),
                       recomp::read32(cpu, c + 16), recomp::read32(cpu, c + 20));
-    if (sound_shared_work) {
-        // No sound yet: no player and no channel is active.
-        recomp::write32(cpu, sound_shared_work + 4, 0);
-        recomp::write32(cpu, sound_shared_work + 8, 0);
-        // The ARM9 waits for each list by its tag: finishCommandTag counts the lists done.
-        recomp::write32(cpu, sound_shared_work, recomp::read32(cpu, sound_shared_work) + 1);
-    }
+    snd_list_end();
+    // The ARM9 waits for each list by its tag: finishCommandTag counts the lists done.
+    if (sound_shared_work) recomp::write32(cpu, sound_shared_work, recomp::read32(cpu, sound_shared_work) + 1);
 }
 
 void receive(recomp::Cpu& cpu, uint32_t word) {
@@ -290,7 +337,10 @@ void arm7_reset(recomp::Cpu& cpu) {
     sound_shared_work = 0;
     sound_ids = &kSoundIds[0];
     sound_first_list = true;
+    sound_logged = {};
+    sound_log_lines = 0;
     alarms = {};
+    snd_reset();
     schedule(kEventArm7, kNever);
     pxi.arm7_receive = receive;
     pxi.arm7_sync = handshake;
@@ -339,7 +389,7 @@ std::string arm7_summary() {
          std::to_string(arm7_stats.alarm_messages) + ", commands by id:";
     for (uint32_t i = 0; i < 64; ++i)
         if (arm7_stats.sound_commands[i]) s += " " + std::to_string(i) + "=" + std::to_string(arm7_stats.sound_commands[i]);
-    return s;
+    return s + "\n" + snd_summary();
 }
 
 }  // namespace ds

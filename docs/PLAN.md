@@ -89,7 +89,9 @@
 - **Meilenstein:** Mario läuft durch das Schloss.
 
 ### 5. ARM7 (HLE)
-- [ ] Sound: SDAT/SSEQ-Wiedergabe nach den Befehlen des Spiels.
+- [x] Sound: Nachbau des SDK-Sound-Treibers (Sequenzen, Bänke, Wellen, Hüllkurven) und der Sound-Hardware
+      (16 Kanäle, Capture, Mixer), Ausgabe über SDL3 und als WAV (0.10).
+- [ ] Ton am echten Spiel prüfen: Befehlsnummern von 2004, Capture „addieren“, Mikrofon.
 - [ ] Touchscreen, Uhr, Firmware-Einstellungen, Energieverwaltung.
 - **Meilenstein:** Das Spiel ist mit Ton durchspielbar.
 

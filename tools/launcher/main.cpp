@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -31,7 +32,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.9";
+constexpr const char* kVersion = "0.10";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -375,7 +376,8 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
     GameRun run;
     run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", test_save,
                                  "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2",
-                                 "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput},
+                                 "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput,
+                                 "--wav", logs / "testlauf.wav"},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -402,6 +404,45 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
         }
     }
     return run;
+}
+
+// The sound of the test run, from the report's "sound driver:" and "sound output:" lines.
+void report_sound(Report& r, const GameRun& run, const fs::path& logs) {
+    double rendered = -1, audible = 0, peak = 0;
+    unsigned long long sequences = 0, ended = 0, notes = 0, no_instrument = 0, no_wave = 0, no_channel = 0;
+    bool driver = false, ignored = false;
+    for (const std::string& l : run.lines) {
+        const size_t out = l.find("sound output: "), drv = l.find("sound driver: ");
+        if (out != std::string::npos)
+            std::sscanf(l.c_str() + out, "sound output: %lf s rendered, %lf s of it audible, peak %lf dB", &rendered, &audible, &peak);
+        if (drv != std::string::npos)
+            driver = std::sscanf(l.c_str() + drv,
+                                 "sound driver: %llu sequences started (%llu ended), %llu notes (%llu without instrument, "
+                                 "%llu without wave, %llu without a free channel)",
+                                 &sequences, &ended, &notes, &no_instrument, &no_wave, &no_channel) == 6;
+        ignored |= l.find("sound commands ignored") != std::string::npos;
+    }
+    if (rendered < 0) return;  // the run ended before its report
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "Ton: %.1f s erzeugt, davon %.1f s hörbar, lauteste Stelle %.1f dB.", rendered, audible, peak);
+    r.line(buf);
+    if (driver) {
+        r.line("     " + std::to_string(sequences) + " Musikstücke und Geräusche (Sequenzen) gestartet, " + std::to_string(notes) +
+               " Noten gespielt.");
+        if (no_instrument + no_wave + no_channel > 0)
+            r.line("     Nicht gespielt: " + std::to_string(no_instrument) + " Noten ohne Instrument, " + std::to_string(no_wave) +
+                   " ohne Klangdaten, " + std::to_string(no_channel) + " ohne freien Kanal.");
+    }
+    const fs::path wav = logs / "testlauf.wav";
+    std::error_code ec;
+    if (fs::exists(wav, ec)) r.line("     Mitschnitt zum Anhören: " + rc::path_text(wav));
+    if (ignored) {
+        r.line("Aber: Das Spiel nummeriert seine Ton-Befehle anders als jede bekannte SDK-Version, darum hat die");
+        r.line("Runtime sie nicht ausgeführt (im Protokoll: \"sound commands ignored\").");
+    } else if (audible < 0.1 && rendered > 5) {
+        r.line("Aber: Im Testlauf war nichts zu hören. Die ersten Ton-Befehle des Spiels stehen im Protokoll");
+        r.line("(\"arm7: sound command\"); sie helfen, den Fehler zu finden.");
+    }
 }
 
 void report_run(Report& r, const GameRun& run, const fs::path& logs) {
@@ -440,6 +481,7 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
         r.line("Ein grobes Textbild des letzten Bildes steht im Protokoll unter \"screens at frame\". Das Bild nach");
         r.line("jedem Foto ist dabei, weil manche Spiele 3D abwechselnd auf beide Bildschirme zeichnen.");
     }
+    report_sound(r, run, logs);
     // The whole log if short, otherwise its start and end (the report section is at the end).
     r.line("Protokoll (" + rc::path_text(logs / "game.log") + "):");
     const std::vector<std::string>& lines = run.lines;
@@ -467,7 +509,9 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
       << "screenshots=" << utf8(data / "screens" / "fenster") << "\n"
       << "scale=0\n"
-      << "fullscreen=0\n";
+      << "fullscreen=0\n"
+      << "# Lautstärke in Prozent (0 = ohne Ton, bis 400); im Spiel schaltet M den Ton aus und an.\n"
+      << "volume=100\n";
     if (!f) throw Failure("Konnte " + rc::path_text(game_exe.parent_path() / "game_settings.txt") + " nicht schreiben.");
 #ifdef _WIN32
     if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
@@ -613,12 +657,14 @@ int main(int argc, char** argv) {
                 report.line("Starten: " + rc::path_text(built.exe) + " (ohne Argumente)");
 #endif
                 report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
-                report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild. Maus auf dem unteren Bild = Touchscreen.");
+                report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem unteren");
+                report.line("        Bild = Touchscreen.");
                 report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                 report.line("        Fehlersuche, wenn das Spiel hängt.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
                 report.line("        linker Stick oder Steuerkreuz = Steuerkreuz.");
-                report.line("Noch ohne Ton.");
+                report.line("Lautstärke: \"volume=\" in " + rc::path_text(built.exe.parent_path() / "game_settings.txt") +
+                            " (Prozent, 0 = ohne Ton).");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }
@@ -633,10 +679,10 @@ int main(int argc, char** argv) {
         }
 
         report.title("Wie es weitergeht");
-        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik und Eingabe im Fenster. Der Testlauf");
-        report.line("zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens. Ruft das Spiel Code an einer");
-        report.line("Stelle auf, die der Recompiler nicht kannte, lernt das Programm sie (data\\learned_entries.txt), baut");
-        report.line("neu und startet noch einmal. Der Ton kommt in einer der nächsten Versionen.");
+        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik, Ton und Eingabe im Fenster. Der");
+        report.line("Testlauf zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens, sein Ton in");
+        report.line("data\\logs\\testlauf.wav. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht kannte,");
+        report.line("lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");
     } catch (const std::exception& e) {
         report.line("");
         report.line(std::string("FEHLER: ") + e.what());

@@ -17,6 +17,7 @@
 #include <string>
 
 #include "gpu2d.hpp"
+#include "spu.hpp"
 
 namespace ds {
 
@@ -41,6 +42,10 @@ struct Window {
     float mouse_x = 0, mouse_y = 0;  // in the 256x384 picture
     bool closed = false;
     bool snapshot = false;  // F12
+    SDL_AudioStream* audio = nullptr;
+    float gain = 1;
+    bool muted = false;  // M
+    uint64_t audio_dropped = 0;
     std::chrono::steady_clock::time_point last_events{}, fps_start{};
     uint64_t fps_frames = 0;
 };
@@ -99,6 +104,10 @@ void handle(SDL_Event& e) {
                 SDL_SetWindowFullscreen(win->window, !full);
             } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat) {
                 win->snapshot = true;
+            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_M && !e.key.repeat) {
+                win->muted = !win->muted;
+                if (win->audio) SDL_SetAudioStreamGain(win->audio, win->muted ? 0.0f : win->gain);
+                log(win->muted ? "sound: off (M)" : "sound: on (M)");
             } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) {
                 SDL_SetWindowFullscreen(win->window, false);
             }
@@ -204,6 +213,7 @@ void show_frame() {
 }  // namespace
 
 bool frontend_available() { return true; }
+void open_audio(int volume);
 
 bool frontend_open(const FrontendOptions& options) {
     if (win) return true;
@@ -240,8 +250,39 @@ bool frontend_open(const FrontendOptions& options) {
     const char* name = SDL_GetRendererName(win->renderer);
     log(std::string("window: ") + std::to_string(kWidth * scale) + "x" + std::to_string(kHeight * scale) + ", renderer " +
         (name ? name : "?"));
+    if (options.volume > 0) open_audio(options.volume);
     show_frame();
     return true;
+}
+
+void frontend_audio(const std::vector<int16_t>& frames) {
+    if (!win || !win->audio || frames.empty()) return;
+    const double queued_ms = SDL_GetAudioStreamQueued(win->audio) / 4.0 * 1000.0 / kSpuSampleRate;
+    if (queued_ms > 250) {  // the game ran ahead (or the device stalled): drop rather than lag behind
+        if (win->audio_dropped++ == 0) log("sound: the queue was too long, sound dropped (further ones counted)");
+        return;
+    }
+    const double error = std::clamp((queued_ms - 60.0) / 60.0, -1.0, 1.0);
+    SDL_SetAudioStreamFrequencyRatio(win->audio, static_cast<float>(1.0 + 0.01 * error));
+    SDL_PutAudioStreamData(win->audio, frames.data(), static_cast<int>(frames.size() * sizeof(int16_t)));
+}
+
+void open_audio(int volume) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        log(std::string("sound: SDL audio could not start: ") + SDL_GetError());
+        return;
+    }
+    const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, kSpuSampleRate};
+    win->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!win->audio) {
+        log(std::string("sound: no sound device: ") + SDL_GetError());
+        return;
+    }
+    win->gain = std::clamp(volume, 0, 400) / 100.0f;
+    SDL_SetAudioStreamGain(win->audio, win->gain);
+    SDL_ResumeAudioStreamDevice(win->audio);
+    log("sound: " + std::to_string(kSpuSampleRate) + " Hz stereo to the default device, volume " + std::to_string(volume) +
+        "% (M: off/on)");
 }
 
 bool frontend_update() {
@@ -287,6 +328,10 @@ std::vector<uint32_t> frontend_capture(int& width, int& height) {
 
 void frontend_close() {
     if (!win) return;
+    if (win->audio) {
+        SDL_DestroyAudioStream(win->audio);
+        if (win->audio_dropped) log("sound: " + std::to_string(win->audio_dropped) + " pieces of sound dropped");
+    }
     for (auto& [id, p] : win->pads)
         if (p.handle) SDL_CloseGamepad(p.handle);
     if (win->texture) SDL_DestroyTexture(win->texture);
@@ -310,6 +355,7 @@ bool frontend_open(const FrontendOptions&) {
 }
 bool frontend_update() { return false; }
 bool frontend_snapshot_requested() { return false; }
+void frontend_audio(const std::vector<int16_t>&) {}
 void frontend_close() {}
 std::vector<uint32_t> frontend_capture(int& width, int& height) {
     width = height = 0;

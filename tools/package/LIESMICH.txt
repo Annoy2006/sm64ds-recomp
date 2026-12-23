@@ -32,7 +32,14 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.9: Das Spiel sollte nicht mehr im Titelmenü hängen bleiben. Ursache: Die SDK-Version von
+Neu in 0.10: Ton. Musik und Geräusche spielt jetzt ein Nachbau des Sound-Treibers, der auf dem
+zweiten Prozessor des DS (ARM7) läuft: er liest die Musikstücke (Sequenzen), Instrumente und
+Klangdaten des Spiels aus dem Speicher und mischt 16 Kanäle wie die Sound-Hardware des DS, mit
+32728 Hz in Stereo. Im Fenster schaltet M den Ton aus und an; die Lautstärke steht als
+"volume=100" (Prozent, 0 = ohne Ton) in data\build\game_settings.txt. Der Testlauf nimmt seinen
+Ton auf: data\logs\testlauf.wav (zum Anhören), und der Bericht sagt, wie viel davon hörbar war.
+
+In 0.9: Das Spiel sollte nicht mehr im Titelmenü hängen bleiben. Ursache: Die SDK-Version von
 Super Mario 64 DS nummeriert ihre Sound-Befehle anders als spätere Spiele; der Ersatz für den
 zweiten Prozessor (ARM7) hat deshalb keine Sound-Befehlsliste als erledigt gemeldet, und nach
 256 Befehlen wartete das Spiel für immer auf freie. Er erkennt die Nummerierung jetzt an der
@@ -49,8 +56,9 @@ Der Testlauf dauert 60 statt 20 Sekunden und drückt öfter Tasten.
 In 0.7: 3D-Grafik. Die 3D-Befehle des Spiels werden verarbeitet und in Software gezeichnet,
 in der Auflösung des DS (256x192): Texturen, Licht, Transparenz, Nebel, Kantenlinien, Toon-Shading.
 
-Was es noch nicht kann: Ton. Außerdem fehlen noch Kantenglättung (Anti-Aliasing) im 3D-Bild
-und Feinheiten, die erst mit dem echten Spiel auffallen werden.
+Was es noch nicht kann: Kantenglättung (Anti-Aliasing) im 3D-Bild, das Mikrofon, und Feinheiten,
+die erst mit dem echten Spiel auffallen werden. Der Ton ist neu: Klingt etwas falsch (falsche
+Instrumente, Tonhöhen, fehlende Geräusche), sag Bescheid, am besten mit dem Protokoll.
 
 
 Steuerung im Fenster
@@ -63,6 +71,7 @@ Tastatur (nach Lage der Tasten):
   Rücktaste           Select
   F11                 Vollbild an/aus (Esc: Vollbild aus)
   F12                 Zustand des Spiels ins Protokoll schreiben, mit Bildschirmfoto (zur Fehlersuche)
+  M                   Ton aus/an (Lautstärke: "volume=" in data\build\game_settings.txt)
 Maus: linke Taste auf dem unteren Bild = Touchscreen.
 Gamepad (XInput, PlayStation, Switch und andere, die SDL kennt): die vier Tasten rechts nach
   ihrer Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten und Trigger L/R,
@@ -96,8 +105,8 @@ Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\build\     das gebaute Spielprogramm und seine Zwischendateien
   data\saves\     Spielstände (z. B. ASMP.sav; testlauf.sav ist die Kopie für den Testlauf)
   data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
-  data\logs\      Protokolle von dsd, vom Bauen, vom Testlauf (game.log) und vom Spielen
-                  im Fenster (game-window.log)
+  data\logs\      Protokolle von dsd, vom Bauen, vom Testlauf (game.log, dazu sein Ton als
+                  testlauf.wav) und vom Spielen im Fenster (game-window.log)
   data\screens\   Bildschirmfotos des letzten Testlaufs; in fenster\ die vom Spielen im Fenster
                   (F12 und das letzte Bild beim Beenden)
   data\learned_entries.txt  im Testlauf gelernte Einsprünge (darf gelöscht werden)

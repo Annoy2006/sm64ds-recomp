@@ -25,6 +25,8 @@ NitroSDK-Spiel erprobt hat.
 | `src/render3d.cpp` | 3D-Renderer in Software: Rasterung, Texturen, Tiefe, Transparenz, Nebel, Kanten |
 | `src/vram_reader.hpp` | Lesen aus einer VRAM-Ansicht (Kacheln, Texturen, Paletten) |
 | `src/png.*` | Bildschirmfotos (PNG) und Textbild für den Bericht |
+| `src/snd_driver.*` | Nachbau des Sound-Treibers des ARM7: Befehle, Sequenzen, Instrumente, Hüllkurven |
+| `src/spu.*` | Sound-Hardware: 16 Kanäle (PCM8/16, IMA-ADPCM, PSG, Rauschen), Capture, Mixer, WAV |
 | `src/frontend*`, `src/input.cpp` | Fenster mit SDL3, Tastatur, Gamepad, Maus als Touchscreen |
 
 ## Speicher
@@ -134,8 +136,8 @@ die das Spiel über den FIFO schickt, so wie es der ARM7-Code des Nintendo-SDK t
   aus (dann pro Bild die eingestellte Zahl an Meldungen mit dem aktuellen Wert bei 0x027FFFAA);
   doppeltes An- oder Ausschalten beantwortet der ARM7 mit „unzulässiger Zustand“.
 - Karte: Identifizieren, Lesen, Schreiben, Prüfen und Löschen des Spielstands.
-- Sound: Befehlslisten werden gezählt und quittiert (`finishCommandTag`), Alarme kommen im eingestellten
-  Takt; Ton gibt es noch nicht. Die Nummern der Sound-Befehle hängen von der SDK-Version ab (später kamen
+- Sound: Befehlslisten werden ausgeführt (siehe „Ton“) und quittiert (`finishCommandTag`), Alarme kommen im
+  eingestellten Takt. Die Nummern der Sound-Befehle hängen von der SDK-Version ab (später kamen
   Befehle mitten in die Liste): `SHARED_WORK` ist 29 im SDK ab etwa 2006, 27 im SDK von 2005 und 25 in dem
   von SM64DS (2004). Die erste Liste eines Spiels ist immer `SHARED_WORK` allein; ihre Nummer bestimmt,
   welche Nummern Timer und Alarme haben, und das Protokoll nennt sie (`arm7: sound shared work at ...`).
@@ -199,10 +201,46 @@ Alpha-Blending, Polygon-IDs für transparente Flächen, Schatten (Maske und Scha
 Kantenmarkierung, Hintergrundebene (Farbe oder Bitmap). Ausgabe 6 Bit je Kanal plus Alpha, die die 2D-Engine
 mischt. 1500 texturierte Dreiecke brauchen hier etwa 4 bis 6 ms.
 
+## Ton
+
+Der Sound-Treiber des SDK läuft auf dem ARM7; das Spiel schickt ihm nur Befehlslisten (Sequenz starten,
+Lautstärke, Kanal direkt einstellen, ...). `snd_driver.cpp` baut ihn Funktion für Funktion nach, nach dem
+dekompilierten Treiber von Advance Wars: Dual Strike (sturmds/advance-wars-dual-strike-decomp, CC0), der
+dieselbe Struktur hat:
+
+- Alle 2728 x 64 Takte (5,2 ms) wie der Alarm des Treibers: erst die Kanäle der letzten Runde an die
+  Hardware, dann die Befehle, dann Sequenzen (Tempo in 240er-Schritten pro Tick), Kanäle (Hüllkurve,
+  LFO, Sweep, Portamento), Shared Work (Spieler- und Kanalstatus, Variablen, Tick-Zähler) und Zufall.
+- Sequenzen: der ganze SSEQ-Befehlssatz (Noten, Pausen, Programm, Spuren, Sprünge, Aufrufe, Schleifen,
+  Variablen und Vergleiche, Parameter, Hüllkurven, Mod/LFO, Portamento, Tempo, Ende).
+- Instrumente aus der Bank (SBNK): Welle, PSG, Rauschen, Drumset, Key-Split; Wellen aus dem Archiv (SWAR).
+- Kanalvergabe in der Reihenfolge des Treibers, Verdrängen nach Priorität, Stimmen frei nach dem Release.
+- Tabellen (Dezibel, Sinus, Tonhöhe, Lautstärke des BIOS, Attack) werden berechnet statt aus dem ROM
+  gelesen; die Tests vergleichen Stichproben mit den Werten des Treibers.
+- Player und Track liegen im Byte-Layout des ARM7, weil `PLAYER_PARAM`/`TRACK_PARAM` über Offsets
+  schreiben (z. B. Offset 5 = Lautstärke des Players).
+
+Die Befehlsnummern von SM64DS (2004) sind eine Hypothese aus den gezählten Befehlen: es fehlen gegenüber
+2005 `SkipSeq` und `SurroundDecay`, also 30 Befehle (0 StartSeq ... 25 SharedWork ... 29 ReadDriverInfo).
+Das Protokoll nennt den ersten Befehl jeder Nummer mit seinen Argumenten (`arm7: sound command N (name)`),
+daran lässt sie sich am echten Spiel prüfen.
+
+`spu.cpp` mischt die 16 Kanäle wie die Hardware (GBATEK): Lautstärke mit Teiler, Panorama, PCM8/16,
+IMA-ADPCM mit Kopfwort und Zustand am Schleifenanfang, PSG mit Tastgrad, Rauschen (LFSR), Capture 0/1
+(Mixer oder Kanal 0/2 im Takt von Kanal 1/3), Ausgangswahl, Master-Lautstärke. Ein Ausgabe-Sample alle
+1024 Takte: 32728 Hz in Stereo. Gerechnet wird bei jedem Treiber-Lauf und einmal pro Bild bis „jetzt“.
+
+Der Spiel-Host holt die Samples einmal pro Bild ab: in das Fenster (SDL3-Audiostrom; die Warteschlange
+wird bei etwa 60 ms gehalten, indem bis zu 1 % schneller oder langsamer abgespielt wird; über 250 ms wird
+verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `volume=` in
+`game_settings.txt`) stellt die Lautstärke, 0 öffnet kein Gerät. Der Bericht enthält `sound driver:`
+(Sequenzen, Noten, Noten ohne Instrument/Welle/Kanal) und `sound output:` (Sekunden, davon hörbar, Spitze).
+
 ## Fenster und Eingabe
 
 `frontend_sdl.cpp` (mit `RECOMP_HAVE_SDL3`, sonst ohne Fenster) zeigt beide Bildschirme in einem Fenster
-(Vielfaches von 256x384, skalierbar, F11 Vollbild, F12 Schnappschuss fürs Protokoll) und liest Tastatur,
+(Vielfaches von 256x384, skalierbar, F11 Vollbild, F12 Schnappschuss fürs Protokoll, M Ton aus/an) und
+liest Tastatur,
 Gamepads und Maus. Es läuft im
 Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
 Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
@@ -282,6 +320,10 @@ neben das Spiel kopiert.
   Werte sind von Hand nach GBATEK berechnet. Absichtlich eingebaute Fehler (Vorzeichen beim Culling,
   Reihenfolge der Matrixmultiplikation, Streifen, lineare statt perspektivischer Interpolation, ...)
   finden sie alle.
+  Ton: jede Kanalart der Sound-Hardware (Lautstärke, Panorama, Schleifen, ADPCM, PSG, Rauschen,
+  Capture), die Tabellen des Treibers, Sequenzen mit Noten, Variablen, Schleifen und Aufrufen, Parameter
+  über den FIFO in der Nummerierung von 2004, direkte Kanäle mit Timer und die Hüllkurve; eingebaute Fehler
+  (vertauschte Befehlsnummern, falsche Hüllkurve) finden sie.
   Mit SDL3 bauen: `cmake -B build -DSDL3_DIR=.../lib/cmake/SDL3`.
 - `tests/runtime_asm_test.py`: zwei Assemblerprogramme, recompiliert und auf der Runtime ausgeführt.
   `boot.s` macht, was ein SDK-Spiel beim Start macht (CP15, IRQ-Stack und -Handler, Warteschleife auf
@@ -291,7 +333,8 @@ neben das Spiel kopiert.
 - Die Differenztests (`tests/difftest.py`) laufen auf dem Speichersystem der Runtime.
 - `tests/rom_boot_test.py`: `tests/asm/rom/game.s` als kleines `.nds` mit SDK-artigem Start: Handshake, Uhr,
   ROM-Lesen per CPU und per DMA, Spielstand schreiben und in einem zweiten Lauf wieder lesen, Sound-Listen
-  und Alarme, VBlank-Zähler, Firmware-Werte, Eingaben nach Zeitplan; einmal mit verschlüsselter Secure
+  und Alarme, eine Sequenz mit Bank und Wellenarchiv (die WAV-Datei muss sie mit der erwarteten Länge,
+  dem erwarteten Einsatz und Pegel enthalten), VBlank-Zähler, Firmware-Werte, Eingaben nach Zeitplan; einmal mit verschlüsselter Secure
   Area. Das Spiel färbt beide Bildschirme und zeichnet oben ein grünes 3D-Dreieck (über GXFIFO); die
   Bildschirmfotos (mit zlib dekodiert, auch die Bildpaare) und das Textbild müssen es zeigen. Das ROM hat
   ein kleines Dateisystem; das Protokoll muss die gelesene Datei nennen und der Bericht Anzeige und Threads.
@@ -305,6 +348,7 @@ neben das Spiel kopiert.
 
 - **Grafik:** Kantenglättung (Anti-Aliasing) und die genauen Kantenregeln der 3D-Hardware; im 2D Mosaik
   und Main-Memory-Display; ein GPU-Renderer mit höherer Auflösung.
-- **Sound:** SDAT/SSEQ-Wiedergabe nach den Befehlen des Spiels.
+- **Ton:** Capture im Modus „addieren“, das Mikrofon; die Befehlsnummern von 2004 am echten Spiel bestätigen;
+  Feinheiten, die erst beim Hören auffallen.
 - **Das echte Spiel:** was der Testlauf mit dem ROM zeigt (unbekannte Anfragen, fehlende Register,
   die zwei unaufgelösten Sprünge im ITCM).

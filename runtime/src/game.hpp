@@ -43,6 +43,7 @@ struct GameOptions {
     FrontendOptions frontend;
     std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3
     std::vector<ScriptedInput> input_script;  // input without a window (test runs); ignored with one
+    std::filesystem::path wav_path;           // the sound as a WAV file (empty: none)
 };
 
 // Exit codes of run_game.
