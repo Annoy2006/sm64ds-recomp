@@ -135,7 +135,12 @@ die das Spiel über den FIFO schickt, so wie es der ARM7-Code des Nintendo-SDK t
   doppeltes An- oder Ausschalten beantwortet der ARM7 mit „unzulässiger Zustand“.
 - Karte: Identifizieren, Lesen, Schreiben, Prüfen und Löschen des Spielstands.
 - Sound: Befehlslisten werden gezählt und quittiert (`finishCommandTag`), Alarme kommen im eingestellten
-  Takt; Ton gibt es noch nicht.
+  Takt; Ton gibt es noch nicht. Die Nummern der Sound-Befehle hängen von der SDK-Version ab (später kamen
+  Befehle mitten in die Liste): `SHARED_WORK` ist 29 im SDK ab etwa 2006, 27 im SDK von 2005 und 25 in dem
+  von SM64DS (2004). Die erste Liste eines Spiels ist immer `SHARED_WORK` allein; ihre Nummer bestimmt,
+  welche Nummern Timer und Alarme haben, und das Protokoll nennt sie (`arm7: sound shared work at ...`).
+  Ohne die Arbeitsfläche quittierte 0.8 bei SM64DS keine Liste; nach 256 Befehlen wartete das Spiel auf
+  freie Befehle und blieb im Titelmenü stehen.
 - In jedem VBlank: Zähler bei 0x027FFC3C, Tasten X/Y und Klappe bei 0x027FFFA8.
 
 Unbekannte Anfragen werden protokolliert (je Kanal die ersten zwölf), damit der Testlauf zeigt, was fehlt.

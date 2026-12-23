@@ -31,7 +31,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.8";
+constexpr const char* kVersion = "0.9";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -350,9 +350,11 @@ struct GameRun {
 
 // What the test run does by itself to get past the title screen, each half a second after a screenshot (one
 // every 5 seconds): touch the lower screen, press A or Start.
+// In 0.8 the title menu (Mario's head, below it VS., ABENTEUER, SPIELZIMMER) was up by frame 1600; the
+// touch at frame 1830 is on ABENTEUER, the A presses after it go on through file select and the intro.
 constexpr const char* kTestInput =
-    "330+10=touch:128:136,630+5=A,930+5=START,1230+10=touch:128:96,1530+5=A,1830+5=START,2130+5=A,2430+5=A,"
-    "2730+5=START,3030+5=A,3330+5=A";
+    "330+10=touch:128:136,630+5=A,930+5=START,1230+10=touch:128:96,1530+5=A,1830+10=touch:128:176,2130+5=A,"
+    "2430+5=A,2730+5=A,3030+5=A,3330+5=A";
 
 GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
                    const fs::path& data, const fs::path& logs, const std::string& game_code) {

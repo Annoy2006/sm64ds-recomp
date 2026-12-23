@@ -32,7 +32,13 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.8: Fehlersuche, weil das Spiel nach etwa 20 Sekunden hängen bleibt. Das Protokoll
+Neu in 0.9: Das Spiel sollte nicht mehr im Titelmenü hängen bleiben. Ursache: Die SDK-Version von
+Super Mario 64 DS nummeriert ihre Sound-Befehle anders als spätere Spiele; der Ersatz für den
+zweiten Prozessor (ARM7) hat deshalb keine Sound-Befehlsliste als erledigt gemeldet, und nach
+256 Befehlen wartete das Spiel für immer auf freie. Er erkennt die Nummerierung jetzt an der
+ersten Liste des Spiels. Der Testlauf tippt im Titelmenü auf "ABENTEUER" und drückt danach A.
+
+In 0.8: Fehlersuche, weil das Spiel nach etwa 20 Sekunden hängen blieb. Das Protokoll
 (data\logs\game.log, im Fenster data\logs\game-window.log) zeigt jetzt:
   - welche Dateien das Spiel wann aus dem ROM lädt ("file:"),
   - wenn sich 3 Sekunden lang nichts auf den Bildschirmen ändert ("stall:"): wo jeder Thread

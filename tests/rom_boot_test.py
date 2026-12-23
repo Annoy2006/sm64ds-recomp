@@ -251,6 +251,9 @@ def main():
     good = "input: frame 25, A+RIGHT+Y for 10 frames" in log
     print(f"  {'ok  ' if good else 'FAIL'} scripted input in the log")
     ok &= good
+    good = "arm7: sound shared work at 02100c00 (command 29: NitroSDK 3 and later)" in log
+    print(f"  {'ok  ' if good else 'FAIL'} sound shared work and SDK numbering in the log")
+    ok &= good
     good = "] file: frame 0, data/pattern.bin (4096 bytes)" in log and "files read: 1 of " in log \
         and "data/pattern.bin (0)" in log
     print(f"  {'ok  ' if good else 'FAIL'} file log (data/pattern.bin)")

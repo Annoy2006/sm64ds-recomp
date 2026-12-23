@@ -243,6 +243,78 @@ TEST(arm7_power_management) {
     CHECK_EQ(read16(cpu, 0x04000184) & 0x100, 0x100u);  // nothing more
 }
 
+// Sound command lists in three generations of the SDK's numbering: the first list (SHARED_WORK alone)
+// names the shared work and the numbering; finishCommandTag counts the lists; that numbering's
+// SETUP_ALARM and START_TIMER start an alarm, which reports "alarm | id << 8" on the sound tag (7).
+TEST(arm7_sound_command_numbering) {
+    struct Variant {
+        uint32_t shared_work, start_timer, setup_alarm, other_start_timer;
+    };
+    for (const Variant v : {Variant{29, 12, 18, 9}, Variant{27, 10, 16, 12}, Variant{25, 9, 15, 12}}) {
+        Cpu cpu = fresh();
+        write16(cpu, 0x04000184, 0x8408);
+        constexpr uint32_t kWork = 0x02011000, kList = 0x02010000;
+        auto command = [&](uint32_t at, uint32_t next, uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+            const uint32_t words[6] = {next, id, a0, a1, a2, a3};
+            for (int i = 0; i < 6; ++i) write32(cpu, at + 4 * i, words[i]);
+        };
+        auto send = [&](uint32_t list) { write32(cpu, 0x04000188, 7 | (list << 6)); };
+        command(kList, 0, v.shared_work, kWork, 0, 0, 0);
+        send(kList);
+        CHECK_EQ(read32(cpu, kWork), 1u);
+
+        // START_TIMER of another numbering: not a timer here, no alarm.
+        command(kList + 0x40, kList + 0x60, v.setup_alarm, 3, 100, 100, 0x21);
+        command(kList + 0x60, 0, v.other_start_timer, 0, 0, 1u << 3, 0);
+        send(kList + 0x40);
+        CHECK_EQ(read32(cpu, kWork), 2u);
+        ds::advance(cpu, 300 * 64);
+        CHECK_EQ(read16(cpu, 0x04000184) & 0x100, 0x100u);  // nothing received
+
+        command(kList + 0x80, 0, v.start_timer, 0, 0, 1u << 3, 0);
+        send(kList + 0x80);
+        CHECK_EQ(read32(cpu, kWork), 3u);
+        CHECK_EQ(read16(cpu, 0x04000184) & 0x100, 0x100u);
+        ds::advance(cpu, 100 * 64 + 1);
+        CHECK_EQ(read32(cpu, 0x04100000), 7u | ((3u | (0x21u << 8)) << 6));
+    }
+
+    // A numbering not known: the shared work is still counted, nothing else is taken as a timer.
+    Cpu cpu = fresh();
+    write16(cpu, 0x04000184, 0x8408);
+    write32(cpu, 0x02010000, 0);
+    write32(cpu, 0x02010004, 40);
+    write32(cpu, 0x02010008, 0x02011000);
+    write32(cpu, 0x04000188, 7 | (0x02010000u << 6));
+    CHECK_EQ(read32(cpu, 0x02011000), 1u);
+    // A first list with more than SHARED_WORK: found by a known ID (27 here) and an address in main RAM
+    // whose first word is 0; not by an unknown ID (40) or an address outside main RAM.
+    cpu = fresh();
+    write16(cpu, 0x04000184, 0x8408);
+    write32(cpu, 0x02010000, 0x02010020);
+    write32(cpu, 0x02010004, 40);
+    write32(cpu, 0x02010008, 0x02012000);
+    write32(cpu, 0x02010020, 0x02010040);
+    write32(cpu, 0x02010024, 27);
+    write32(cpu, 0x02010028, 0x06000000);
+    write32(cpu, 0x02010040, 0);
+    write32(cpu, 0x02010044, 27);
+    write32(cpu, 0x02010048, 0x02011000);
+    write32(cpu, 0x04000188, 7 | (0x02010000u << 6));
+    CHECK_EQ(read32(cpu, 0x02011000), 1u);
+    CHECK_EQ(read32(cpu, 0x02012000), 0u);
+    // Neither: no shared work, nothing written.
+    cpu = fresh();
+    write16(cpu, 0x04000184, 0x8408);
+    write32(cpu, 0x02010000, 0x02010020);
+    write32(cpu, 0x02010004, 40);
+    write32(cpu, 0x02010008, 0x02011000);
+    write32(cpu, 0x02010020, 0);
+    write32(cpu, 0x02010024, 41);
+    write32(cpu, 0x04000188, 7 | (0x02010000u << 6));
+    CHECK_EQ(read32(cpu, 0x02011000), 0u);
+}
+
 TEST(irq_delivery_like_bios) {
     Cpu cpu = with_irq_handler();
     write32(cpu, 0x04000210, ds::kIrqVBlank);

@@ -55,6 +55,23 @@ constexpr uint64_t kTickCycles = 64;  // OS ticks: the bus clock / 64
 uint32_t sound_shared_work = 0;
 std::array<Alarm, 8> alarms;
 
+// The SDK's sound command IDs changed between its versions (commands were added in the middle of the
+// list). SND_CommandInit sends SHARED_WORK alone in the very first list in all of them, so its ID there
+// tells the version: 29 from about 2006 on (NitroSDK 3 and later), 27 in 2005 (e.g. Advance Wars: Dual
+// Strike), 25 in 2004 (Super Mario 64 DS: no SURROUND_DECAY, one SEQ command fewer). Before the first
+// list the newest numbering applies.
+struct SoundIds {
+    uint32_t shared_work, start_timer, stop_timer, setup_alarm;
+    const char* name;
+};
+constexpr std::array<SoundIds, 3> kSoundIds = {{
+    {29, 12, 13, 18, "NitroSDK 3 and later"},
+    {27, 10, 11, 16, "NitroSDK of 2005"},
+    {25, 9, 10, 15, "NitroSDK of 2004"},
+}};
+const SoundIds* sound_ids = &kSoundIds[0];
+bool sound_first_list = true;
+
 void send(recomp::Cpu& cpu, uint32_t tag, uint32_t data, bool flag = false) {
     ++arm7_stats.replies;
     pxi_arm7_send(cpu, tag | (flag ? kFlag : 0) | (data << 6));
@@ -167,28 +184,58 @@ void reschedule_alarms() {
 
 void sound_command(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     ++arm7_stats.sound_commands[id & 63];
-    switch (id) {
-        case 12:  // START_TIMER: channels a0, captures a1, alarms a2
-        case 13:  // STOP_TIMER
-            for (uint32_t i = 0; i < alarms.size(); ++i) {
-                if (!(a2 & (1u << i))) continue;
-                Alarm& a = alarms[i];
-                a.active = id == 12;
-                a.next = sched.now + uint64_t{a.tick ? a.tick : a.period} * kTickCycles;
-            }
-            reschedule_alarms();
-            break;
-        case 18:  // SETUP_ALARM
-            if (a0 < alarms.size()) alarms[a0] = {a1, a2, a3 & 0xFF, false, 0};
-            break;
-        case 29: sound_shared_work = a0; break;  // SHARED_WORK
-        default: break;
+    const SoundIds& ids = *sound_ids;
+    if (id == ids.start_timer || id == ids.stop_timer) {  // channels a0, captures a1, alarms a2
+        for (uint32_t i = 0; i < alarms.size(); ++i) {
+            if (!(a2 & (1u << i))) continue;
+            Alarm& a = alarms[i];
+            a.active = id == ids.start_timer;
+            a.next = sched.now + uint64_t{a.tick ? a.tick : a.period} * kTickCycles;
+        }
+        reschedule_alarms();
+    } else if (id == ids.setup_alarm) {
+        if (a0 < alarms.size()) alarms[a0] = {a1, a2, a3 & 0xFF, false, 0};
+    } else if (id == ids.shared_work) {
+        sound_shared_work = a0;
     }
+}
+
+bool main_ram(uint32_t a) { return a >= 0x02000000 && a < 0x02400000 && (a & 3) == 0; }
+
+// The first list: SHARED_WORK alone, with the address of the work in main RAM (its finishCommandTag 0).
+// Should a version send more in it, a command with one of the known SHARED_WORK IDs and such an address
+// is taken.
+void first_sound_list(recomp::Cpu& cpu, uint32_t list) {
+    sound_first_list = false;
+    auto plausible = [&](uint32_t work) { return main_ram(work) && recomp::read32(cpu, work) == 0; };
+    const SoundIds* found = nullptr;
+    uint32_t work = 0, first_id = 0, count = 0;
+    for (uint32_t c = list; c && count < 64; c = recomp::read32(cpu, c), ++count) {
+        const uint32_t id = recomp::read32(cpu, c + 4), a0 = recomp::read32(cpu, c + 8);
+        if (count == 0) first_id = id, work = a0;
+        for (const SoundIds& ids : kSoundIds)
+            if (!found && ids.shared_work == id && plausible(a0)) found = &ids, work = a0;
+    }
+    char buf[192];
+    if (found) {
+        sound_ids = found;
+        sound_shared_work = work;
+        std::snprintf(buf, sizeof buf, "arm7: sound shared work at %08x (command %u: %s)", work, found->shared_work, found->name);
+    } else if (count == 1 && plausible(work)) {
+        sound_shared_work = work;
+        std::snprintf(buf, sizeof buf, "arm7: sound shared work at %08x (command %u: a numbering not known, timers and alarms ignored)",
+                      work, first_id);
+    } else {
+        std::snprintf(buf, sizeof buf, "arm7: the first sound command list (%08x, %u commands, the first %u) does not set the shared work",
+                      list, count, first_id);
+    }
+    log(buf);
 }
 
 void sound_request(recomp::Cpu& cpu, uint32_t data) {
     if (data == 0) return;  // "process the commands now": they already were
     ++arm7_stats.sound_lists;
+    if (sound_first_list) first_sound_list(cpu, data);
     int guard = 0;
     for (uint32_t c = data; c && guard < 4096; c = recomp::read32(cpu, c), ++guard)
         sound_command(recomp::read32(cpu, c + 4), recomp::read32(cpu, c + 8), recomp::read32(cpu, c + 12),
@@ -241,6 +288,8 @@ void arm7_reset(recomp::Cpu& cpu) {
     spi_params.fill(0);
     tp_frequency = 0;
     sound_shared_work = 0;
+    sound_ids = &kSoundIds[0];
+    sound_first_list = true;
     alarms = {};
     schedule(kEventArm7, kNever);
     pxi.arm7_receive = receive;
