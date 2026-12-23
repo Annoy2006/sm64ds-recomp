@@ -217,6 +217,21 @@ Ebene, Art der Mischung, Gewichte; je Zeile Helligkeit und Verschiebung von BG0)
 setzt damit das große Bild zusammen: 2D in DS-Pixeln (Blöcke), das 3D in jedem seiner Pixel neu gemischt.
 Ein Test vergleicht das bei 1x mit dem Bild der Engine und bei 2x/3x mit dem vergrößerten Bild.
 
+**Breitbild** (0.13, `gpu3d_set_wide`): Das 3D-Bild entsteht zusätzlich in 16:9, `kWideWidth` = 342 x 192
+(je `kWideMargin` = 43 Pixel mehr links und rechts); seine Mitte ist das Bild des DS, unverändert. Dafür
+baut die Geometrie neben der normalen Polygonliste eine zweite: dieselben Polygone, an den seitlichen
+Ebenen bei ±w·(vw+86)/vw statt ±w geschnitten, also mit einem um ein Drittel breiteren Blick. Das gilt nur
+für eine perspektivische Projektion über die ganze Breite (Viewport x 0, Breite 256, W-Spalte der
+Clip-Matrix ungleich 0); flache Zeichnungen (Menüs, Anzeigen) und Teil-Viewports bleiben in der Mitte. Der
+Viewport rechnet die Verschiebung in die Division ein, damit Punkte links vom Bild keine negativen
+Zwischenwerte runden. BOX_TEST antwortet für den breiteren Blick (sonst würfe das Spiel Dinge an den
+Seiten weg). Eigene Grenzen: 4096 Polygone, 12288 Vertices. Die breite Liste gilt erst ab dem ersten Swap
+nach dem Einschalten; behält ein Spiel sein letztes 3D-Bild, kommt das Bild des DS in die Mitte des breiten.
+`gpu2d_compose_hires` setzt dann ein 342 breites Bild zusammen: in der Mitte das 2D-Bild wie bisher, an den
+Seiten je Zeile das 3D über der Hintergrundfarbe, mit den Farbeffekten (Mischen, Aufhellen, Abdunkeln)
+und der Helligkeit dieser Zeile; Zeilen ohne Ebenen (Anzeige aus, VRAM-Anzeige) haben schwarze Seiten.
+Der Bericht zählt die breiten Listen und die, in denen der Blick wirklich breiter wurde.
+
 ## Ton
 
 Der Sound-Treiber des SDK läuft auf dem ARM7; das Spiel schickt ihm nur Befehlslisten (Sequenz starten,
@@ -262,33 +277,61 @@ verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `vo
 
 ## Fenster und Eingabe
 
-`frontend_sdl.cpp` (mit `RECOMP_HAVE_SDL3`, sonst ohne Fenster) zeigt beide Bildschirme in einem Fenster
-(Vielfaches von 256x384, skalierbar, F11 Vollbild, F12 Schnappschuss fürs Protokoll, M Ton aus/an) und
-liest Tastatur, Gamepads und Maus. Es teilt das Fenster selbst auf (beide Bildschirme so groß wie möglich,
-schwarze Ränder) und legt das große Bild der Engine A über ihren Bildschirm: weich verkleinert, wenn es
-größer ist als im Fenster, sonst mit scharfen Pixeln. F10 öffnet das Einstellungsfeld (Text mit SDLs
-eingebauter 8x8-Schrift, darum ohne Umlaute): ein Regler Auto, 1x bis 8x, mit Pfeiltasten oder Maus, dazu
-die Zeichenzeit je Bild und die Threads; solange es offen ist, gehen die Pfeiltasten nicht ans Spiel.
-Auto ist die Stufe, die der Fenstergröße am nächsten liegt. Beim Schließen schreibt es `resolution=` in
-`game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben). Es läuft im
+`frontend_sdl.cpp` (mit `RECOMP_HAVE_SDL3`, sonst ohne Fenster) zeigt die Bildschirme in einem Fenster
+(skalierbar, F11 Vollbild, F12 Schnappschuss fürs Protokoll, M Ton aus/an) und liest Tastatur, Gamepads und
+Maus. Zwei Anordnungen:
+
+- **single** (Voreinstellung, 0.13): ein großes Bild, 16:9 (342:192) oder 4:3, so groß wie das Fenster es
+  zulässt; das andere Bild klein in 4:3 unten rechts, 1 cm vom Fensterrand (96 dpi bei 100 % Skalierung,
+  mal `SDL_GetWindowDisplayScale`), mit dünnem Rahmen, `map_size` Prozent der Fensterhöhe hoch. Welches
+  Bild groß ist, folgt der Szene (`scene.hpp`): in den Szenen aus `touch_scenes` der Touchscreen (4:3 in der
+  Mitte), sonst der obere Bildschirm. Tab (oder rechter Stick) tauscht bis zum nächsten Szenenwechsel.
+  Breitbild-3D ist an, solange das große 16:9-Bild den Bildschirm der Engine A zeigt (dessen Lage muss 10
+  Bilder gleich bleiben, damit ein Spiel, das wechselt, es nicht ständig an- und ausschaltet).
+- **dual**: beide Bildschirme übereinander wie beim DS, ohne Breitbild.
+
+Jedes Bild kommt aus der Textur der beiden DS-Bilder oder, für den Bildschirm der Engine A, aus dem großen
+Bild (ganz, wenn es breit ist und das Ziel breiter als 4:3; sonst dessen 4:3-Mitte): weich verkleinert, wenn
+es größer ist als im Fenster, sonst mit scharfen Pixeln. F10 öffnet das Einstellungsfeld (Text mit SDLs
+eingebauter 8x8-Schrift, darum ohne Umlaute) mit vier Zeilen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung,
+Bildformat, Größe des kleinen Bildes; Pfeile hoch/runter wählen, links/rechts oder die Maus ändern, dazu
+die Zeichenzeit je Bild und die Threads. Solange es offen ist, gehen die Pfeiltasten nicht ans Spiel. Auto
+ist die Stufe, die der Höhe des großen Bildes am nächsten liegt. Beim Schließen schreibt es die geänderten
+Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`) in `game_settings.txt` (`save_setting` in
+`settings.cpp`, andere Zeilen bleiben).
+
+**Szenen** (`scene.cpp`, 0.13): Der Recompiler kennt eine zweite Art Eintrag in `config/overrides.txt`,
+`modul:funktion = hook name`: die Runtime-Funktion läuft am Anfang der Spielfunktion, danach deren eigener
+Code, unverändert. `hle_scene_hook` hängt an `dScene_c::BeforeBehavior` (und den Varianten der Minispiele),
+die jede Szene jedes Bild aufruft; in r0 steht die Szene. Ihr erstes Wort zeigt auf ihre vtable. Aus den
+vtable-Symbolen des Decomp-Projekts (`_ZTV...`) schreibt der Recompiler je Modul eine Klassentabelle
+(`ClassEntry`, Adresse der vtable + 8 → Name), `recomp::class_at` findet darin den Namen, bei Overlays
+im gerade geladenen. Ein Wechsel kommt ins Protokoll („scene: dScDSMT_c in ov007 from frame 1234
+(touchscreen big)“) und in den Bericht. Die Voreinstellung für den großen Touchscreen ist
+`dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c` (Hauptmenü, Minispiele, Download-Spiel, Mehrspieler);
+`touch_scenes=` in `game_settings.txt` ersetzt sie. Es läuft im
 Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
 Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
 KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchscreen des ARM7; Links und
 Rechts (bzw. Oben und Unten) zugleich gelten als keines von beiden.
 
 Belegung (Tasten nach Lage): Pfeiltasten = Steuerkreuz, D/S/W/A = A/B/X/Y, Q/E = L/R, Enter = Start,
-Rücktaste oder rechte Umschalttaste = Select. Gamepads nach Lage der Tasten wie beim DS, Schultertasten und
-Trigger = L/R, linker Stick = Steuerkreuz. Linke Maustaste auf dem unteren Bild = Touch.
+Rücktaste oder rechte Umschalttaste = Select, Tab = Bilder tauschen. Gamepads nach Lage der Tasten wie beim
+DS, Schultertasten und Trigger = L/R, linker Stick = Steuerkreuz, rechter Stick gedrückt = tauschen. Linke
+Maustaste auf dem Bild des Touchscreens = Touch (single: dort gedrückt, beim Ziehen über den Rand an der
+nächsten Kante; dual: über dem unteren Bild).
 
 Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10=touch:128:136,630+5=A"`
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
 Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
-und behält dabei `scale`, `fullscreen`, `volume` und `resolution`), öffnet das Fenster und schreibt sein
+und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size` und
+`touch_scenes`), öffnet das Fenster und schreibt sein
 Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
-eine Zeile „3D high resolution“ in den Bericht; der Testlauf des Starters tut das in seinen letzten 15 s mit 4x.
+eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut
+das in seinen letzten 15 s mit 4x und 16:9.
 
 ## Spiel-Host
 

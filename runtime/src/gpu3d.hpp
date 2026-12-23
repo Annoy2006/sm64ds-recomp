@@ -42,16 +42,25 @@ struct Polygon3D {
     bool translucent = false;
 };
 
+// Widescreen: the 3D frame also drawn 16:9, kWideMargin pixels more on each side (342 x 192 at 1x). The
+// DS's picture is its middle, unchanged; the sides show what a camera with a wider view sees.
+constexpr int kWideMargin = 43, kWideWidth = 256 + 2 * kWideMargin;
+
 // What SWAP_BUFFERS hands to the renderer.
 struct RenderList {
     std::vector<Polygon3D> polygons;  // in drawing order: opaque ones first
     bool wbuffer = false;
+    // With widescreen on: the same polygons for the wide frame (x from 0 to kWideWidth), clipped at the
+    // wider sides where the projection is a perspective one over the whole screen width.
+    std::vector<Polygon3D> wide;
+    bool has_wide = false;
 };
 
 // Everything the rendering engine reads, taken at one moment: the list, the 3D registers and the
 // texture memory. A frame can then be drawn while the game goes on.
 struct RenderInput {
-    std::vector<Polygon3D> polygons;
+    std::vector<Polygon3D> polygons, wide;
+    bool has_wide = false;
     bool wbuffer = false;
     uint32_t disp3dcnt = 0, clear_color = 0, fog_color = 0;
     uint16_t clear_depth = 0, clear_offset = 0, alpha_ref = 0, fog_offset = 0;
@@ -64,14 +73,18 @@ struct RenderInput {
 void render3d_input(const RenderList& list, RenderInput& in);
 // Draws the frame `scale` (1-8) times as large in each direction: (256 * scale) x (192 * scale) pixels
 // into `out`, bits 0-5 red, 8-13 green, 16-21 blue, 24-28 alpha, 0 where nothing was drawn. Scale 1 is
-// the DS's own frame. Uses the worker threads (workers.hpp); one call at a time per scale class (1, >1).
-void render3d(const RenderInput& in, int scale, uint32_t* out);
+// the DS's own frame. With `wide` (and in.has_wide), the wide polygons into (kWideWidth * scale) x
+// (192 * scale). Uses the worker threads (workers.hpp); one call at a time for the DS's frame (scale 1,
+// not wide) and one for the others.
+void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide = false);
 constexpr int kMaxRenderScale = 8;
 
 struct Gpu3dStats {
     uint64_t commands = 0, swaps = 0, frames_rendered = 0;
     uint32_t polygons = 0, vertices = 0;  // in the last swapped list
     bool overflow = false;                // the polygon or vertex RAM ran full
+    uint64_t wide_lists = 0;     // swaps with a widescreen list (gpu3d_set_wide)
+    uint64_t widened_lists = 0;  // of them, those with a perspective view over the screen, made wider
 };
 extern Gpu3dStats gpu3d_stats;
 
@@ -103,12 +116,19 @@ const RenderList& gpu3d_render_list();
 // its own while the game goes on with the next frame (1: off). The game still sees only gpu3d_line.
 void gpu3d_set_hires_scale(int scale);
 int gpu3d_hires_scale();
-// The large frame that belongs to what gpu3d_line shows now: (256 * scale) x (192 * scale) pixels in the
-// format of gpu3d_line, waited for if it is still being drawn. nullptr (and scale 0) if there is none:
-// high resolution off, or not drawn yet since it was turned on or changed.
-const uint32_t* gpu3d_hires_frame(int& scale);
+// Widescreen: the geometry also makes the wide list, BOX_TEST answers for the wider view, and the large
+// frame is drawn wide (also at scale 1).
+void gpu3d_set_wide(bool on);
+bool gpu3d_wide();
+// Whether a large frame is drawn at all (scale > 1 or widescreen).
+bool gpu3d_hires_active();
+// The large frame that belongs to what gpu3d_line shows now: (width * scale) x (192 * scale) pixels in the
+// format of gpu3d_line, width 256 or kWideWidth, waited for if it is still being drawn. nullptr (and
+// scale 0) if there is none: off, or not drawn yet since it was turned on or changed.
+const uint32_t* gpu3d_hires_frame(int& scale, int& width);
 
 struct HiresStats {
+    int width = 256;  // of the last frame at 1x: 256 or kWideWidth
     int scale = 0;         // of the last frame drawn
     uint64_t frames = 0;   // drawn at a higher resolution
     double draw_ms = 0;    // time spent drawing them, in all

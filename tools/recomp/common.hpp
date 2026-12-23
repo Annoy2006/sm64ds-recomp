@@ -43,6 +43,8 @@ struct Function {
     std::set<uint32_t> extra_entries;
     // Name of a runtime function (void name(recomp::Cpu&)) that replaces this one (see config/overrides.txt).
     std::string override_fn;
+    // Name of a runtime function that runs at the start of this one, before the game's code (a hook).
+    std::string hook_fn;
 
     uint32_t end() const { return addr + size; }
     bool contains(uint32_t a) const { return a >= addr && a < end(); }
@@ -73,6 +75,7 @@ struct Module {
     std::vector<uint8_t> bytes;
     std::map<uint32_t, Function> functions;  // by address
     std::map<uint32_t, Reloc> relocs;        // by source address
+    std::map<uint32_t, std::string> vtables; // class vtables in the module: address of _ZTV... -> class name
 
     bool resident() const { return kind != ModuleKind::Overlay; }
     bool contains(uint32_t a, uint32_t len = 1) const {

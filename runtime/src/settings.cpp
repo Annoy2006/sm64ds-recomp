@@ -1,4 +1,4 @@
-// game_settings.txt changes from the window (frontend.hpp): the resolution chosen with the slider.
+// game_settings.txt and the window's settings (frontend.hpp): what is chosen in its panel (F10).
 
 #include <cctype>
 #include <cstdlib>
@@ -19,6 +19,40 @@ int parse_resolution(const std::string& text) {
     if (!t.empty() && t.back() == 'x') t.pop_back();
     if (t.size() != 1 || t[0] < '1' || t[0] > '8') return -1;
     return t[0] - '0';
+}
+
+namespace {
+std::string lower_trimmed(const std::string& text) {
+    std::string t;
+    for (char c : text)
+        if (!std::isspace(static_cast<unsigned char>(c))) t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return t;
+}
+}  // namespace
+
+bool parse_layout(const std::string& text, Layout& layout) {
+    const std::string t = lower_trimmed(text);
+    if (t == "single") layout = Layout::Single;
+    else if (t == "dual") layout = Layout::Dual;
+    else return false;
+    return true;
+}
+
+bool parse_aspect(const std::string& text, bool& widescreen) {
+    const std::string t = lower_trimmed(text);
+    if (t == "16:9") widescreen = true;
+    else if (t == "4:3") widescreen = false;
+    else return false;
+    return true;
+}
+
+int parse_map_size(const std::string& text) {
+    std::string t = lower_trimmed(text);
+    if (!t.empty() && t.back() == '%') t.pop_back();
+    if (t.empty() || t.size() > 3 || t.find_first_not_of("0123456789") != std::string::npos) return -1;
+    const int v = std::atoi(t.c_str());
+    if (v < kMapSizeMin || v > kMapSizeMax) return -1;
+    return kMapSizeMin + (v - kMapSizeMin + kMapSizeStep / 2) / kMapSizeStep * kMapSizeStep;
 }
 
 bool save_setting(const std::filesystem::path& file, const std::string& key, const std::string& value, const std::string& comment) {

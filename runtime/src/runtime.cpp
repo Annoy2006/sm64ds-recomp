@@ -7,6 +7,7 @@
 #include "io.hpp"
 #include "memory.hpp"
 #include "pxi.hpp"
+#include "scene.hpp"
 #include "threads.hpp"
 
 namespace ds {
@@ -19,6 +20,7 @@ void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
     card_reset();
     gpu2d_reset();
     gpu3d_reset();
+    scene_reset();
     cp15_reset();
     threads_reset();
     cpu = {};

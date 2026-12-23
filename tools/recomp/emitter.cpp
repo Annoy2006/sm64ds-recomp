@@ -192,6 +192,10 @@ std::string Emitter::emit_function() {
         out_ += "static void " + cname + "_body(recomp::Cpu& cpu, uint32_t entry) {\n";
     }
     line(std::string("RECOMP_ENTER(\"") + module_.name + "\", " + (extra.empty() ? hex32(func_.addr) : "entry") + ");");
+    if (!func_.hook_fn.empty()) {  // the runtime looks first (config/overrides.txt), the game's code follows
+        referenced_.insert(func_.hook_fn);
+        line(extra.empty() ? func_.hook_fn + "(cpu);" : "if (entry == " + hex32(func_.addr) + ") " + func_.hook_fn + "(cpu);");
+    }
     line("[[maybe_unused]] uint32_t t0, t1, t2, t3, t4;");
     line("[[maybe_unused]] uint64_t u0;");
     if (!extra.empty()) {

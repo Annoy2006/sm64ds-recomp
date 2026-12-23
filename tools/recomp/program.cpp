@@ -272,10 +272,15 @@ EmitStats emit_module(const Program& program, const Module& m, const fs::path& o
         table += "    {" + hex32(addr) + ", " + name + ", " + dec(c.len) + ", " + hex32(c.hash) + "},\n";
     }
     if (entries.empty()) table += "    {0u, nullptr, 0u, 0u},\n";
+    // The classes by the address their objects point at: the vtable symbol + 8 (offset and type info first).
+    table += "};\n\nstatic const recomp::ClassEntry classes[] = {\n";
+    for (const auto& [addr, cls] : m.vtables) table += "    {" + hex32(addr + 8) + ", \"" + cls + "\"},\n";
+    if (m.vtables.empty()) table += "    {0u, nullptr},\n";
     table += "};\n\nextern const recomp::ModuleInfo recomp_module_" + m.name + " = {\n";
     table += "    \"" + m.name + "\", recomp::ModuleKind::" + kind_name(m.kind) + ", " + std::to_string(m.overlay_id) +
              ", " + hex32(m.base) + ", " + hex32(static_cast<uint32_t>(m.bytes.size())) + ", functions, " +
-             dec(static_cast<uint32_t>(entries.size())) + ",\n};\n";
+             dec(static_cast<uint32_t>(entries.size())) + ", classes, " + dec(static_cast<uint32_t>(m.vtables.size())) +
+             ",\n};\n";
     const std::string table_name = m.name + "_table.cpp";
     write_if_changed(fs::path(out_dir) / table_name, table);
     files.push_back(table_name);

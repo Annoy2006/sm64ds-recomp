@@ -65,6 +65,29 @@ const ModuleInfo* module_at(Cpu& cpu, uint32_t addr) {
     return nullptr;
 }
 
+const ClassEntry* class_at(Cpu& cpu, uint32_t vptr, const ModuleInfo** module) {
+    const ClassEntry* found = nullptr;
+    const ModuleInfo* found_in = nullptr;
+    for (const ModuleInfo* m : registered) {
+        if (!m->classes || m->class_count == 0 || vptr < m->base || vptr - m->base >= m->size) continue;
+        const ClassEntry* end = m->classes + m->class_count;
+        const ClassEntry* e =
+            std::lower_bound(m->classes, end, vptr, [](const ClassEntry& c, uint32_t a) { return c.vptr < a; });
+        if (e == end || e->vptr != vptr) continue;
+        if (m->kind != ModuleKind::Overlay || module_at(cpu, vptr) == m) {
+            found = e;
+            found_in = m;
+            break;
+        }
+        if (!found) {
+            found = e;
+            found_in = m;
+        }
+    }
+    if (module) *module = found_in;
+    return found;
+}
+
 void set_dispatch_failed(DispatchFailed handler) { failed_handler = handler ? handler : default_failed; }
 
 void call(Cpu& cpu, uint32_t target) {

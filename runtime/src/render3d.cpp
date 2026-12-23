@@ -34,17 +34,18 @@ enum PixelFlag : uint8_t { kFog = 1, kEdge = 2, kStencil = 4 };
 
 // The buffers of one frame size.
 struct Buffers {
-    int w = 0, h = 0, scale = 0;
+    int w = 0, h = 0, scale = 0, offset = 0;  // offset: where the DS's screen starts (wide frame), in pixels
     std::vector<uint32_t> color;  // bits 0-5 red, 8-13 green, 16-21 blue, 24-28 alpha
     std::vector<uint32_t> depth;
     std::vector<uint8_t> opaque_id;  // polygon ID of the opaque pixel (or of the rear plane)
     std::vector<uint8_t> trans_id;   // polygon ID of the translucent pixel on top, kNoId if none
     std::vector<uint8_t> flags;
 
-    void resize(int s) {
-        if (scale == s) return;
+    void resize(int s, bool wide) {
+        offset = (wide ? kWideMargin : 0) * s;
+        if (scale == s && w == (wide ? kWideWidth : kW) * s) return;
         scale = s;
-        w = kW * s;
+        w = (wide ? kWideWidth : kW) * s;
         h = kH * s;
         const size_t n = static_cast<size_t>(w) * h;
         color.assign(n, 0);
@@ -449,7 +450,9 @@ void clear(Buffers& buf, const RenderInput& in, int y0, int y1) {
         const uint16_t ofs = in.clear_offset;
         for (int y = y0; y <= y1; ++y)
             for (int x = 0; x < buf.w; ++x) {
-                const uint32_t ny = static_cast<uint32_t>(y / buf.scale), nx = static_cast<uint32_t>(x / buf.scale);
+                // On the sides of a wide frame the bitmap goes on (it wraps like the screen's 256 pixels).
+                const uint32_t ny = static_cast<uint32_t>(y / buf.scale);
+                const uint32_t nx = static_cast<uint32_t>((x - buf.offset + 256 * buf.scale) / buf.scale);
                 const uint32_t i = ((ny + (ofs >> 8)) & 255) * 256 + ((nx + ofs) & 255);
                 const uint16_t c = tex.read16(0x40000 + i * 2), d = tex.read16(0x60000 + i * 2);
                 const size_t idx = static_cast<size_t>(y) * buf.w + x;
@@ -542,6 +545,21 @@ struct Finish {
 
 void render3d_input(const RenderList& list, RenderInput& in) {
     in.polygons = list.polygons;
+    in.has_wide = list.has_wide || gpu3d_wide();
+    if (list.has_wide) {
+        in.wide = list.wide;
+    } else if (in.has_wide) {
+        // Widescreen on, but the list was made before (a game that keeps its last 3D frame, or the frame
+        // widescreen came on): the DS's picture in the middle, nothing at the sides.
+        in.wide = list.polygons;
+        for (Polygon3D& p : in.wide)
+            for (int i = 0; i < p.count; ++i) {
+                p.v[static_cast<size_t>(i)].x += kWideMargin;
+                p.v[static_cast<size_t>(i)].xf += kWideMargin * 256;
+            }
+    } else {
+        in.wide.clear();
+    }
     in.wbuffer = list.wbuffer;
     in.disp3dcnt = io::reg32(0x060);
     in.alpha_ref = io::reg16(0x340) & 31;
@@ -560,18 +578,20 @@ void render3d_input(const RenderList& list, RenderInput& in) {
     if (in.disp3dcnt & 0x10) log_once("3D anti-aliasing is not emulated", in.disp3dcnt);
 }
 
-void render3d(const RenderInput& in, int scale, uint32_t* out) {
+void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide) {
     scale = std::clamp(scale, 1, kMaxRenderScale);
-    Buffers& buf = scale == 1 ? native_buf : hires_buf;
-    buf.resize(scale);
+    wide = wide && in.has_wide;
+    Buffers& buf = scale == 1 && !wide ? native_buf : hires_buf;
+    buf.resize(scale, wide);
     Context base;
     base.disp3dcnt = in.disp3dcnt;
     base.wbuffer = in.wbuffer;
     base.alpha_ref = in.alpha_ref & 31;
 
     std::vector<Prepared> polys;
-    polys.reserve(in.polygons.size());
-    for (const Polygon3D& p : in.polygons) polys.push_back(prepare(in, p, scale, buf));
+    const std::vector<Polygon3D>& list = wide ? in.wide : in.polygons;
+    polys.reserve(list.size());
+    for (const Polygon3D& p : list) polys.push_back(prepare(in, p, scale, buf));
 
     // Bands of lines, a few per thread (polygons are not spread evenly over the screen).
     const int bands = std::min(buf.h, std::max(1, worker_threads() * 3));

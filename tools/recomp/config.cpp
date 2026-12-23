@@ -1,6 +1,7 @@
 #include "config.hpp"
 
 #include <filesystem>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 
@@ -47,6 +48,28 @@ fs::path path_join(const fs::path& dir, const std::string& rel) {
 
 }  // namespace
 
+std::string vtable_class(const std::string& symbol) {
+    if (symbol.rfind("_ZTV", 0) != 0) return {};
+    size_t i = 4;
+    const bool nested = i < symbol.size() && symbol[i] == 'N';
+    if (nested) ++i;
+    std::string out;
+    while (i < symbol.size() && std::isdigit(static_cast<unsigned char>(symbol[i]))) {
+        size_t len = 0;
+        while (i < symbol.size() && std::isdigit(static_cast<unsigned char>(symbol[i]))) len = len * 10 + (symbol[i++] - '0');
+        if (len == 0 || i + len > symbol.size()) return {};
+        if (!out.empty()) out += "::";
+        out += symbol.substr(i, len);
+        i += len;
+        if (!nested) break;
+    }
+    if (nested) {
+        if (i >= symbol.size() || symbol[i] != 'E') return {};
+        ++i;
+    }
+    return i == symbol.size() ? out : std::string{};
+}
+
 SymbolFile read_dsd_symbols(const fs::path& path, const std::string& module) {
     std::ifstream in(path);
     if (!in) throw std::runtime_error("cannot open " + path_text(path));
@@ -67,6 +90,11 @@ SymbolFile read_dsd_symbols(const fs::path& path, const std::string& module) {
         std::string head;
         std::vector<std::string> options;
         if (!split_kind(kind, head, options)) throw std::runtime_error("bad kind in " + context);
+        if (head == "data") {
+            if (const std::string cls = vtable_class(name); !cls.empty() && !addr.empty())
+                out.vtables.emplace(parse_number(addr, context), cls);
+            continue;
+        }
         if (head != "function" && head != "label") continue;
         if (addr.empty()) throw std::runtime_error("symbol without address in " + context);
 
@@ -216,6 +244,8 @@ Module load_module(const ModuleSpec& spec) {
     }
     for (const Label& l : symbols.labels)
         if (Function* f = m.function_containing(l.addr); f && l.addr != f->addr) f->extra_entries.insert(l.addr);
+    for (const auto& [addr, cls] : symbols.vtables)
+        if (m.contains(addr, 8)) m.vtables.emplace(addr, cls);
     if (!spec.relocs.empty() && fs::exists(spec.relocs))
         for (Reloc& r : read_dsd_relocs(spec.relocs)) {
             const uint32_t from = r.from;
@@ -234,12 +264,16 @@ std::vector<Override> read_overrides(const fs::path& path) {
         ++line_no;
         if (const size_t hash = line.find('#'); hash != std::string::npos) line.erase(hash);
         std::istringstream tokens(line);
-        std::string target, eq, replacement;
+        std::string target, eq, replacement, extra;
         if (!(tokens >> target)) continue;
         const size_t colon = target.find(':');
+        const std::string where = path_text(path) + ":" + std::to_string(line_no);
         if (!(tokens >> eq >> replacement) || eq != "=" || colon == std::string::npos)
-            throw std::runtime_error(path_text(path) + ":" + std::to_string(line_no) + ": expected module:function = name");
-        out.push_back({target.substr(0, colon), target.substr(colon + 1), replacement});
+            throw std::runtime_error(where + ": expected module:function = name");
+        const bool hook = replacement == "hook";
+        if (hook && !(tokens >> replacement)) throw std::runtime_error(where + ": expected module:function = hook name");
+        if (tokens >> extra) throw std::runtime_error(where + ": unexpected " + extra);
+        out.push_back({target.substr(0, colon), target.substr(colon + 1), replacement, hook});
     }
     return out;
 }
@@ -253,7 +287,7 @@ std::vector<std::string> apply_overrides(Program& program, const std::vector<Ove
             for (auto& [addr, f] : m.functions) {
                 const bool by_addr = o.function.rfind("0x", 0) == 0 && std::stoul(o.function, nullptr, 16) == addr;
                 if (by_addr || f.name == o.function) {
-                    f.override_fn = o.replacement;
+                    (o.hook ? f.hook_fn : f.override_fn) = o.replacement;
                     found = true;
                 }
             }

@@ -43,7 +43,14 @@ PROGRAMS = {  # name: (overrides, [(description, check)])
         ("timer interrupts", lambda v: v > 3),
         ("end marker", lambda v: v == 0x600DF00D),
     ]),
+    "scenes": ("scenes_overrides.txt", [
+        ("the game's BeforeBehavior ran each time", lambda v: v == 3),
+        ("r0 as the game's code left it", lambda v: v == 0),
+        ("end marker", lambda v: v == 0x600DF00D),
+    ]),
 }
+# The scenes the runtime saw (asm_host's "scenes" line), for the programs that have scene hooks.
+SCENES = {"scenes": "scenes SceneA_c,SceneB_c::sub_c"}
 
 
 def run_program(name, overrides, expected):
@@ -56,6 +63,8 @@ def run_program(name, overrides, expected):
     run(["llvm-objcopy", "-O", "binary", str(elf), str(binary)])
     lines, entry = [], None
     for sym, value, size, typ, bind, _ in elf_symbols(elf):
+        if typ == "OBJECT" and bind == "GLOBAL":
+            lines.append(f"{sym} kind:data(any) addr:{value:#010x}")
         if typ == "FUNC" and bind == "GLOBAL":
             lines.append(f"{sym} kind:function({'thumb' if value & 1 else 'arm'},size={size:#x}) addr:{value & ~1:#010x}")
             if sym == "entry":
@@ -80,6 +89,10 @@ def run_program(name, overrides, expected):
         failures += not ok
         print(f"  {'ok  ' if ok else 'FAIL'} {what}: {value:#x}")
     print(" ", out[len(expected)])
+    if name in SCENES:
+        ok = out[len(expected) + 1] == SCENES[name]
+        failures += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} {out[len(expected) + 1]}")
     print(f"{name}: {'ok' if failures == 0 else f'{failures} FAILED'}")
     return failures == 0
 

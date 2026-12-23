@@ -99,9 +99,14 @@
 
 ### 6. Verbesserungen und Mods
 - [x] Höhere Auflösung des 3D-Bildes (0.12).
-- [ ] Widescreen (über die Kamera-Funktionen), 60 FPS.
+- [x] Echtes Breitbild 16:9: zweite Polygonliste mit breiterem Blick, 2D in der Mitte (0.13).
+- [x] Ein großes Bild, der Touchscreen klein unten rechts; nach Szene (Hook + vtable-Namen) groß in
+      Menüs und Minispielen, Tab tauscht (0.13).
+- [ ] Breitbild: Pop-in an den Rändern (das Spiel plant nur für 4:3), Anzeigen an den Rand rücken.
+- [ ] 60 FPS.
 - [ ] Gamepad mit Analogstick, freie Kamera.
-- [ ] Hooks: Spielfunktionen durch eigene C++-Funktionen ersetzen oder umschließen.
+- [x] Hooks: Spielfunktionen ersetzen (`= name`) oder am Anfang beobachten (`= hook name`) (0.13).
+- [ ] Hooks mit eigenem Code nach der Spielfunktion; bequeme Mod-Schnittstelle.
 
 ## Offene Fragen
 

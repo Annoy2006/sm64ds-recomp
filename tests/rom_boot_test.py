@@ -310,7 +310,8 @@ def main():
         save.unlink(missing_ok=True)
         code, values, log = start(game, rom, save, extra=("--window", "--scale", "1"))
         del os.environ["SDL_VIDEO_DRIVER"]
-        good = "window: 256x384" in log and "end: frame limit reached" in log
+        # The default layout: one picture in 16:9 (342x192 at scale 1), the other one small at the bottom right.
+        good = "window: 342x192" in log and "layout single 16:9" in log and "end: frame limit reached" in log
         print(f"  {'ok  ' if good else 'FAIL'} window opened, game ran to the frame limit")
         ok &= check("in a window", code, values, log, expected(True)) and good
     else:

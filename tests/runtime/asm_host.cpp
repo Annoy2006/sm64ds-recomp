@@ -5,11 +5,13 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "memory.hpp"
 #include "recomp/dispatch.hpp"
 #include "runtime.hpp"
+#include "scene.hpp"
 #include "threads.hpp"
 
 extern const recomp::ModuleInfo* const recomp_modules[];
@@ -43,5 +45,8 @@ int main(int argc, char** argv) {
     for (int i = 0; i < count; ++i) std::printf("%08x\n", recomp::read32(cpu, results + 4 * i));
     std::printf("cycles %llu frames %llu threads %zu\n", static_cast<unsigned long long>(ds::sched.now),
                 static_cast<unsigned long long>(ds::display.frames), ds::thread_count());
+    std::string scenes;
+    for (const ds::Scene& s : ds::scene_history()) scenes += (scenes.empty() ? "" : ",") + s.name;
+    std::printf("scenes %s\n", scenes.c_str());
     return 0;
 }

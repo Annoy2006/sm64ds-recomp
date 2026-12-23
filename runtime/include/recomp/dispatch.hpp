@@ -18,6 +18,11 @@ GameFunction find_function(Cpu& cpu, uint32_t addr);
 // whose nearest entry at or below `addr` matches memory. nullptr if none.
 const ModuleInfo* module_at(Cpu& cpu, uint32_t addr);
 
+// The game's class whose objects point at `vptr` (their first word), from the decomp's vtable symbols; for
+// an address several overlays share, that of the overlay loaded right now if it can tell. nullptr if none.
+// `module` gets the module that has it.
+const ClassEntry* class_at(Cpu& cpu, uint32_t vptr, const ModuleInfo** module = nullptr);
+
 // Called by call()/jump() when no function matches. Must not return (default: print and abort).
 using DispatchFailed = void (*)(Cpu& cpu, uint32_t target);
 void set_dispatch_failed(DispatchFailed handler);

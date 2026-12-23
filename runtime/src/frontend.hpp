@@ -1,12 +1,20 @@
-// The window: both screens one above the other, the keyboard, gamepads and the mouse as the DS's
-// buttons and touch screen. With SDL3 (RECOMP_HAVE_SDL3); without it, frontend_open says so and fails.
+// The window, the keyboard, gamepads and the mouse as the DS's buttons and touch screen. With SDL3
+// (RECOMP_HAVE_SDL3); without it, frontend_open says so and fails.
+//
+// Two layouts. Single (the default): one big picture, 16:9 (the 3D frame wider, gpu3d_set_wide) or 4:3,
+// and the other screen small (4:3) at the bottom right, about 1 cm from the window's edges. Which screen
+// is big follows the game's scene (scene.hpp): in the courses the upper one with the map small, in menus
+// and minigames the touchscreen (4:3). Tab swaps them until the next scene. Dual: both screens one above
+// the other, as on the DS.
 //
 // Keys (by position, as on a German or US keyboard): arrow keys = D-pad, D = A, S = B, W = X, A = Y,
-// Q = L, E = R, Enter = Start, Backspace or right Shift = Select; F11 = full screen, F12 = a snapshot for
-// the log (a screenshot, the threads and the display registers), M = sound off and on, F10 = the settings
-// panel (the 3D resolution: a slider from the DS's own up to 8 times as large, or "Auto" to fit the window).
+// Q = L, E = R, Enter = Start, Backspace or right Shift = Select; Tab = swap the big and the small
+// picture, F11 = full screen, F12 = a snapshot for the log (a screenshot, the threads and the display
+// registers), M = sound off and on, F10 = the settings panel (the 3D resolution from the DS's own up to 8
+// times as large or "Auto" to fit the window, the layout, 16:9 or 4:3, the size of the small picture).
 // Gamepads by position: right/bottom/top/left face button = A/B/X/Y, shoulders and triggers = L/R,
-// Start/Back = Start/Select, D-pad and left stick = D-pad. Left mouse button on the lower screen = touch.
+// Start/Back = Start/Select, D-pad and left stick = D-pad, right stick pressed = swap. Left mouse button
+// on the touchscreen's picture = touch.
 #pragma once
 
 #include <array>
@@ -29,16 +37,31 @@ struct InputState {
 // together (the D-pad cannot do that) count as neither; touch positions are clamped to the screen.
 void apply_input(const InputState& s);
 
+enum class Layout : uint8_t { Single, Dual };
+
 struct FrontendOptions {
-    int scale = 0;  // window size in multiples of 256x384 (0: as large as fits, at most 3)
+    // Window size: Single in multiples of 342x192 (16:9) or 256x192 (4:3), Dual of 256x384; 0: as large
+    // as fits.
+    int scale = 0;
     bool fullscreen = false;
     int volume = 100;  // sound in percent (0: no sound device opened)
     int resolution = 0;  // the 3D frame at 1-8 times the DS's resolution; 0: Auto, as large as the window shows it
-    std::filesystem::path settings_file;  // a changed resolution is saved there ("resolution="); empty: not saved
+    Layout layout = Layout::Single;
+    bool widescreen = true;  // Single: the big picture 16:9; false: 4:3
+    int map_size = 30;       // Single: the small picture's height, percent of the window's (kMapSizeMin-Max)
+    // Settings changed in the window are saved there (resolution=, layout=, aspect=, map_size=); empty: not saved.
+    std::filesystem::path settings_file;
 };
+inline constexpr int kMapSizeMin = 15, kMapSizeMax = 50, kMapSizeStep = 5;
 
 // "auto" -> 0, "1".."8" (also "4x") -> that; -1 if neither.
 int parse_resolution(const std::string& text);
+// "single" / "dual"; false if neither.
+bool parse_layout(const std::string& text, Layout& layout);
+// "16:9" -> true, "4:3" -> false; false if neither.
+bool parse_aspect(const std::string& text, bool& widescreen);
+// kMapSizeMin to kMapSizeMax ("30" or "30%"), rounded to kMapSizeStep; -1 if not a number in that range.
+int parse_map_size(const std::string& text);
 // Sets `key=value` in a settings file of "key=value" lines: the line of `key` is replaced (the first one)
 // or added at the end, with `comment` above it if it is new. False if the file could not be written.
 bool save_setting(const std::filesystem::path& file, const std::string& key, const std::string& value, const std::string& comment = "");
@@ -59,5 +82,17 @@ std::vector<uint32_t> frontend_capture(int& width, int& height);
 // For tests: where the resolution slider is in the window (pixels: from x0 to x1 at height y) while the
 // panel is open, and the resolution set (0 Auto, 1-8); false without a window or with the panel closed.
 bool frontend_slider(float& x0, float& x1, float& y, int& resolution);
+// For tests: where the window shows what (pixels of the window).
+struct FrontendView {
+    float big[4]{}, small[4]{};  // x, y, width, height: the big picture and the small one (Dual: upper, lower screen)
+    float touch[4]{};            // the touchscreen's picture (4:3)
+    bool touch_big = false;      // Single: the touchscreen is the big picture
+    bool wide = false;           // the 3D frame is drawn 16:9 for the big picture
+    Layout layout = Layout::Single;
+    int map_size = 0;
+    int row = 0;                 // the panel's chosen row
+    float rows[4][4]{};          // the panel's rows (resolution, layout, aspect, map size) while it is open
+};
+bool frontend_view(FrontendView& view);
 
 }  // namespace ds

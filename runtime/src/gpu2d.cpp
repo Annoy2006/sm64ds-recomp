@@ -145,9 +145,10 @@ public:
     bool recorded() const { return record_ && recorded_ == kScreenHeight; }
     void record_always(bool on) { record_always_ = on; }
 
-    // Engine A's picture with a 3D frame `scale` times as large: (256 * scale) x (192 * scale) into `out`.
-    void compose(const uint32_t* frame3d, int scale, std::vector<uint32_t>& out) const {
-        const int W = kScreenWidth * scale, H = kScreenHeight * scale;
+    // Engine A's picture with a 3D frame `scale` times as large, `width` (256 or kWideWidth) wide at 1x:
+    // (width * scale) x (192 * scale) into `out`. A wide frame's sides show the 3D frame over the backdrop.
+    void compose(const uint32_t* frame3d, int scale, int width, std::vector<uint32_t>& out) const {
+        const int W = width * scale, H = kScreenHeight * scale, off = (width - kScreenWidth) / 2 * scale;
         out.resize(static_cast<size_t>(W) * H);
         const int bands = std::min(H, std::max(1, worker_threads() * 2));
         const int rows = (H + bands - 1) / bands;
@@ -156,9 +157,21 @@ public:
                 const int y = Y / scale;
                 const MixLine& l = mix_line_[static_cast<size_t>(y)];
                 const Mix* row = &mix_[static_cast<size_t>(y) * kScreenWidth];
-                // Where the 3D frame shows, x + hofs is on it (kMixBase elsewhere).
-                const uint32_t* src = frame3d + static_cast<ptrdiff_t>(Y) * W + static_cast<ptrdiff_t>(l.hofs) * scale;
+                const uint32_t* line3d = frame3d + static_cast<ptrdiff_t>(Y) * W;
                 uint32_t* dst = &out[static_cast<size_t>(Y) * W];
+                if (off > 0) {
+                    const Mix& side = mix_side_[static_cast<size_t>(y)];
+                    auto side_pixel = [&](int X) {
+                        const int sx = X + l.hofs * scale;
+                        const uint32_t c = side.mode != kMixBase && sx >= 0 && sx < W ? line3d[sx] : 0;
+                        return c ? mix_hires(side, l, c) : side.base;
+                    };
+                    for (int X = 0; X < off; ++X) dst[X] = side_pixel(X);
+                    for (int X = off + kScreenWidth * scale; X < W; ++X) dst[X] = side_pixel(X);
+                }
+                // Where the 3D frame shows, x + hofs is on it (kMixBase elsewhere).
+                const uint32_t* src = line3d + off + static_cast<ptrdiff_t>(l.hofs) * scale;
+                dst += off;
                 for (int x = 0; x < kScreenWidth; ++x) {
                     const Mix& m = row[x];
                     uint32_t* d = dst + x * scale;
@@ -190,10 +203,11 @@ public:
         const uint16_t bright = r16(0x6C);
         const int bright_mode = (bright >> 14) & 3, factor = std::min(16, bright & 0x1F);
         if (!id_ && line == 0) {  // engine A keeps how the 3D frame enters each pixel, for high resolution
-            record_ = record_always_ || gpu3d_hires_scale() > 1;
+            record_ = record_always_ || gpu3d_hires_active();
             recorded_ = 0;
         }
         mixed_ = false;
+        side_drawn_ = false;
         const int lut_key = (bright_mode == 1 || bright_mode == 2) && factor ? bright_mode * 32 + factor : 0;
         if (lut_key != lut_key_) {  // 15-bit color to the screen with this brightness, for every color
             lut_key_ = lut_key;
@@ -228,6 +242,9 @@ public:
                 Mix* m = &mix_[static_cast<size_t>(line) * kScreenWidth];
                 for (int x = 0; x < kScreenWidth; ++x) m[x] = Mix{dst[x], 0, kMixBase, 0, 0};
             }
+            // The sides of a wide picture: black beside a line not drawn from layers (display off, VRAM or
+            // memory display); the colors of a drawn one, see draw().
+            if (!side_drawn_) mix_side_[static_cast<size_t>(line)] = Mix{0xFF000000u, 0, kMixBase, 0, 0};
             if (line == recorded_) ++recorded_;
         }
         if (!id_ && enabled) capture(line, dispcnt, drawn);
@@ -345,6 +362,29 @@ private:
                 else if (effect == 3) c = darken(c, evy);
             }
             final_[x] = c;
+        }
+        if (record_) {
+            // The sides of a wide picture: no 2D layer reaches there, only the 3D frame (BG0) over the
+            // backdrop, with the windows' outside, the color effects and the brightness of this line.
+            const uint8_t w = (dispcnt & 0xE000) ? r16(0x4A) & 0x3F : 0x3F;
+            uint16_t b = backdrop;
+            if ((w & 0x20) && (bldcnt & (1 << kBackdrop))) {
+                if (effect == 2) b = brighten(b, evy);
+                else if (effect == 3) b = darken(b, evy);
+            }
+            Mix side{lut_[b], 0, kMixBase, 0, 0};
+            if (bg0_3d && on[0] && (w & 1)) {
+                if (bldcnt & (0x100 << kBackdrop)) {
+                    side.mode = kMix3DBlend;
+                    side.other = backdrop;
+                } else if ((w & 0x20) && (bldcnt & 1) && (effect == 2 || effect == 3)) {
+                    side.mode = effect == 2 ? kMix3DBrighten : kMix3DDarken;
+                } else {
+                    side.mode = kMix3D;
+                }
+            }
+            mix_side_[static_cast<size_t>(line)] = side;
+            side_drawn_ = true;
         }
         if (record_ && bg0_3d && on[0]) {
             mixed_ = true;
@@ -774,10 +814,11 @@ private:
     std::vector<uint32_t> lut_ = std::vector<uint32_t>(0x8000);
     int lut_key_ = -1;
     // High resolution (engine A): per pixel and line how the 3D frame enters the picture.
-    bool record_ = false, record_always_ = false, mixed_ = false;
+    bool record_ = false, record_always_ = false, mixed_ = false, side_drawn_ = false;
     int recorded_ = 0;
     std::vector<Mix> mix_ = std::vector<Mix>(kScreenWidth * kScreenHeight);
     std::array<MixLine, kScreenHeight> mix_line_{};
+    std::array<Mix, kScreenHeight> mix_side_{};  // the sides of a wide picture, per line
 };
 
 Engine engines[2] = {Engine(0), Engine(1)};
@@ -805,20 +846,24 @@ void gpu2d_vblank() {
     screens.top = engines[a_on_top ? 0 : 1].output();
     screens.bottom = engines[a_on_top ? 1 : 0].output();
     screens.frame = display.frames;
+    screens.a_top = a_on_top;
     // Engine A's picture with the large 3D frame that was shown in it (drawn at the VBlank before).
     hires_screen.scale = 0;
-    if (engines[0].recorded() && gpu3d_hires_scale() > 1) {
-        int scale = 0;
-        if (const uint32_t* frame3d = gpu3d_hires_frame(scale)) {
-            engines[0].compose(frame3d, scale, hires_screen.pixels);
+    if (engines[0].recorded() && gpu3d_hires_active()) {
+        int scale = 0, width = 256;
+        if (const uint32_t* frame3d = gpu3d_hires_frame(scale, width)) {
+            engines[0].compose(frame3d, scale, width, hires_screen.pixels);
             hires_screen.scale = scale;
+            hires_screen.width = width;
             hires_screen.top = a_on_top;
             hires_screen.frame = display.frames;
         }
     }
 }
 
-void gpu2d_compose_hires(const uint32_t* frame3d, int scale, std::vector<uint32_t>& out) { engines[0].compose(frame3d, scale, out); }
+void gpu2d_compose_hires(const uint32_t* frame3d, int scale, int width, std::vector<uint32_t>& out) {
+    engines[0].compose(frame3d, scale, width, out);
+}
 
 void gpu2d_record_hires(bool always) { engines[0].record_always(always); }
 

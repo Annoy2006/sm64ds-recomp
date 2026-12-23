@@ -4,10 +4,12 @@
 //   game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]
 //        [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]
 //        [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]
+//        [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]
 //
 // Without arguments it reads them from game_settings.txt next to it (one "name=value" per line, UTF-8:
-// rom, extract, save, screenshots, scale, fullscreen, volume, resolution, seconds, log), shows the window and writes
-// the log to `log`. A resolution chosen in the window (F10) is saved back into the file.
+// rom, extract, save, screenshots, scale, fullscreen, volume, resolution, layout, aspect, map_size, touch_scenes,
+// seconds, log), shows the window and writes the log to `log`. What is chosen in the window (F10) is saved
+// back into the file.
 // The launcher writes that file, so the game can be started by itself.
 
 #include <cstdio>
@@ -30,6 +32,7 @@
 #include "crash.hpp"
 #include "game.hpp"
 #include "log.hpp"
+#include "scene.hpp"
 
 extern const recomp::ModuleInfo* const recomp_modules[];
 extern const size_t recomp_module_count;
@@ -42,6 +45,11 @@ int usage() {
                  "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES] [--shot-pairs]\n"
                  "            [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]\n"
                  "            [--resolution-at SECONDS] [--input FRAME+FRAMES=WHAT,...]\n"
+                 "            [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]\n"
+                 "  --layout: single (one big picture, the other small at the bottom right; default) or dual (both screens)\n"
+                 "  --aspect: the big picture 16:9 (the 3D wider; default) or 4:3; --map-size: the small one, 15-50%% of the height\n"
+                 "  --touch-scenes: the scenes (class names, NAME* for a prefix) in which the touchscreen is big\n"
+                 "  --wide: without a window, draw the 3D frame 16:9 as well from --resolution-at on (last-hires.png)\n"
                  "  --volume: sound in the window, 0 for none (default 100); --wav: record the sound into FILE\n"
                  "  --resolution: the 3D frame at 1-8 times the DS's resolution, auto: as large as the window shows it\n"
                  "    (default auto with a window, 1 without; without a window, last-hires.png shows it)\n"
@@ -96,9 +104,13 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
         if (key == "rom" || key == "extract" || key == "save" || key == "screenshots") {
             out.emplace_back("--" + key);
             out.push_back(utf8_path(value));
-        } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution") {
-            out.emplace_back("--" + key);
-            out.emplace_back(value);
+        } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
+                   key == "aspect" || key == "map_size" || key == "touch_scenes") {
+            std::string option = "--" + key;
+            for (char& c : option)
+                if (c == '_') c = '-';
+            out.emplace_back(option);
+            out.push_back(utf8_path(value));
         } else if (key == "fullscreen" && value == "1") {
             out.emplace_back("--fullscreen");
         } else if (key == "log") {
@@ -147,8 +159,9 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string a = args[i].string();
         auto value = [&]() -> const std::filesystem::path* { return i + 1 < args.size() ? &args[++i] : nullptr; };
-        if (a == "--virtual" || a == "--window" || a == "--fullscreen" || a == "--shot-pairs") {
+        if (a == "--virtual" || a == "--window" || a == "--fullscreen" || a == "--shot-pairs" || a == "--wide") {
             if (a == "--virtual") options.mode = ds::ClockMode::Virtual;
+            if (a == "--wide") options.wide = true;
             if (a == "--shot-pairs") options.screenshot_pairs = true;
             if (a == "--window") options.window = true;
             if (a == "--fullscreen") options.frontend.fullscreen = true;
@@ -189,6 +202,19 @@ int main(int argc, char** argv) {
             }
             resolution_given = true;
         }
+        else if (a == "--layout" || a == "--aspect" || a == "--map-size") {
+            // A mistyped setting from game_settings.txt keeps the default rather than stopping the game.
+            bool ok = true;
+            if (a == "--layout") ok = ds::parse_layout(v, options.frontend.layout);
+            else if (a == "--aspect") ok = ds::parse_aspect(v, options.frontend.widescreen);
+            else if (const int m = ds::parse_map_size(v); m > 0) options.frontend.map_size = m;
+            else ok = false;
+            if (!ok) {
+                std::fprintf(stderr, "%s: not \"%s\"\n", a.c_str(), v.c_str());
+                if (!from_settings) return usage();
+            }
+        }
+        else if (a == "--touch-scenes") ds::set_touch_scenes(v);
         else if (a == "--input") {
             std::string error;
             options.input_script = ds::parse_input_script(v, error);

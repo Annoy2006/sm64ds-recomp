@@ -1,0 +1,2 @@
+# The scene hook as in config/overrides.txt.
+main:_ZN8dScene_c14BeforeBehaviorEv = hook hle_scene_hook

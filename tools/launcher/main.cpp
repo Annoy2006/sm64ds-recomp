@@ -33,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.12";
+constexpr const char* kVersion = "0.13";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -288,8 +288,16 @@ void recompile(Report& report, const fs::path& config, const fs::path& rom_confi
     if (fs::exists(overrides)) {
         const auto list = rc::read_overrides(overrides);
         const auto missing = rc::apply_overrides(program, list);
-        r.line("Von der Runtime ersetzte Funktionen: " + std::to_string(list.size() - missing.size()) + " von " +
-               std::to_string(list.size()));
+        size_t replaced = 0, hooks = 0, replaced_found = 0, hooks_found = 0;
+        for (const rc::Override& o : list) {
+            const bool found = std::find(missing.begin(), missing.end(), o.module + ":" + o.function) == missing.end();
+            (o.hook ? hooks : replaced) += 1;
+            (o.hook ? hooks_found : replaced_found) += found ? 1 : 0;
+        }
+        r.line("Von der Runtime ersetzte Funktionen: " + std::to_string(replaced_found) + " von " + std::to_string(replaced));
+        if (hooks)
+            r.line("Von der Runtime beobachtete:       " + std::to_string(hooks_found) + " von " + std::to_string(hooks) +
+                   " (Szenenwechsel für die Bildaufteilung)");
         for (const std::string& m : missing) r.line("  nicht gefunden: " + m);
     }
     const std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
@@ -386,7 +394,7 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
                                  "--seconds", std::to_string(seconds), "--status", "2",
                                  "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput,
                                  "--wav", logs / "testlauf.wav", "--resolution", std::to_string(kHiresScale),
-                                 "--resolution-at", std::to_string(hires_at)},
+                                 "--resolution-at", std::to_string(hires_at), "--wide"},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -475,8 +483,8 @@ void report_hires(Report& r, const GameRun& run, const fs::path& shots) {
     if (!found || frames == 0) return;
     char buf[240];
     const std::string when = run.hires_whole_run ? "im ganzen Testlauf" : "in den letzten " + std::to_string(kHiresSeconds) + " s";
-    std::snprintf(buf, sizeof buf, "3D in %dx Auflösung (%d x %d), probeweise %s: im Schnitt %.1f ms pro Bild", scale,
-                  256 * scale, 192 * scale, when.c_str(), avg);
+    std::snprintf(buf, sizeof buf, "3D in %dx Auflösung und 16:9 (%d x %d), probeweise %s: im Schnitt %.1f ms pro Bild", scale,
+                  342 * scale, 192 * scale, when.c_str(), avg);
     r.line(buf);
     std::snprintf(buf, sizeof buf, "     (längstes %.1f ms) mit %d Threads.", longest, threads);
     r.line(buf);
@@ -486,8 +494,46 @@ void report_hires(Report& r, const GameRun& run, const fs::path& shots) {
         r.line("     Knapp genug für 60 Bilder pro Sekunde; höher als 4x wird es eng. Im Fenster: F10.");
     else
         r.line("     Zu langsam für 60 Bilder pro Sekunde: im Fenster mit F10 eine kleinere Stufe wählen.");
+    // "3D widescreen: N lists made 16:9, M of them with the view widened at the sides"
+    for (const std::string& l : run.lines) {
+        unsigned long long lists = 0, widened = 0;
+        const size_t at = l.find("3D widescreen: ");
+        if (at == std::string::npos ||
+            std::sscanf(l.c_str() + at, "3D widescreen: %llu lists made 16:9, %llu of them", &lists, &widened) != 2 || lists == 0)
+            continue;
+        r.line("     Breitbild: in " + std::to_string(widened) + " von " + std::to_string(lists) +
+               " 3D-Bildern zeigte die Kamera seitlich mehr; in den");
+        r.line("     übrigen (z. B. flache Menüs) bleibt das Bild in der Mitte, daneben die Hintergrundfarbe.");
+    }
     std::error_code ec;
     if (fs::exists(shots / "last-hires.png", ec)) r.line("     Bild davon: " + rc::path_text(shots / "last-hires.png"));
+}
+
+// "scenes: N changes; NAME@FRAME[(touch)] ...": which scenes the game went through, and where the window
+// shows the touchscreen big.
+void report_scenes(Report& r, const GameRun& run) {
+    for (const std::string& l : run.lines) {
+        const size_t at = l.find("scenes: ");
+        if (at != 0) continue;
+        std::istringstream in(l.substr(8));
+        std::string count, word;
+        in >> count >> word;  // "N" "changes;"
+        std::string list;
+        int shown = 0;
+        while (in >> word) {
+            const size_t a = word.find('@');
+            if (a == std::string::npos) continue;
+            const bool touch = word.size() > 7 && word.compare(word.size() - 7, 7, "(touch)") == 0;
+            const std::string name = word.substr(0, a);
+            const std::string frame = word.substr(a + 1, (touch ? word.size() - 7 : word.size()) - a - 1);
+            if (shown++ >= 12) continue;
+            list += (list.empty() ? "" : ", ") + name + " (ab Bild " + frame + (touch ? ", Touchscreen groß" : "") + ")";
+        }
+        r.line("Szenen im Testlauf (" + count + " Wechsel" + (shown > 12 ? ", die ersten 12" : "") + "): " + list);
+        r.line("     Im Fenster ist in Szenen mit \"Touchscreen groß\" das untere Bild groß, sonst klein unten rechts;");
+        r.line("     Tab tauscht. Welche Szenen das sind, steht als touch_scenes in game_settings.txt.");
+        return;
+    }
 }
 
 void report_run(Report& r, const GameRun& run, const fs::path& logs) {
@@ -528,6 +574,7 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
     }
     report_sound(r, run, logs);
     if (!run.screenshots.empty()) report_hires(r, run, run.screenshots[0].parent_path());
+    report_scenes(r, run);
     // The whole log if short, otherwise its start and end (the report section is at the end).
     r.line("Protokoll (" + rc::path_text(logs / "game.log") + "):");
     const std::vector<std::string>& lines = run.lines;
@@ -549,7 +596,8 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     };
     const fs::path file = game_exe.parent_path() / "game_settings.txt";
     // What the player chose stays (in the file or with F10 in the window); the paths are written anew.
-    std::map<std::string, std::string> kept = {{"scale", "0"}, {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"}};
+    std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
+                                               {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""}};
     {
         std::istringstream in(read_text(file));
         for (std::string l; std::getline(in, l);) {
@@ -557,7 +605,7 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
             const size_t eq = l.find('=');
             if (l.empty() || l[0] == '#' || eq == std::string::npos) continue;
             const auto it = kept.find(l.substr(0, eq));
-            if (it != kept.end() && eq + 1 < l.size()) it->second = l.substr(eq + 1);
+            if (it != kept.end() && (eq + 1 < l.size() || it->first == "touch_scenes")) it->second = l.substr(eq + 1);
         }
     }
     std::ofstream f(file, std::ios::binary);
@@ -567,13 +615,23 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "save=" << utf8(data / "saves" / (game_code + ".sav")) << "\n"
       << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
       << "screenshots=" << utf8(data / "screens" / "fenster") << "\n"
-      << "# Fenstergröße beim Start: 1, 2, 3 ... (mal 256 x 384), 0 = passend zum Bildschirm (höchstens 3).\n"
+      << "# Fenstergröße beim Start: 1, 2, 3 ... (mal 342 x 192 bei single und 16:9, 256 x 192 bei 4:3,\n"
+      << "# 256 x 384 bei dual), 0 = passend zum Bildschirm.\n"
       << "scale=" << kept["scale"] << "\n"
       << "fullscreen=" << kept["fullscreen"] << "\n"
       << "# Lautstärke in Prozent (0 = ohne Ton, bis 400); im Spiel schaltet M den Ton aus und an.\n"
       << "volume=" << kept["volume"] << "\n"
       << "# 3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar.\n"
-      << "resolution=" << kept["resolution"] << "\n";
+      << "resolution=" << kept["resolution"] << "\n"
+      << "# Bildaufteilung: single (ein großes Bild, das andere klein unten rechts) oder dual (beide übereinander); im Spiel mit F10.\n"
+      << "layout=" << kept["layout"] << "\n"
+      << "# Format des großen Bildes: 16:9 (Breitbild, das 3D zeigt seitlich mehr) oder 4:3; im Spiel mit F10.\n"
+      << "aspect=" << kept["aspect"] << "\n"
+      << "# Höhe des kleinen Bildes in Prozent der Fensterhöhe (15 bis 50); im Spiel mit F10.\n"
+      << "map_size=" << kept["map_size"] << "\n"
+      << "# Szenen, in denen der Touchscreen groß ist (Klassennamen aus dem Decomp, mit Komma getrennt, * am Ende\n"
+      << "# für alle, die so anfangen). Leer = Voreinstellung: dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c\n"
+      << "touch_scenes=" << kept["touch_scenes"] << "\n";
     if (!f) throw Failure("Konnte " + rc::path_text(file) + " nicht schreiben.");
 #ifdef _WIN32
     if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
@@ -718,18 +776,21 @@ int main(int argc, char** argv) {
 #else
                 report.line("Starten: " + rc::path_text(built.exe) + " (ohne Argumente)");
 #endif
+                report.line("Bild:   Ein großes Bild in 16:9 (das 3D zeigt seitlich mehr), der Touchscreen klein in 4:3 unten");
+                report.line("        rechts, etwa 1 cm vom Rand. In Menüs und Minispielen ist der Touchscreen groß. Tab tauscht");
+                report.line("        die beiden Bilder bis zur nächsten Szene.");
                 report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
-                report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem unteren");
-                report.line("        Bild = Touchscreen.");
-                report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x (2048 x 1536), oder");
-                report.line("        Auto (passend zur Fenstergröße). Pfeile links/rechts oder Maus am Regler; bleibt gespeichert.");
+                report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem Bild des");
+                report.line("        Touchscreens (groß oder klein) = Touchscreen.");
+                report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto,");
+                report.line("        Anordnung (ein Bild + Karte oder zwei Bilder übereinander), Bildformat 16:9 oder 4:3, Größe");
+                report.line("        des kleinen Bildes. Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
                 report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                 report.line("        Fehlersuche, wenn das Spiel hängt.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
-                report.line("        linker Stick oder Steuerkreuz = Steuerkreuz.");
-                report.line("Lautstärke: \"volume=\" in " + rc::path_text(built.exe.parent_path() / "game_settings.txt") +
-                            " (Prozent, 0 = ohne Ton).");
-                report.line("Die 3D-Auflösung steht dort als \"resolution=\".");
+                report.line("        linker Stick oder Steuerkreuz = Steuerkreuz, rechten Stick drücken = Bilder tauschen.");
+                report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
+                report.line("        Lautstärke in Prozent, resolution=, layout=, aspect=, map_size=, touch_scenes=).");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }
@@ -745,7 +806,7 @@ int main(int argc, char** argv) {
 
         report.title("Wie es weitergeht");
         report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik, Ton und Eingabe im Fenster; das");
-        report.line("3D-Bild auf Wunsch in bis zu 8-facher Auflösung (F10). Der");
+        report.line("3D-Bild auf Wunsch in bis zu 8-facher Auflösung und in 16:9 (F10). Der");
         report.line("Testlauf zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens, sein Ton in");
         report.line("data\\logs\\testlauf.wav. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht kannte,");
         report.line("lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");

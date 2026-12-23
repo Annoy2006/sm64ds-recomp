@@ -40,6 +40,12 @@ struct FunctionEntry {
 
 enum class ModuleKind : uint32_t { Main, Itcm, Dtcm, Overlay, Other };
 
+// A C++ class of the game with a vtable in a module (from the decomp's symbols): its objects point at `vptr`.
+struct ClassEntry {
+    uint32_t vptr;
+    const char* name;
+};
+
 // A recompiled code module (generated, one per module).
 struct ModuleInfo {
     const char* name;
@@ -49,6 +55,8 @@ struct ModuleInfo {
     uint32_t size;
     const FunctionEntry* functions;
     size_t function_count;
+    const ClassEntry* classes = nullptr;  // sorted by vptr
+    size_t class_count = 0;
 };
 
 // FNV-1a, 32 bit: the check hash of FunctionEntry.

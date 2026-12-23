@@ -18,10 +18,15 @@ struct Label {
 struct SymbolFile {
     std::vector<Function> functions;
     std::vector<Label> labels;
+    std::map<uint32_t, std::string> vtables;  // address of a class's vtable symbol (_ZTV...) -> class name
 };
 
+// The class name in a vtable symbol: "_ZTV9dScDSMT_c" -> "dScDSMT_c", "_ZTVN10dScEntry_c6icon_cE" ->
+// "dScEntry_c::icon_c"; empty if it is no vtable symbol of that simple form.
+std::string vtable_class(const std::string& symbol);
+
 // symbols.txt: "NAME kind:function(arm,size=0x30) addr:0x02000c30 [attributes]", labels as
-// "kind:label(arm)". Data and bss symbols are skipped.
+// "kind:label(arm)". Of data and bss symbols only the vtables are kept.
 SymbolFile read_dsd_symbols(const std::filesystem::path& path, const std::string& module);
 
 // relocs.txt: "from:FROM kind:KIND to:TO [add:ADD] module:MODULE".
@@ -46,9 +51,12 @@ Module load_module(const ModuleSpec& spec);
 
 std::vector<uint8_t> read_file(const std::filesystem::path& path);
 
-// config/overrides.txt: "module:symbol = runtime_function" or "module:0x02000000 = runtime_function".
+// config/overrides.txt: "module:symbol = runtime_function" or "module:0x02000000 = runtime_function" (the
+// runtime replaces the function), "module:symbol = hook runtime_function" (the runtime function runs at
+// the function's start, then the game's own code).
 struct Override {
     std::string module, function, replacement;
+    bool hook = false;
 };
 std::vector<Override> read_overrides(const std::filesystem::path& path);
 // Marks the functions; returns messages for overrides whose function was not found.

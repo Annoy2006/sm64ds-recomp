@@ -34,6 +34,7 @@ struct GameOptions {
     ClockMode mode = ClockMode::Paced;
     double seconds = 0;          // stop after this much host time (0: no limit)
     double resolution_at = 0;    // without a window: draw the 3D frame large (frontend.resolution) from this host second on
+    bool wide = false;           // without a window: from resolution_at on also 16:9 (gpu3d_set_wide; last-hires.png)
     uint64_t max_frames = 0;     // stop after this many frames (0: no limit)
     double status_interval = 5;  // host seconds between status lines in the log (0: none)
     FirmwareSettings firmware;

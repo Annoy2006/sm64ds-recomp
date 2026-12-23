@@ -212,8 +212,8 @@ TEST(hires_compose_matches_the_ds_picture) {
         const std::vector<uint32_t> shown(ds::gpu3d_line(0), ds::gpu3d_line(0) + 256 * 192);
         frame(cpu);  // ... which the next frame shows
         const ds::ScreenBuffer& picture = ds::gpu2d_engine_output(0);
-        ds::gpu2d_compose_hires(shown.data(), 1, out);
-        ds::gpu2d_compose_hires(empty.data(), 1, without);
+        ds::gpu2d_compose_hires(shown.data(), 1, 256, out);
+        ds::gpu2d_compose_hires(empty.data(), 1, 256, without);
         int diff = 0, from_3d = 0;
         for (size_t i = 0; i < picture.size(); ++i) {
             diff += out[i] != picture[i];
@@ -228,7 +228,7 @@ TEST(hires_compose_matches_the_ds_picture) {
         }
         for (int s : {2, 3}) {
             const std::vector<uint32_t> big = upscale(shown.data(), s);
-            ds::gpu2d_compose_hires(big.data(), s, out);
+            ds::gpu2d_compose_hires(big.data(), s, 256, out);
             bad_scaled += out != upscale(picture.data(), s);
         }
         ++frames;

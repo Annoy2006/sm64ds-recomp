@@ -19,6 +19,7 @@
 
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
+#include "scene.hpp"
 #include "spu.hpp"
 #include "workers.hpp"
 
@@ -36,29 +37,65 @@ struct Pad {
 
 using Clock = std::chrono::steady_clock;
 
+// A rectangle in window pixels.
+struct Rect {
+    float x = 0, y = 0, w = 0, h = 0;
+    bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+    SDL_FRect f() const { return {x, y, w, h}; }
+};
+
+// The 4:3 rectangle in the middle of `r`, as large as fits.
+Rect middle43(const Rect& r) {
+    const float w = std::min(r.w, r.h * 4 / 3), h = w * 3 / 4;
+    return {r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h};
+}
+
+// The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size.
+enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRows };
+constexpr int kResolutionStops = kMaxRenderScale + 1;  // Auto, then 1x to 8x
+constexpr int kMapStops = (kMapSizeMax - kMapSizeMin) / kMapSizeStep + 1;
+
+struct Slider {
+    float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+};
+
 struct Window {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
-    SDL_Texture* hires = nullptr;  // engine A's screen with the large 3D frame
+    SDL_Texture* hires = nullptr;  // engine A's screen with the large (or wide) 3D frame
     int hires_w = 0, hires_h = 0;
     uint64_t shown_frame = 0;
     std::array<bool, kButtonCount> keys{};
     std::map<SDL_JoystickID, Pad> pads;
     bool mouse_down = false;
-    float mouse_x = 0, mouse_y = 0;  // in the 256x384 picture
-    // Where the 256x384 picture is in the window: at (area_x, area_y), `unit` pixels per DS pixel.
-    float area_x = 0, area_y = 0, unit = 1;
+    bool touch_press = false;        // Single: the button went down on the touchscreen's picture
+    float mouse_x = 0, mouse_y = 0;  // window pixels
+    // The layout and where the pictures are. Dual: big = upper screen, small = lower screen.
+    Layout layout = Layout::Single;
+    bool widescreen = true;
+    int map_size = 30;
+    Rect big, small, touch;
+    float unit = 1;               // window pixels per DS pixel of the big picture (Dual: of both screens)
+    bool touch_big = false;       // Single: the touchscreen is the big picture
+    bool swapped = false;         // Tab: the other way round than the scene says, until the next scene
+    uint64_t scene_seen = 0;      // scene_changes() when last looked
+    bool wide = false;            // gpu3d_set_wide is on
+    bool a_top = true;            // engine A on the upper screen, as seen for kStableFrames frames
+    int a_top_frames = 0;
+    uint64_t wide_logs = 0, swap_logs = 0;
     // The resolution: the setting (0 Auto, 1-8) and the scale the 3D engine draws at now.
     int resolution = 0, scale = 1;
-    bool resolution_changed = false;
     std::filesystem::path settings_file;
-    // The settings panel (F10) and its slider.
-    bool panel = false, dragging = false;
-    bool redraw = false;  // the panel changed: draw again even without a new frame
-    // The panel's place and size (window pixels) and its slider's, from the window's size.
+    std::map<std::string, bool> changed;  // settings to save when the panel closes
+    // The settings panel (F10): its rows, the chosen one, the slider being dragged.
+    bool panel = false;
+    int row = kRowResolution, dragging = -1;
+    bool redraw = false;  // the panel or the layout changed: draw again even without a new frame
     float panel_x = 0, panel_y = 0, panel_w = 0, panel_h = 0, text_size = 1, line = 12, pad = 8;
-    float slider_x0 = 0, slider_x1 = 0, slider_y0 = 0, slider_y1 = 0;
+    Slider sliders[kRows];
+    Rect rows[kRows];
+    Rect choices[kRows][2];
     Clock::time_point hint_until{};
     // The drawing time of the large 3D frames over the last second, for the panel.
     HiresStats last_stats;
@@ -73,6 +110,8 @@ struct Window {
     uint64_t fps_frames = 0;
 };
 Window* win = nullptr;
+
+constexpr int kStableFrames = 10;  // engine A's screen must stay that long before widescreen follows it
 
 int key_button(SDL_Scancode k) {
     switch (k) {
@@ -112,14 +151,9 @@ int pad_button(int b) {
     }
 }
 
-// ---- The resolution and the settings panel ------------------------------------------------------------
+// ---- Settings ---------------------------------------------------------------------------------------------
 
-// Slider positions: Auto, then 1x to 8x.
-constexpr int kStops = kMaxRenderScale + 1;
-
-int step_resolution(int r, int d) { return std::clamp(r + d, 0, kMaxRenderScale); }
-
-// The scale for a setting: Auto takes the one nearest to how large the window shows a screen.
+// The scale for a setting: Auto takes the one nearest to how large the window shows the big picture.
 int scale_for(int resolution) {
     if (resolution > 0) return resolution;
     return std::clamp(static_cast<int>(std::lround(win->unit)), 1, kMaxRenderScale);
@@ -134,43 +168,165 @@ void apply_scale() {
         (win->resolution == 0 ? ", Auto" : "") + ")");
 }
 
-void save_resolution() {
-    if (!win->resolution_changed || win->settings_file.empty()) return;
-    win->resolution_changed = false;
-    const std::string value = win->resolution == 0 ? "auto" : std::to_string(win->resolution);
-    if (save_setting(win->settings_file, "resolution", value,
-                     "3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar."))
-        log("window: resolution=" + value + " saved in " + win->settings_file.string());
-    else
-        log("window: could not save the resolution in " + win->settings_file.string());
+// Widescreen 3D while the big 16:9 picture shows engine A's screen (the one with the 3D frame).
+void apply_wide() {
+    if (screens.a_top != win->a_top) {
+        if (++win->a_top_frames >= kStableFrames || win->shown_frame <= 1) {
+            win->a_top = screens.a_top;
+            win->a_top_frames = 0;
+        }
+    } else {
+        win->a_top_frames = 0;
+    }
+    const bool a_big = win->a_top != win->touch_big;
+    const bool on = win->layout == Layout::Single && win->widescreen && a_big;
+    if (on == win->wide) return;
+    win->wide = on;
+    gpu3d_set_wide(on);
+    if (win->wide_logs++ < 50) log(std::string("window: widescreen 3D ") + (on ? "on" : "off"));
+}
+
+// Which screen is big: the scene's choice (scene.hpp), turned round by Tab until the scene changes.
+void follow_scene() {
+    if (scene_changes() != win->scene_seen) {
+        win->scene_seen = scene_changes();
+        win->swapped = false;
+    }
+    const bool touch_big = win->layout == Layout::Single && (scene_wants_touch(current_scene().name) != win->swapped);
+    if (touch_big == win->touch_big) return;
+    win->touch_big = touch_big;
+    win->touch_press = false;
+    win->redraw = true;
+    if (win->swap_logs++ < 200)
+        log(std::string("window: touchscreen ") + (touch_big ? "big" : "small") + " (scene " +
+            (current_scene().name.empty() ? std::string("none yet") : current_scene().name) + (win->swapped ? ", Tab" : "") + ")");
+}
+
+void swap_pictures() {
+    if (win->layout != Layout::Single) return;
+    win->swapped = !win->swapped;
+    win->redraw = true;
+}
+
+void mark_changed(const char* key) {
+    win->changed[key] = true;
+    win->redraw = true;
+}
+
+std::string map_text(int v) { return std::to_string(v) + "%"; }
+
+void save_changed() {
+    if (win->settings_file.empty()) {
+        win->changed.clear();
+        return;
+    }
+    for (const auto& [key, yes] : win->changed) {
+        std::string value, comment;
+        if (key == "resolution") {
+            value = win->resolution == 0 ? "auto" : std::to_string(win->resolution);
+            comment = "3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar.";
+        } else if (key == "layout") {
+            value = win->layout == Layout::Single ? "single" : "dual";
+            comment = "Bildaufteilung: single (ein großes Bild, das andere klein unten rechts) oder dual (beide übereinander); im Spiel mit F10.";
+        } else if (key == "aspect") {
+            value = win->widescreen ? "16:9" : "4:3";
+            comment = "Format des großen Bildes: 16:9 (Breitbild, das 3D zeigt seitlich mehr) oder 4:3; im Spiel mit F10.";
+        } else if (key == "map_size") {
+            value = std::to_string(win->map_size);
+            comment = "Höhe des kleinen Bildes in Prozent der Fensterhöhe (15 bis 50); im Spiel mit F10.";
+        } else {
+            continue;
+        }
+        if (save_setting(win->settings_file, key, value, comment))
+            log("window: " + key + "=" + value + " saved in " + win->settings_file.string());
+        else
+            log("window: could not save " + key + " in " + win->settings_file.string());
+    }
+    win->changed.clear();
 }
 
 void set_resolution(int r) {
+    r = std::clamp(r, 0, kMaxRenderScale);
     if (r == win->resolution) return;
     win->resolution = r;
-    win->resolution_changed = true;
-    win->redraw = true;
+    mark_changed("resolution");
     apply_scale();
 }
+
+void layout();
+
+void set_layout(Layout l) {
+    if (l == win->layout) return;
+    win->layout = l;
+    mark_changed("layout");
+    log(std::string("window: layout ") + (l == Layout::Single ? "single (one big picture, the other small)" : "dual (both screens)"));
+    layout();
+}
+
+void set_widescreen(bool on) {
+    if (on == win->widescreen) return;
+    win->widescreen = on;
+    mark_changed("aspect");
+    log(std::string("window: big picture ") + (on ? "16:9" : "4:3"));
+    layout();
+}
+
+void set_map_size(int v) {
+    v = std::clamp(v, kMapSizeMin, kMapSizeMax);
+    if (v == win->map_size) return;
+    win->map_size = v;
+    mark_changed("map_size");
+    layout();
+}
+
+int row_value(int row) {
+    switch (row) {
+        case kRowResolution: return win->resolution;
+        case kRowLayout: return win->layout == Layout::Single ? 0 : 1;
+        case kRowAspect: return win->widescreen ? 0 : 1;
+        case kRowMap: return (win->map_size - kMapSizeMin) / kMapSizeStep;
+        default: return 0;
+    }
+}
+
+int row_stops(int row) { return row == kRowResolution ? kResolutionStops : row == kRowMap ? kMapStops : 2; }
+
+void set_row_value(int row, int v) {
+    v = std::clamp(v, 0, row_stops(row) - 1);
+    switch (row) {
+        case kRowResolution: set_resolution(v); break;
+        case kRowLayout: set_layout(v == 0 ? Layout::Single : Layout::Dual); break;
+        case kRowAspect: set_widescreen(v == 0); break;
+        case kRowMap: set_map_size(kMapSizeMin + v * kMapSizeStep); break;
+        default: break;
+    }
+}
+
+// The rows of the small picture and the aspect mean something in the Single layout only.
+bool row_active(int row) { return win->layout == Layout::Single || (row != kRowAspect && row != kRowMap); }
 
 void set_panel(bool open) {
     if (open == win->panel) return;
     win->panel = open;
     win->redraw = true;
-    win->dragging = false;
+    win->dragging = -1;
     win->keys.fill(false);  // what was held goes to the game no more (or again after closing)
-    if (!open) save_resolution();
+    if (!open) save_changed();
 }
 
-bool on_slider(float x, float y) {
-    const float pad = (win->slider_y1 - win->slider_y0);
-    return x >= win->slider_x0 - pad && x <= win->slider_x1 + pad && y >= win->slider_y0 - pad && y <= win->slider_y1 + pad;
+bool on_slider(int row, float x, float y) {
+    const Slider& s = win->sliders[row];
+    const float pad = s.y1 - s.y0;
+    return x >= s.x0 - pad && x <= s.x1 + pad && y >= s.y0 - pad && y <= s.y1 + pad;
 }
 
-void slide_to(float x) {
-    const float t = (x - win->slider_x0) / std::max(1.0f, win->slider_x1 - win->slider_x0);
-    set_resolution(std::clamp(static_cast<int>(std::lround(t * (kStops - 1))), 0, kStops - 1));
+void slide_to(int row, float x) {
+    const Slider& s = win->sliders[row];
+    const float t = (x - s.x0) / std::max(1.0f, s.x1 - s.x0);
+    set_row_value(row, static_cast<int>(std::lround(t * (row_stops(row) - 1))));
 }
+
+// ---- Drawing ----------------------------------------------------------------------------------------------
 
 // Text with SDL's built-in 8x8 font (ASCII only), `size` pixels per font pixel.
 void text(float x, float y, const std::string& s, float size, SDL_Color c = {235, 235, 235, 255}) {
@@ -186,56 +342,120 @@ void fill(float x, float y, float w, float h, SDL_Color c) {
     SDL_RenderFillRect(win->renderer, &r);
 }
 
-std::string scale_text(int s) { return std::to_string(s) + "x (" + std::to_string(256 * s) + " x " + std::to_string(192 * s) + ")"; }
-
-// Where the panel goes: centered over the upper screen (sx, sy, sw, sh), its text as large as fits.
-void panel_layout(float sx, float sy, float sw, float sh) {
-    constexpr int kChars = 40;  // the longest line
-    const float size = std::max(1.0f, std::floor(sw * 0.94f / (kChars * 8.0f)));
-    win->text_size = size;
-    win->line = 8 * size * 1.6f;
-    win->pad = 8 * size;
-    win->panel_w = kChars * 8 * size + 2 * win->pad;
-    win->panel_h = 9 * win->line + 2 * win->pad;
-    win->panel_x = sx + (sw - win->panel_w) / 2;
-    win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
-    win->slider_x0 = win->panel_x + win->pad + 2 * 8 * size;
-    win->slider_x1 = win->panel_x + win->panel_w - win->pad - 2 * 8 * size;
-    win->slider_y0 = win->panel_y + win->pad + win->line * 2.5f;
-    win->slider_y1 = win->slider_y0 + win->line * 0.8f;
+// "4x (1024 x 768)", in 16:9 "4x (1368 x 768)".
+std::string scale_text(int s) {
+    const int w = (win->wide ? kWideWidth : kScreenWidth) * s;
+    return std::to_string(s) + "x (" + std::to_string(w) + " x " + std::to_string(192 * s) + ")";
 }
 
-// The panel over the upper screen: the resolution slider, what it costs, how to use it.
+constexpr int kPanelChars = 46;  // the longest line
+const char* const kChoiceText[kRows][2] = {{"", ""}, {"Ein Bild + Karte", "Zwei Bilder"}, {"16:9 Breitbild", "4:3"}, {"", ""}};
+
+// Where the panel and its rows go: centered over (sx, sy, sw, sh), its text as large as fits.
+void panel_layout(float sx, float sy, float sw, float sh) {
+    const float size = std::max(1.0f, std::floor(sw * 0.94f / (kPanelChars * 8.0f)));
+    const float line = 8 * size * 1.6f, pad = 8 * size, ch = 8 * size;
+    win->text_size = size;
+    win->line = line;
+    win->pad = pad;
+    win->panel_w = kPanelChars * ch + 2 * pad;
+    win->panel_h = 15.6f * line + 2 * pad;
+    win->panel_x = sx + (sw - win->panel_w) / 2;
+    win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
+    const float x = win->panel_x, w = win->panel_w;
+    float y = win->panel_y + pad + line * 1.4f;
+    auto slider_row = [&](int row) {
+        win->rows[row] = {x, y - line * 0.25f, w, line * 3.1f};
+        Slider& s = win->sliders[row];
+        s.x0 = x + pad + 3 * ch;
+        s.x1 = x + w - pad - 3 * ch;
+        s.y0 = y + line * 1.1f;
+        s.y1 = s.y0 + line * 0.8f;
+        y += line * 3.2f;
+    };
+    auto choice_row = [&](int row) {
+        win->rows[row] = {x, y - line * 0.25f, w, line * 1.1f};
+        float cx = x + pad + 13 * ch;
+        for (int i = 0; i < 2; ++i) {
+            const float cw = (std::strlen(kChoiceText[row][i]) + 2) * ch;
+            win->choices[row][i] = {cx, y - line * 0.2f, cw, line * 0.9f};
+            cx += cw + 2 * ch;
+        }
+        y += line * 1.2f;
+    };
+    slider_row(kRowResolution);
+    choice_row(kRowLayout);
+    choice_row(kRowAspect);
+    slider_row(kRowMap);
+}
+
+void draw_slider(int row, const std::string* names, int stops, bool active) {
+    const Slider& s = win->sliders[row];
+    const float size = win->text_size, line = win->line;
+    const float mid = (s.y0 + s.y1) / 2, span = s.x1 - s.x0;
+    const int chosen_stop = row_value(row);
+    fill(s.x0, mid - size, span, 2 * size, active ? SDL_Color{90, 100, 130, 255} : SDL_Color{60, 62, 70, 255});
+    for (int i = 0; i < stops; ++i) {
+        const float px = s.x0 + span * i / (stops - 1);
+        const bool chosen = i == chosen_stop;
+        const float r = chosen ? line * 0.42f : size * 2;
+        SDL_Color c = chosen ? SDL_Color{120, 170, 255, 255} : SDL_Color{170, 180, 200, 255};
+        if (!active) c = SDL_Color{90, 90, 100, 255};
+        fill(px - r, mid - r, 2 * r, 2 * r, c);
+        text(px - names[i].size() * 4 * size, s.y1 + line * 0.35f, names[i], size,
+             chosen && active ? SDL_Color{255, 255, 255, 255} : SDL_Color{150, 150, 160, 255});
+    }
+}
+
+// The panel: a row per setting (Up/Down choose, Left/Right change), what the resolution costs, the keys.
 void draw_panel() {
     const float size = win->text_size, line = win->line, pad = win->pad;
     const float x = win->panel_x, y = win->panel_y, w = win->panel_w, h = win->panel_h;
+    const SDL_Color dim{170, 170, 170, 255}, off{110, 110, 120, 255};
     SDL_SetRenderDrawBlendMode(win->renderer, SDL_BLENDMODE_BLEND);
-    fill(x, y, w, h, {16, 20, 32, 225});
+    fill(x, y, w, h, {16, 20, 32, 230});
     fill(x, y, w, size, {120, 160, 255, 255});
-    float ty = y + pad;
-    text(x + pad, ty, "Einstellungen", size, {255, 255, 255, 255});
-    text(x + w - pad - 15 * 8 * size, ty, "F10: schliessen", size, {170, 170, 170, 255});
-    ty += line * 1.3f;
+    text(x + pad, y + pad, "Einstellungen", size, {255, 255, 255, 255});
+    text(x + w - pad - 15 * 8 * size, y + pad, "F10: schliessen", size, dim);
+    const Rect& sel = win->rows[win->row];
+    fill(sel.x + size, sel.y, size * 2, sel.h, {120, 170, 255, 255});
+    fill(sel.x + size * 3, sel.y, sel.w - size * 4, sel.h, {40, 50, 80, 160});
+
+    // The resolution.
+    std::string names[kResolutionStops];
+    for (int i = 0; i < kResolutionStops; ++i) names[i] = i == 0 ? "Auto" : std::to_string(i) + "x";
     const std::string now = win->resolution == 0 ? "Auto = " + scale_text(win->scale) : scale_text(win->resolution);
-    text(x + pad, ty, "3D-Aufloesung: " + now, size);
-    // The slider: a track with a stop per setting, the knob at the chosen one, the names below.
-    const float mid = (win->slider_y0 + win->slider_y1) / 2, span = win->slider_x1 - win->slider_x0;
-    fill(win->slider_x0, mid - size, span, 2 * size, {90, 100, 130, 255});
-    for (int i = 0; i < kStops; ++i) {
-        const float px = win->slider_x0 + span * i / (kStops - 1);
-        const bool chosen = i == win->resolution;
-        const float r = chosen ? line * 0.42f : size * 2;
-        fill(px - r, mid - r, 2 * r, 2 * r, chosen ? SDL_Color{120, 170, 255, 255} : SDL_Color{170, 180, 200, 255});
-        const std::string name = i == 0 ? "Auto" : std::to_string(i) + "x";
-        text(px - name.size() * 4 * size, win->slider_y1 + line * 0.35f, name, size,
-             chosen ? SDL_Color{255, 255, 255, 255} : SDL_Color{160, 160, 170, 255});
+    text(x + pad, win->rows[kRowResolution].y + line * 0.25f, "3D-Aufloesung: " + now, size);
+    draw_slider(kRowResolution, names, kResolutionStops, true);
+    // Layout and aspect.
+    const char* const labels[kRows] = {"", "Anordnung:", "Bildformat:", ""};
+    for (int row : {kRowLayout, kRowAspect}) {
+        const bool active = row_active(row);
+        text(x + pad, win->rows[row].y + line * 0.25f, labels[row], size, active ? SDL_Color{235, 235, 235, 255} : off);
+        for (int i = 0; i < 2; ++i) {
+            const Rect& c = win->choices[row][i];
+            const bool chosen = row_value(row) == i;
+            if (chosen) fill(c.x, c.y, c.w, c.h, active ? SDL_Color{70, 110, 200, 255} : SDL_Color{60, 62, 70, 255});
+            text(c.x + 8 * size, c.y + (c.h - 8 * size) / 2, kChoiceText[row][i], size,
+                 !active ? off : chosen ? SDL_Color{255, 255, 255, 255} : dim);
+        }
     }
-    ty = win->slider_y1 + line * 1.5f;
-    text(x + pad, ty, "Pfeile <- -> oder Maus: aendern", size, {170, 170, 170, 255});
+    // The small picture's size.
+    std::string map_names[kMapStops];
+    for (int i = 0; i < kMapStops; ++i) map_names[i] = std::to_string(kMapSizeMin + i * kMapSizeStep);
+    text(x + pad, win->rows[kRowMap].y + line * 0.25f, "Kleines Bild: " + map_text(win->map_size) + " der Fensterhoehe", size,
+         row_active(kRowMap) ? SDL_Color{235, 235, 235, 255} : off);
+    draw_slider(kRowMap, map_names, kMapStops, row_active(kRowMap));
+
+    float ty = win->rows[kRowMap].y + win->rows[kRowMap].h + line * 0.4f;
+    text(x + pad, ty, "Pfeile hoch/runter: Zeile, links/rechts: aendern", size, dim);
+    ty += line;
+    text(x + pad, ty, win->layout == Layout::Single ? "Tab: grosses und kleines Bild tauschen" : "Maus auf dem unteren Bild: Touchscreen",
+         size, dim);
     ty += line;
     char buf[96];
     if (win->scale <= 1) {
-        std::snprintf(buf, sizeof buf, "1x: das Bild des DS, wie es ist");
+        std::snprintf(buf, sizeof buf, "3D in 1x: das Bild des DS, wie es ist");
     } else if (win->draw_ms > 0) {
         std::snprintf(buf, sizeof buf, "3D zeichnen: %.1f ms pro Bild, %d Threads", win->draw_ms, worker_threads());
     } else {
@@ -247,10 +467,94 @@ void draw_panel() {
         std::snprintf(buf, sizeof buf, "zu langsam (%.1f ms Warten): kleiner waehlen", win->wait_ms);
         text(x + pad, ty, buf, size, {255, 190, 90, 255});
     } else {
-        text(x + pad, ty, "Bei 60 Bildern/s hat ein Bild 16.7 ms.", size, {170, 170, 170, 255});
+        text(x + pad, ty, "Bei 60 Bildern/s hat ein Bild 16.7 ms.", size, dim);
     }
-    ty += line;
-    text(x + pad, ty, "2D (Menues, Karte) bleibt in DS-Groesse.", size, {170, 170, 170, 255});
+}
+
+// The upper (0) or lower (1) screen into `r`: all of a wide picture if `r` is wider than 4:3 and the
+// screen has one, else the DS's 4:3 picture in the middle of `r`.
+void draw_screen(int which, const Rect& r) {
+    SDL_Renderer* rd = win->renderer;
+    const Rect m = middle43(r);
+    const bool hires = win->hires && hires_screen.scale > 0 && hires_screen.frame == win->shown_frame &&
+                       hires_screen.top == (which == 0);
+    if (hires) {
+        const float s = static_cast<float>(hires_screen.scale);
+        const bool wide_src = hires_screen.width > kScreenWidth;
+        const bool all = wide_src && r.w > r.h * 1.5f;
+        const SDL_FRect src{wide_src && !all ? kWideMargin * s : 0.0f, 0, (all ? hires_screen.width : kScreenWidth) * s, kScreenHeight * s};
+        const SDL_FRect dst = all ? r.f() : m.f();
+        // Smooth when shown smaller than it is; sharp pixels when larger.
+        SDL_SetTextureScaleMode(win->hires, s >= dst.h / kScreenHeight ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+        SDL_RenderTexture(rd, win->hires, &src, &dst);
+        return;
+    }
+    const SDL_FRect src{0, which * static_cast<float>(kScreenHeight), static_cast<float>(kScreenWidth), static_cast<float>(kScreenHeight)};
+    const SDL_FRect dst = m.f();
+    SDL_RenderTexture(rd, win->texture, &src, &dst);
+}
+
+void draw_hint() {
+    const float size = std::max(1.0f, std::floor(win->unit / 2));
+    const std::string hint = win->layout == Layout::Single ? "F10: Einstellungen   Tab: Bilder tauschen" : "F10: Einstellungen";
+    const float w = (hint.size() + 2) * 8 * size, h = 8 * size * 2;
+    const Rect m = middle43(win->big);
+    SDL_SetRenderDrawBlendMode(win->renderer, SDL_BLENDMODE_BLEND);
+    fill(m.x + 4 * size, m.y + m.h - h - 4 * size, w, h, {16, 20, 32, 200});
+    text(m.x + 12 * size, m.y + m.h - h - 4 * size + 4 * size, hint, size);
+}
+
+// The window's picture: the screens as the layout puts them, the panel or the hint.
+void draw_window() {
+    SDL_Renderer* r = win->renderer;
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    SDL_RenderClear(r);
+    if (win->layout == Layout::Dual) {
+        draw_screen(0, win->big);
+        draw_screen(1, win->small);
+    } else {
+        draw_screen(win->touch_big ? 1 : 0, win->big);
+        // The small picture with a thin frame, so that it stands out from the big one.
+        const float b = std::max(1.0f, std::round(SDL_GetWindowDisplayScale(win->window)));
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        fill(win->small.x - b, win->small.y - b, win->small.w + 2 * b, win->small.h + 2 * b, {200, 200, 210, 160});
+        draw_screen(win->touch_big ? 0 : 1, win->small);
+    }
+    if (win->panel) draw_panel();
+    else if (Clock::now() < win->hint_until) draw_hint();
+}
+
+// 1 cm in window pixels: 96 dots per inch at 100 % display scaling, as Windows counts them.
+float centimeter() {
+    const float s = SDL_GetWindowDisplayScale(win->window);
+    return 96.0f / 2.54f * (s > 0 ? s : 1.0f);
+}
+
+void layout() {
+    int ow = kWidth, oh = kHeight;
+    SDL_GetCurrentRenderOutputSize(win->renderer, &ow, &oh);
+    follow_scene();
+    if (win->layout == Layout::Dual) {
+        win->unit = std::max(0.25f, std::min(static_cast<float>(ow) / kWidth, static_cast<float>(oh) / kHeight));
+        const float ax = (ow - kWidth * win->unit) / 2, ay = (oh - kHeight * win->unit) / 2;
+        win->big = {ax, ay, kScreenWidth * win->unit, kScreenHeight * win->unit};
+        win->small = {ax, ay + kScreenHeight * win->unit, kScreenWidth * win->unit, kScreenHeight * win->unit};
+        win->touch = win->small;
+        panel_layout(win->big.x, win->big.y, win->big.w, win->big.h);
+    } else {
+        const float aspect = win->widescreen ? static_cast<float>(kWideWidth) / kScreenHeight : 4.0f / 3;
+        const float bw = std::min(static_cast<float>(ow), oh * aspect), bh = bw / aspect;
+        win->big = {(ow - bw) / 2, (oh - bh) / 2, bw, bh};
+        const float m = centimeter();
+        const float ph = std::max(48.0f, std::min(oh * win->map_size / 100.0f, (ow - m) * 0.75f)), pw = ph * 4 / 3;
+        win->small = {std::max(0.0f, ow - m - pw), std::max(0.0f, oh - m - ph), pw, ph};
+        win->unit = std::max(0.25f, bh / kScreenHeight);
+        win->touch = win->touch_big ? middle43(win->big) : win->small;
+        const Rect p = middle43(win->big);
+        panel_layout(p.x, p.y, p.w, p.h);
+    }
+    apply_scale();
+    apply_wide();
 }
 
 void handle(SDL_Event& e) {
@@ -260,37 +564,46 @@ void handle(SDL_Event& e) {
         case SDL_EVENT_WINDOW_FOCUS_LOST:  // keys released elsewhere never arrive here
             win->keys.fill(false);
             win->mouse_down = false;
+            win->touch_press = false;
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {
             const bool down = e.type == SDL_EVENT_KEY_DOWN;
-            if (down && e.key.scancode == SDL_SCANCODE_F10 && !e.key.repeat) {
+            const SDL_Scancode k = e.key.scancode;
+            if (down && k == SDL_SCANCODE_F10 && !e.key.repeat) {
                 set_panel(!win->panel);
                 break;
             }
+            if (k == SDL_SCANCODE_TAB) {
+                if (down && !e.key.repeat) swap_pictures();
+                break;
+            }
             if (win->panel) {  // the panel takes the arrow keys, Enter and Escape
-                const SDL_Scancode k = e.key.scancode;
-                if (down && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_DOWN)) set_resolution(step_resolution(win->resolution, -1));
-                if (down && (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_UP)) set_resolution(step_resolution(win->resolution, 1));
+                if (down && k == SDL_SCANCODE_UP) win->row = (win->row + kRows - 1) % kRows;
+                if (down && k == SDL_SCANCODE_DOWN) win->row = (win->row + 1) % kRows;
+                if (down && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT) && row_active(win->row))
+                    set_row_value(win->row, row_value(win->row) + (k == SDL_SCANCODE_LEFT ? -1 : 1));
                 if (down && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)) set_panel(false);
                 if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN ||
-                    k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)
+                    k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) {
+                    win->redraw = true;
                     break;
+                }
             }
-            if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
+            if (down && k == SDL_SCANCODE_F11 && !e.key.repeat) {
                 const bool full = SDL_GetWindowFlags(win->window) & SDL_WINDOW_FULLSCREEN;
                 SDL_SetWindowFullscreen(win->window, !full);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat) {
+            } else if (down && k == SDL_SCANCODE_F12 && !e.key.repeat) {
                 win->snapshot = true;
-            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_M && !e.key.repeat) {
+            } else if (down && k == SDL_SCANCODE_M && !e.key.repeat) {
                 win->muted = !win->muted;
                 if (win->audio) SDL_SetAudioStreamGain(win->audio, win->muted ? 0.0f : win->gain);
                 log(win->muted ? "sound: off (M)" : "sound: on (M)");
-            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) {
+            } else if (down && k == SDL_SCANCODE_ESCAPE) {
                 SDL_SetWindowFullscreen(win->window, false);
             }
-            const int b = key_button(e.key.scancode);
-            if (b >= 0) win->keys[b] = e.type == SDL_EVENT_KEY_DOWN;
+            const int b = key_button(k);
+            if (b >= 0) win->keys[b] = down;
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -298,25 +611,39 @@ void handle(SDL_Event& e) {
             if (e.button.button != SDL_BUTTON_LEFT) break;
             SDL_ConvertEventToRenderCoordinates(win->renderer, &e);
             const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-            if (down && win->panel && on_slider(e.button.x, e.button.y)) {
-                win->dragging = true;
-                slide_to(e.button.x);
+            const float x = e.button.x, y = e.button.y;
+            if (!down && win->dragging >= 0) {
+                win->dragging = -1;
                 break;
             }
-            if (!down && win->dragging) {
-                win->dragging = false;
-                break;
+            if (down && win->panel && Rect{win->panel_x, win->panel_y, win->panel_w, win->panel_h}.contains(x, y)) {
+                for (int row = 0; row < kRows; ++row) {
+                    if (!row_active(row)) continue;
+                    if ((row == kRowResolution || row == kRowMap) && on_slider(row, x, y)) {
+                        win->row = row;
+                        win->dragging = row;
+                        slide_to(row, x);
+                    }
+                    for (int i = 0; i < 2 && (row == kRowLayout || row == kRowAspect); ++i)
+                        if (win->choices[row][i].contains(x, y)) {
+                            win->row = row;
+                            set_row_value(row, i);
+                        }
+                }
+                win->redraw = true;
+                break;  // the panel takes the click
             }
             win->mouse_down = down;
-            win->mouse_x = (e.button.x - win->area_x) / win->unit;
-            win->mouse_y = (e.button.y - win->area_y) / win->unit;
+            win->touch_press = down && win->touch.contains(x, y);
+            win->mouse_x = x;
+            win->mouse_y = y;
             break;
         }
         case SDL_EVENT_MOUSE_MOTION:
             SDL_ConvertEventToRenderCoordinates(win->renderer, &e);
-            if (win->dragging) slide_to(e.motion.x);
-            win->mouse_x = (e.motion.x - win->area_x) / win->unit;
-            win->mouse_y = (e.motion.y - win->area_y) / win->unit;
+            if (win->dragging >= 0) slide_to(win->dragging, e.motion.x);
+            win->mouse_x = e.motion.x;
+            win->mouse_y = e.motion.y;
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
             if (!win->pads.count(e.gdevice.which)) {
@@ -336,6 +663,10 @@ void handle(SDL_Event& e) {
         }
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
+                if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) swap_pictures();
+                break;
+            }
             const int b = pad_button(e.gbutton.button);
             if (b >= 0) win->pads[e.gbutton.which].held[b] = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
             break;
@@ -368,47 +699,18 @@ InputState gather() {
         if (p.trigger_l >= kTrigger) s.held[kButtonL] = true;
         if (p.trigger_r >= kTrigger) s.held[kButtonR] = true;
     }
-    // Touch: the left button held over the lower screen (off its sides or bottom, at the nearest edge).
-    if (win->mouse_down && win->mouse_y >= kScreenHeight - 0.5f) {
+    // Touch: the left button held on the touchscreen's picture (off its edges at the nearest edge). Dual:
+    // over the lower screen, wherever it was pressed; Single: pressed on that picture.
+    const Rect& t = win->touch;
+    const float u = t.h / kScreenHeight;
+    const bool touching = win->layout == Layout::Dual ? win->mouse_down && win->mouse_y >= t.y - 0.5f * u
+                                                      : win->mouse_down && win->touch_press;
+    if (touching && t.w > 0 && t.h > 0) {
         s.touching = true;
-        s.touch_x = static_cast<int>(win->mouse_x);
-        s.touch_y = static_cast<int>(win->mouse_y) - kScreenHeight;
+        s.touch_x = static_cast<int>((win->mouse_x - t.x) / t.w * kScreenWidth);
+        s.touch_y = static_cast<int>((win->mouse_y - t.y) / t.h * kScreenHeight);
     }
     return s;
-}
-
-// The window's picture: both screens (engine A's at the chosen resolution), the panel or the hint.
-void draw_window() {
-    SDL_Renderer* r = win->renderer;
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-    SDL_RenderClear(r);
-    const SDL_FRect all{win->area_x, win->area_y, kWidth * win->unit, kHeight * win->unit};
-    SDL_RenderTexture(r, win->texture, nullptr, &all);
-    const float sh = kScreenHeight * win->unit;
-    if (hires_screen.scale > 1 && hires_screen.frame == win->shown_frame && win->hires) {
-        const SDL_FRect dst{win->area_x, win->area_y + (hires_screen.top ? 0 : sh), kScreenWidth * win->unit, sh};
-        SDL_RenderTexture(r, win->hires, nullptr, &dst);
-    }
-    if (win->panel) {
-        draw_panel();
-    } else if (Clock::now() < win->hint_until) {
-        const float size = std::max(1.0f, std::floor(win->unit / 2));
-        const std::string hint = "F10: 3D-Aufloesung einstellen";
-        const float w = (hint.size() + 2) * 8 * size, h = 8 * size * 2;
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        fill(win->area_x + 4 * size, win->area_y + sh - h - 4 * size, w, h, {16, 20, 32, 200});
-        text(win->area_x + 12 * size, win->area_y + sh - h - 4 * size + 4 * size, hint, size);
-    }
-}
-
-void layout() {
-    int ow = kWidth, oh = kHeight;
-    SDL_GetCurrentRenderOutputSize(win->renderer, &ow, &oh);
-    win->unit = std::max(0.25f, std::min(static_cast<float>(ow) / kWidth, static_cast<float>(oh) / kHeight));
-    win->area_x = (ow - kWidth * win->unit) / 2;
-    win->area_y = (oh - kHeight * win->unit) / 2;
-    panel_layout(win->area_x, win->area_y, kScreenWidth * win->unit, kScreenHeight * win->unit);
-    apply_scale();
 }
 
 void show_frame() {
@@ -417,8 +719,8 @@ void show_frame() {
     SDL_UpdateTexture(win->texture, nullptr, screens.top.data(), kScreenWidth * 4);
     const SDL_Rect lower = {0, kScreenHeight, kScreenWidth, kScreenHeight};
     SDL_UpdateTexture(win->texture, &lower, screens.bottom.data(), kScreenWidth * 4);
-    if (hires_screen.scale > 1 && hires_screen.frame == screens.frame) {
-        const int w = kScreenWidth * hires_screen.scale, h = kScreenHeight * hires_screen.scale;
+    if (hires_screen.scale > 0 && hires_screen.frame == screens.frame) {
+        const int w = hires_screen.width * hires_screen.scale, h = kScreenHeight * hires_screen.scale;
         if (!win->hires || win->hires_w != w || win->hires_h != h) {
             if (win->hires) SDL_DestroyTexture(win->hires);
             win->hires = SDL_CreateTexture(win->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
@@ -426,11 +728,7 @@ void show_frame() {
             win->hires_h = h;
             if (!win->hires) log(std::string("window: no texture for ") + std::to_string(w) + "x" + std::to_string(h) + ": " + SDL_GetError());
         }
-        if (win->hires) {
-            // Smooth when the window shows it smaller than it is; sharp pixels when larger.
-            SDL_SetTextureScaleMode(win->hires, hires_screen.scale >= win->unit ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-            SDL_UpdateTexture(win->hires, nullptr, hires_screen.pixels.data(), w * 4);
-        }
+        if (win->hires) SDL_UpdateTexture(win->hires, nullptr, hires_screen.pixels.data(), w * 4);
     }
     draw_window();
     SDL_RenderPresent(win->renderer);
@@ -446,9 +744,10 @@ void show_frame() {
         win->draw_ms = frames ? (st.draw_ms - win->last_stats.draw_ms) / static_cast<double>(frames) : 0;
         win->wait_ms = win->fps_frames ? (st.wait_ms - win->last_stats.wait_ms) / static_cast<double>(win->fps_frames) : 0;
         win->last_stats = st;
-        char title[96];
-        std::snprintf(title, sizeof title, "SM64DS-Recomp - %.0f FPS - 3D %dx%s  (F10: Einstellungen)",
-                      static_cast<double>(win->fps_frames) / seconds, win->scale, win->resolution == 0 ? " (Auto)" : "");
+        char title[128];
+        std::snprintf(title, sizeof title, "SM64DS-Recomp - %.0f FPS - 3D %dx%s%s  (F10: Einstellungen%s)",
+                      static_cast<double>(win->fps_frames) / seconds, win->scale, win->resolution == 0 ? " (Auto)" : "",
+                      win->wide ? " 16:9" : "", win->layout == Layout::Single ? ", Tab: tauschen" : "");
         SDL_SetWindowTitle(win->window, title);
         win->fps_frames = 0;
         win->fps_start = now;
@@ -466,15 +765,19 @@ bool frontend_open(const FrontendOptions& options) {
         log(std::string("window: SDL could not start: ") + SDL_GetError());
         return false;
     }
+    // The window's size in DS pixels: Single the big picture (16:9 or 4:3), Dual both screens.
+    const bool single = options.layout == Layout::Single;
+    const int base_w = single ? (options.widescreen ? kWideWidth : kScreenWidth) : kWidth;
+    const int base_h = single ? kScreenHeight : kHeight;
     int scale = options.scale;
-    if (scale <= 0) {  // as large as fits the usable area of the main display, at most 3
+    if (scale <= 0) {  // as large as fits the usable area of the main display (Single at most 4, Dual 3)
         scale = 2;
         SDL_Rect area;
         if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area))
-            scale = std::clamp(std::min((area.h - 60) / kHeight, (area.w - 20) / kWidth), 1, 3);
+            scale = std::clamp(std::min((area.h - 60) / base_h, (area.w - 20) / base_w), 1, single ? 4 : 3);
     }
     win = new Window;
-    if (!SDL_CreateWindowAndRenderer("SM64DS-Recomp", kWidth * scale, kHeight * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &win->window,
+    if (!SDL_CreateWindowAndRenderer("SM64DS-Recomp", base_w * scale, base_h * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &win->window,
                                      &win->renderer)) {
         log(std::string("window: could not open: ") + SDL_GetError());
         delete win;
@@ -496,12 +799,18 @@ bool frontend_open(const FrontendOptions& options) {
     if (options.fullscreen) SDL_SetWindowFullscreen(win->window, true);
     win->fps_start = std::chrono::steady_clock::now();
     win->resolution = std::clamp(options.resolution, 0, kMaxRenderScale);
+    win->layout = options.layout;
+    win->widescreen = options.widescreen;
+    win->map_size = std::clamp(options.map_size, kMapSizeMin, kMapSizeMax);
     win->settings_file = options.settings_file;
     win->scale = 0;  // apply_scale sets it
+    win->scene_seen = scene_changes();
+    win->a_top = screens.a_top;
     win->hint_until = Clock::now() + std::chrono::seconds(8);
     const char* name = SDL_GetRendererName(win->renderer);
-    log(std::string("window: ") + std::to_string(kWidth * scale) + "x" + std::to_string(kHeight * scale) + ", renderer " +
-        (name ? name : "?"));
+    log(std::string("window: ") + std::to_string(base_w * scale) + "x" + std::to_string(base_h * scale) + ", renderer " +
+        (name ? name : "?") + ", layout " + (single ? "single" : "dual") + (single ? (win->widescreen ? " 16:9" : " 4:3") : "") +
+        (single ? ", small picture " + map_text(win->map_size) + " of the height" : ""));
     if (options.volume > 0) open_audio(options.volume);
     show_frame();
     return true;
@@ -587,10 +896,31 @@ std::vector<uint32_t> frontend_capture(int& width, int& height) {
 
 bool frontend_slider(float& x0, float& x1, float& y, int& resolution) {
     if (!win || !win->panel) return false;
-    x0 = win->slider_x0;
-    x1 = win->slider_x1;
-    y = (win->slider_y0 + win->slider_y1) / 2;
+    const Slider& s = win->sliders[kRowResolution];
+    x0 = s.x0;
+    x1 = s.x1;
+    y = (s.y0 + s.y1) / 2;
     resolution = win->resolution;
+    return true;
+}
+
+bool frontend_view(FrontendView& v) {
+    if (!win) return false;
+    auto put = [](float* out, const Rect& r) {
+        out[0] = r.x;
+        out[1] = r.y;
+        out[2] = r.w;
+        out[3] = r.h;
+    };
+    put(v.big, win->big);
+    put(v.small, win->small);
+    put(v.touch, win->touch);
+    v.touch_big = win->touch_big;
+    v.wide = win->wide;
+    v.layout = win->layout;
+    v.map_size = win->map_size;
+    v.row = win->row;
+    for (int row = 0; row < kRows; ++row) put(v.rows[row], win->panel ? win->rows[row] : Rect{});
     return true;
 }
 
@@ -600,8 +930,9 @@ void frontend_close() {
         SDL_DestroyAudioStream(win->audio);
         if (win->audio_dropped) log("sound: " + std::to_string(win->audio_dropped) + " pieces of sound dropped");
     }
-    save_resolution();
+    save_changed();
     gpu3d_set_hires_scale(1);
+    gpu3d_set_wide(false);
     for (auto& [id, p] : win->pads)
         if (p.handle) SDL_CloseGamepad(p.handle);
     if (win->hires) SDL_DestroyTexture(win->hires);
@@ -633,6 +964,7 @@ std::vector<uint32_t> frontend_capture(int& width, int& height) {
     return {};
 }
 bool frontend_slider(float&, float&, float&, int&) { return false; }
+bool frontend_view(FrontendView&) { return false; }
 
 }  // namespace ds
 

@@ -5,3 +5,10 @@
 # NitroSDK OS_SaveContext / OS_LoadContext: thread switches become coroutine switches (runtime/src/threads.hpp).
 main:ARMSaveContext = hle_save_context
 main:ARMRestoreContext = hle_load_context
+
+# The scene that runs the frame (runtime/src/scene.hpp): dScene_c::BeforeBehavior and the minigames' own
+# versions get the scene in r0. The window shows the touchscreen big in menus and minigames.
+main:_ZN8dScene_c14BeforeBehaviorEv = hook hle_scene_hook
+ov004:_ZN11dScMgBase_c14BeforeBehaviorEv = hook hle_scene_hook
+ov006:_ZN14dScMgD3DBase_c14BeforeBehaviorEv = hook hle_scene_hook
+ov006:_ZN19dScMgSingle3DBase_c14BeforeBehaviorEv = hook hle_scene_hook

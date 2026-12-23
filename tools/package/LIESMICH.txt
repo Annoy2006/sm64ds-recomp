@@ -32,7 +32,28 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.12: Das 3D-Bild in höherer Auflösung. Im Spielfenster öffnet F10 die Einstellungen:
+Neu in 0.13: Ein großes Bild statt zwei übereinander, wie im Bild, das du geschickt hast.
+  - Der obere Bildschirm ist groß und in echtem 16:9-Breitbild: Die Kamera des Spiels zeigt
+    links und rechts mehr, nichts wird verzerrt. Anzeigen wie Sterne und Münzen bleiben im
+    mittleren 4:3-Bereich, wo das Spiel sie hinlegt. Am Rand können Dinge spät auftauchen, weil
+    das Spiel nur für 4:3 plant, was es zeichnet.
+  - Der Touchscreen (die Karte) bleibt 4:3 und liegt klein unten rechts, etwa 1 cm vom Rand des
+    Fensters. Mit der Maus darauf tippst du wie auf dem Touchscreen.
+  - In Menüs und Minispielen sind die Tasten und das Menü auf dem Touchscreen das Wichtige: Dann
+    ist der Touchscreen groß (4:3 in der Mitte) und der obere Bildschirm klein. Das Programm
+    erkennt die Szene des Spiels (Titel, Hauptmenü, Level, Minispiel ...) an den Klassen des
+    Decomp-Projekts. Die Liste der Szenen mit großem Touchscreen steht als "touch_scenes=" in
+    data\build\game_settings.txt; welche Szenen im Testlauf vorkamen, sagt der Bericht.
+  - Tab (oder den rechten Stick des Gamepads drücken) tauscht die beiden Bilder, bis zur
+    nächsten Szene.
+  - F10 hat neue Zeilen: Anordnung (ein Bild + Karte oder zwei Bilder übereinander wie bisher),
+    Bildformat (16:9 oder 4:3) und die Größe des kleinen Bildes (15 bis 50 % der Fensterhöhe).
+    Pfeile hoch/runter wählen die Zeile, links/rechts ändern. Alles bleibt gespeichert.
+  - Der Testlauf zeichnet das 3D zusätzlich in 4x und 16:9; data\screens\last-hires.png zeigt es.
+  Wenn am Rand etwas fehlt, falsch aussieht oder ein Menü im falschen Bild landet: ein
+  Bildschirmfoto mit F12 und der Name der Szene aus dem Protokoll ("scene: ...") helfen mir.
+
+In 0.12: Das 3D-Bild in höherer Auflösung. Im Spielfenster öffnet F10 die Einstellungen:
 Ein Regler stellt die 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x (2048 x 1536) ein, mit den
 Pfeiltasten links/rechts oder der Maus. "Auto" (Voreinstellung) nimmt die Stufe, die zur Größe des
 Fensters passt, im Vollbild also mehr. Die Wahl bleibt gespeichert ("resolution=" in
@@ -85,15 +106,18 @@ Tastatur (nach Lage der Tasten):
   Q / E               L / R
   Enter               Start
   Rücktaste           Select
-  F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x); Pfeile links/rechts oder Maus,
-                      F10, Enter oder Esc schließt (die Wahl bleibt gespeichert)
+  Tab                 großes und kleines Bild tauschen (bis zur nächsten Szene)
+  F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung, 16:9 oder 4:3,
+                      Größe des kleinen Bildes. Pfeile hoch/runter: Zeile, links/rechts oder Maus:
+                      ändern. F10, Enter oder Esc schließt (die Wahl bleibt gespeichert)
   F11                 Vollbild an/aus (Esc: Vollbild aus)
   F12                 Zustand des Spiels ins Protokoll schreiben, mit Bildschirmfoto (zur Fehlersuche)
   M                   Ton aus/an (Lautstärke: "volume=" in data\build\game_settings.txt)
-Maus: linke Taste auf dem unteren Bild = Touchscreen.
+Maus: linke Taste auf dem Bild des Touchscreens (klein unten rechts oder groß) = Touchscreen.
 Gamepad (XInput, PlayStation, Switch und andere, die SDL kennt): die vier Tasten rechts nach
   ihrer Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten und Trigger L/R,
-  Start/Back = Start/Select, Steuerkreuz und linker Stick = Steuerkreuz.
+  Start/Back = Start/Select, Steuerkreuz und linker Stick = Steuerkreuz, rechten Stick drücken =
+  Bilder tauschen.
 Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu
 (bitte offen lassen); das Protokoll steht in data\logs\game-window.log.
 

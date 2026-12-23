@@ -69,41 +69,45 @@ struct ClipVertex {
 
 int32_t color9(int c5) { return c5 ? (c5 << 4) | 0xF : 0; }
 
-// Where `in` (inside, distance din >= 0) to `out` (distance dout < 0) crosses a plane.
-ClipVertex intersect(const ClipVertex& in, const ClipVertex& out, int64_t din, int64_t dout, int comp, int sign) {
+// Where `in` (inside, distance din >= 0) to `out` (distance dout < 0) crosses a plane (sign * pos[comp] =
+// w * k with k = knum / kden).
+ClipVertex intersect(const ClipVertex& in, const ClipVertex& out, int64_t din, int64_t dout, int comp, int sign,
+                     int64_t knum, int64_t kden) {
     const int64_t num = din, den = din - dout;
     auto lerp = [&](int32_t a, int32_t b) { return static_cast<int32_t>(a + (int64_t{b} - a) * num / den); };
     ClipVertex r;
     for (int i = 0; i < 4; ++i) r.pos[i] = lerp(in.pos[i], out.pos[i]);
-    r.pos[comp] = sign * r.pos[3];
+    r.pos[comp] = static_cast<int32_t>(sign * (knum == kden ? int64_t{r.pos[3]} : int64_t{r.pos[3]} * knum / kden));
     for (int i = 0; i < 3; ++i) r.color[i] = lerp(in.color[i], out.color[i]);
     r.s = lerp(in.s, out.s);
     r.t = lerp(in.t, out.t);
     return r;
 }
 
-// Keeps the part of the polygon where sign * pos[comp] <= w.
-int clip_plane(const ClipVertex* in, int n, ClipVertex* out, int comp, int sign) {
+// Keeps the part of the polygon where sign * pos[comp] <= w * knum / kden.
+int clip_plane(const ClipVertex* in, int n, ClipVertex* out, int comp, int sign, int64_t knum = 1, int64_t kden = 1) {
     int m = 0;
     for (int i = 0; i < n; ++i) {
         const ClipVertex& a = in[i];
         const ClipVertex& b = in[(i + 1) % n];
-        const int64_t da = int64_t{a.pos[3]} - int64_t{sign} * a.pos[comp];
-        const int64_t db = int64_t{b.pos[3]} - int64_t{sign} * b.pos[comp];
+        const int64_t da = int64_t{a.pos[3]} * knum - int64_t{sign} * a.pos[comp] * kden;
+        const int64_t db = int64_t{b.pos[3]} * knum - int64_t{sign} * b.pos[comp] * kden;
         if (da >= 0) out[m++] = a;
         // Always from the inside vertex, so that an edge two polygons share is cut the same way in both.
-        if (da >= 0 && db < 0) out[m++] = intersect(a, b, da, db, comp, sign);
-        else if (da < 0 && db >= 0) out[m++] = intersect(b, a, db, da, comp, sign);
+        if (da >= 0 && db < 0) out[m++] = intersect(a, b, da, db, comp, sign, knum, kden);
+        else if (da < 0 && db >= 0) out[m++] = intersect(b, a, db, da, comp, sign, knum, kden);
     }
     return m;
 }
 
-// Clips against the view volume (-w <= x, y, z <= w); returns the new vertex count (0: nothing left).
-int clip_polygon(ClipVertex* v, int n) {
+// Clips against the view volume (-w <= x, y, z <= w; for the wide frame -w * k <= x <= w * k with
+// k = xnum / xden); returns the new vertex count (0: nothing left).
+int clip_polygon(ClipVertex* v, int n, int64_t xnum = 1, int64_t xden = 1) {
     ClipVertex tmp[12];
     for (int comp = 2; comp >= 0 && n > 0; --comp) {  // Z, then Y, then X, as the hardware does
-        n = clip_plane(v, n, tmp, comp, 1);
-        n = n ? clip_plane(tmp, n, v, comp, -1) : 0;
+        const int64_t knum = comp == 0 ? xnum : 1, kden = comp == 0 ? xden : 1;
+        n = clip_plane(v, n, tmp, comp, 1, knum, kden);
+        n = n ? clip_plane(tmp, n, v, comp, -1, knum, kden) : 0;
     }
     return n;
 }
@@ -136,6 +140,11 @@ struct Geometry {
     std::vector<Polygon3D> list;
     uint32_t vertex_count = 0;
     bool overflow = false;
+    // Widescreen: the wide list, made since the last swap (complete if widescreen was on all along).
+    std::vector<Polygon3D> wide_list;
+    uint32_t wide_vertex_count = 0;
+    bool wide_complete = false;
+    bool widened = false;  // a polygon of the wide list since the last swap was clipped with the wider view
     bool swap_pending = false;
     uint32_t swap_flags = 0;
     std::deque<std::pair<uint8_t, uint32_t>> queue;  // commands waiting for the swap
@@ -153,6 +162,7 @@ struct Geometry {
 };
 
 Geometry geo;
+bool wide_on = false;  // widescreen (set by the window, on the game's thread like the geometry)
 RenderList render_list;
 std::vector<uint32_t> frame(256 * 192, 0);
 std::array<uint32_t, 64> render_key{};  // the 3D registers the last frame was rendered with
@@ -170,30 +180,35 @@ struct Hires {
     std::atomic<int> wanted{1};  // set by the window
     bool busy = false;           // a job is being drawn
     int job_scale = 0;
+    bool job_wide = false;
     bool job_empty = false;      // the 3D engine is off: a transparent frame
     std::vector<uint32_t> pixels;
     int scale = 0;               // of `pixels` once done (0: nothing there)
+    bool wide = false;           // `pixels` are kWideWidth (not 256) times scale wide
     bool started = false;
 
     void run() {
         for (;;) {
             int s;
-            bool empty;
+            bool empty, w;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 wake.wait(lock, [&] { return busy; });
                 s = job_scale;
+                w = job_wide;
                 empty = job_empty;
             }
             const auto t0 = std::chrono::steady_clock::now();
-            pixels.resize(static_cast<size_t>(256 * s) * 192 * s);
+            pixels.resize(static_cast<size_t>((w ? kWideWidth : 256) * s) * 192 * s);
             if (empty) std::fill(pixels.begin(), pixels.end(), 0u);
-            else render3d(render_input, s, pixels.data());
+            else render3d(render_input, s, pixels.data(), w);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lock(mutex);
             scale = s;
+            wide = w;
             busy = false;
             hires_stats.scale = s;
+            hires_stats.width = w ? kWideWidth : 256;
             ++hires_stats.frames;
             hires_stats.draw_ms += ms;
             hires_stats.max_ms = std::max(hires_stats.max_ms, ms);
@@ -208,7 +223,7 @@ struct Hires {
         hires_stats.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         ++hires_stats.waits;
     }
-    void start(int s, bool empty) {
+    void start(int s, bool w, bool empty) {
         wait();
         std::lock_guard<std::mutex> lock(mutex);
         if (!started) {
@@ -216,6 +231,7 @@ struct Hires {
             std::thread([this] { run(); }).detach();
         }
         job_scale = s;
+        job_wide = w;
         job_empty = empty;
         scale = 0;
         busy = true;
@@ -430,25 +446,10 @@ int facing(const ClipVertex& a, const ClipVertex& b, const ClipVertex& c) {
     return det > 0 ? 1 : det < 0 ? -1 : 0;
 }
 
-void submit_polygon(const ClipVertex* in, int n) {
+// The polygon `v` (n vertices, clipped) on the screen, with the viewport moved right by `shift` pixels.
+// False if it is left out (a 1-dot polygon too far away, W out of range).
+bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly) {
     const uint32_t attr = geo.attr;
-    const int side = facing(in[0], in[1], in[2]);
-    if (side > 0 && !(attr & 0x80)) return;  // front side not drawn
-    if (side < 0 && !(attr & 0x40)) return;  // back side not drawn
-
-    ClipVertex v[12];
-    std::copy(in, in + n, v);
-    if (!(attr & 0x1000))  // beyond the far plane: the whole polygon is left out
-        for (int i = 0; i < n; ++i)
-            if (v[i].pos[2] > v[i].pos[3]) return;
-    n = clip_polygon(v, n);
-    if (n == 0) return;
-    if (geo.list.size() >= 2048 || geo.vertex_count + n > 6144) {
-        geo.overflow = true;
-        return;
-    }
-
-    Polygon3D poly;
     poly.count = n;
     poly.attr = attr;
     poly.texparam = geo.texparam;
@@ -462,11 +463,12 @@ void submit_polygon(const ClipVertex* in, int n) {
         const ClipVertex& c = v[i];
         Vertex3D& o = poly.v[i];
         const int64_t w = c.pos[3] & 0xFFFFFF;  // W is 24 bits from here on
-        if (w <= 0) return;
+        if (w <= 0) return false;
         o.w = static_cast<int32_t>(w);
-        o.x = static_cast<int32_t>((int64_t{c.pos[0]} + w) * geo.vw / (2 * w)) + geo.vx;
+        // The shift inside the division: x may lie left of the viewport (wider view), the sum not.
+        o.x = static_cast<int32_t>(((int64_t{c.pos[0]} + w) * geo.vw + 2 * w * shift) / (2 * w)) + geo.vx;
         o.y = static_cast<int32_t>((w - int64_t{c.pos[1]}) * geo.vh / (2 * w)) + geo.vy;
-        o.xf = static_cast<int32_t>((int64_t{c.pos[0]} + w) * geo.vw * 256 / (2 * w)) + geo.vx * 256;
+        o.xf = static_cast<int32_t>(((int64_t{c.pos[0]} + w) * geo.vw * 256 + 2 * w * shift * 256) / (2 * w)) + geo.vx * 256;
         o.yf = static_cast<int32_t>((w - int64_t{c.pos[1]}) * geo.vh * 256 / (2 * w)) + geo.vy * 256;
         o.z = static_cast<int32_t>(std::clamp<int64_t>((int64_t{c.pos[2]} * 0x4000 / w + 0x3FFF) * 0x200, 0, 0xFFFFFF));
         o.r = c.color[0];
@@ -477,7 +479,52 @@ void submit_polygon(const ClipVertex* in, int n) {
         if (o.x != poly.v[0].x || o.y != poly.v[0].y) same_dot = false;
         if (w <= dot_limit) all_far = false;
     }
-    if (!(attr & 0x2000) && same_dot && all_far) return;  // a 1-dot polygon too far away
+    return (attr & 0x2000) || !same_dot || !all_far;  // not a 1-dot polygon too far away
+}
+
+// Widescreen: whether the view now reaches the wider sides. Only a perspective projection (W from the
+// position: the clip matrix's W column is not (0, 0, 0, 1)) over the whole screen width; a 2D-like
+// orthographic one, or a viewport over part of the screen, stays as it is (moved to the middle).
+bool view_widens() {
+    if (geo.vx != 0 || geo.vw != 256) return false;
+    update_clip();
+    const Mat& m = geo.clip;
+    return m[3] != 0 || m[7] != 0 || m[11] != 0;
+}
+
+void submit_polygon(const ClipVertex* in, int n) {
+    const uint32_t attr = geo.attr;
+    const int side = facing(in[0], in[1], in[2]);
+    if (side > 0 && !(attr & 0x80)) return;  // front side not drawn
+    if (side < 0 && !(attr & 0x40)) return;  // back side not drawn
+
+    if (!(attr & 0x1000))  // beyond the far plane: the whole polygon is left out
+        for (int i = 0; i < n; ++i)
+            if (in[i].pos[2] > in[i].pos[3]) return;
+
+    if (wide_on) {  // the wide frame: the same, the sides further out
+        ClipVertex v[12];
+        std::copy(in, in + n, v);
+        const bool widen = view_widens();
+        geo.widened = geo.widened || widen;
+        const int m = widen ? clip_polygon(v, n, geo.vw + 2 * kWideMargin, geo.vw) : clip_polygon(v, n);
+        Polygon3D poly;  // in the wide frame the DS's screen starts kWideMargin pixels from the left
+        if (m > 0 && geo.wide_list.size() < 4096 && geo.wide_vertex_count + m <= 12288 && make_polygon(v, m, kWideMargin, poly)) {
+            geo.wide_vertex_count += static_cast<uint32_t>(m);
+            geo.wide_list.push_back(poly);
+        }
+    }
+
+    ClipVertex v[12];
+    std::copy(in, in + n, v);
+    n = clip_polygon(v, n);
+    if (n == 0) return;
+    if (geo.list.size() >= 2048 || geo.vertex_count + n > 6144) {
+        geo.overflow = true;
+        return;
+    }
+    Polygon3D poly;
+    if (!make_polygon(v, n, 0, poly)) return;
     geo.vertex_count += static_cast<uint32_t>(n);
     geo.list.push_back(poly);
 }
@@ -554,10 +601,12 @@ void box_test(const uint32_t* p) {
     }
     // The six faces (corner index bits: 1 = x1, 2 = y1, 4 = z1); inside if any part of one survives clipping.
     static constexpr int kFaces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 3, 7, 6}};
+    // Widescreen: inside if in the wider view, so that the game draws what only the sides show.
+    const bool widen = wide_on && view_widens();
     geo.box_result = false;
     for (const auto& f : kFaces) {
         ClipVertex face[12] = {corner[f[0]], corner[f[1]], corner[f[2]], corner[f[3]]};
-        if (clip_polygon(face, 4) > 0) {
+        if ((widen ? clip_polygon(face, 4, geo.vw + 2 * kWideMargin, geo.vw) : clip_polygon(face, 4)) > 0) {
             geo.box_result = true;
             return;
         }
@@ -736,6 +785,7 @@ void gpu3d_reset() {
     hires.wait();
     hires.scale = 0;
     render_input_valid = false;
+    render_input.has_wide = false;
     std::lock_guard<std::mutex> lock(hires.mutex);
     hires_stats = HiresStats{};
 }
@@ -840,6 +890,27 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
         if (!(geo.swap_flags & 1))
             std::stable_sort(render_list.polygons.begin() + static_cast<long>(opaque), render_list.polygons.end(), by_y);
         render_list.wbuffer = geo.swap_flags & 2;
+        // The wide list in the same order (only if widescreen was on since the last swap).
+        render_list.wide.clear();
+        render_list.has_wide = geo.wide_complete && wide_on;
+        if (render_list.has_wide) {
+            for (const Polygon3D& p : geo.wide_list)
+                if (!p.translucent) render_list.wide.push_back(p);
+            const size_t wide_opaque = render_list.wide.size();
+            for (const Polygon3D& p : geo.wide_list)
+                if (p.translucent) render_list.wide.push_back(p);
+            std::stable_sort(render_list.wide.begin(), render_list.wide.begin() + static_cast<long>(wide_opaque), by_y);
+            if (!(geo.swap_flags & 1))
+                std::stable_sort(render_list.wide.begin() + static_cast<long>(wide_opaque), render_list.wide.end(), by_y);
+        }
+        if (render_list.has_wide) {
+            ++gpu3d_stats.wide_lists;
+            if (geo.widened) ++gpu3d_stats.widened_lists;
+        }
+        geo.widened = false;
+        geo.wide_list.clear();
+        geo.wide_vertex_count = 0;
+        geo.wide_complete = wide_on;
         gpu3d_stats.polygons = static_cast<uint32_t>(geo.list.size());
         gpu3d_stats.vertices = geo.vertex_count;
         gpu3d_stats.overflow = gpu3d_stats.overflow || geo.overflow;
@@ -853,8 +924,10 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
 
     // The rendering engine draws the list for the next frame (again each frame, as the hardware does;
     // skipped here when nothing it depends on changed). The high-resolution frame is started after it.
-    const auto key = current_render_key();
+    auto key = current_render_key();
+    key[63] = wide_on;
     const int wanted = hires.wanted.load();
+    const bool active = wanted > 1 || wide_on;
     if (render_dirty || key != render_key) {
         render_dirty = false;
         render_key = key;
@@ -866,12 +939,14 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
             ++gpu3d_stats.frames_rendered;
         } else {
             std::fill(frame.begin(), frame.end(), 0u);
+            render_input.has_wide = wide_on;  // a transparent frame of either width
         }
-        if (wanted > 1) hires.start(wanted, !render_input_valid);
+        if (active) hires.start(wanted, wide_on && render_input.has_wide, !render_input_valid);
         else hires.scale = 0;  // what it has is of an older frame now
-    } else if (wanted > 1) {
+    } else if (active) {
         hires.wait();
-        if (hires.scale != wanted) hires.start(wanted, !render_input_valid);  // turned on or changed
+        const bool wide = wide_on && render_input.has_wide;
+        if (hires.scale != wanted || hires.wide != wide) hires.start(wanted, wide, !render_input_valid);  // turned on or changed
     }
 
     while (!geo.swap_pending && !geo.queue.empty()) {
@@ -894,9 +969,17 @@ HiresStats gpu3d_hires_stats() {
     return hires_stats;
 }
 
-const uint32_t* gpu3d_hires_frame(int& scale) {
+void gpu3d_set_wide(bool on) {
+    if (on != wide_on) geo.wide_complete = false;  // the list being made now lacks what came before
+    wide_on = on;
+}
+bool gpu3d_wide() { return wide_on; }
+bool gpu3d_hires_active() { return hires.wanted.load() > 1 || wide_on; }
+
+const uint32_t* gpu3d_hires_frame(int& scale, int& width) {
     hires.wait();
-    scale = hires.wanted.load() > 1 ? hires.scale : 0;
+    scale = gpu3d_hires_active() ? hires.scale : 0;
+    width = hires.wide ? kWideWidth : 256;
     return scale ? hires.pixels.data() : nullptr;
 }
 

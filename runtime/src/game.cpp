@@ -17,6 +17,7 @@
 #include "io.hpp"
 #include "rom_files.hpp"
 #include "log.hpp"
+#include "scene.hpp"
 #include "memory.hpp"
 #include "png.hpp"
 #include "pxi.hpp"
@@ -326,9 +327,10 @@ void on_poll(recomp::Cpu& cpu) {
     if (run->hires_pending && host_seconds() >= run->options.resolution_at) {
         run->hires_pending = false;
         gpu3d_set_hires_scale(run->options.frontend.resolution);
+        if (run->options.wide) gpu3d_set_wide(true);
         log("3D: from frame " + std::to_string(display.frames) + " on also drawn at " +
-            std::to_string(run->options.frontend.resolution) + "x on " + std::to_string(worker_threads()) +
-            " threads (last-hires.png at the end)");
+            std::to_string(run->options.frontend.resolution) + "x" + (run->options.wide ? " and 16:9" : "") + " on " +
+            std::to_string(worker_threads()) + " threads (last-hires.png at the end)");
     }
     if (run->time_up.load(std::memory_order_relaxed))
         stop("time limit reached (" + std::to_string(static_cast<int>(run->options.seconds)) + " s)");
@@ -459,7 +461,8 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     // High resolution: the window sets it as it opens (Auto or the setting) and with F10; without one, as the
     // options say, from resolution_at on.
     gpu3d_set_hires_scale(1);
-    state.hires_pending = !options.window && options.frontend.resolution > 1;
+    gpu3d_set_wide(false);
+    state.hires_pending = !options.window && (options.frontend.resolution > 1 || options.wide);
     if (options.window && !frontend_open(options.frontend)) {
         log("cannot start: no window (see above)");
         run = nullptr;
@@ -515,12 +518,13 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     log("end: " + end);
     if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
         log("could not write " + (options.screenshot_dir / "last.png").string());
-    if (!options.screenshot_dir.empty() && hires_screen.scale > 1) {
+    if (!options.screenshot_dir.empty() && hires_screen.scale > 0 && (hires_screen.scale > 1 || hires_screen.width > kScreenWidth)) {
         const std::filesystem::path p = options.screenshot_dir / "last-hires.png";
-        if (!write_png(p, hires_screen.pixels.data(), kScreenWidth * hires_screen.scale, kScreenHeight * hires_screen.scale))
+        if (!write_png(p, hires_screen.pixels.data(), hires_screen.width * hires_screen.scale, kScreenHeight * hires_screen.scale))
             log("could not write " + p.string());
     }
     gpu3d_set_hires_scale(1);
+    gpu3d_set_wide(false);
     run = nullptr;
     return result;
 }
@@ -559,6 +563,18 @@ std::string game_report(recomp::Cpu& cpu) {
                       worker_threads(), static_cast<unsigned long long>(hs.waits),
                       display.frames ? hs.wait_ms / static_cast<double>(display.frames) : 0.0);
         s += buf;
+    }
+    if (gpu3d_stats.wide_lists) {
+        std::snprintf(buf, sizeof buf, "3D widescreen: %llu lists made 16:9, %llu of them with the view widened at the sides\n",
+                      static_cast<unsigned long long>(gpu3d_stats.wide_lists), static_cast<unsigned long long>(gpu3d_stats.widened_lists));
+        s += buf;
+    }
+    if (scene_changes()) {
+        s += "scenes: " + std::to_string(scene_changes()) + " changes;";
+        const std::vector<Scene>& h = scene_history();
+        for (size_t i = h.size() > 30 ? h.size() - 30 : 0; i < h.size(); ++i)
+            s += " " + h[i].name + "@" + std::to_string(h[i].frame) + (scene_wants_touch(h[i].name) ? "(touch)" : "");
+        s += "\n";
     }
     s += rom_files_summary();
     if (previous_screens.frame > 0)
