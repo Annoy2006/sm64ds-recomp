@@ -108,6 +108,10 @@ def expect_text(out, *needles):
 
 
 def main():
+    # The launcher's own file helpers (place_copy for SDL3.dll).
+    files_test = difftest.BUILD / "files_test"
+    if subprocess.run([str(files_test), str(WORK / "files")]).returncode != 0:
+        sys.exit("files_test failed")
     dsd = ROOT / "tools/bin/dsd"
     if not dsd.exists():
         sys.exit("tools/bin/dsd missing: run python3 tools/fetch_dsd.py")

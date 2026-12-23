@@ -32,7 +32,12 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.13: Ein großes Bild statt zwei übereinander, wie im Bild, das du geschickt hast.
+Neu in 0.13.1: 0.13 brach beim Bauen ab ("SDL3.dll ließ sich nicht neben das Spiel kopieren: File
+exists"), wenn neben dem Spiel schon eine SDL3.dll lag, z. B. aus einem übernommenen data-Ordner. Die
+Kopierfunktion der C++-Bibliothek unter Windows hielt die beiden Dateien für dieselbe. Das Programm
+kopiert die Datei jetzt selbst: Sind die Bytes gleich, bleibt sie, sonst wird sie ersetzt.
+
+In 0.13: Ein großes Bild statt zwei übereinander, wie im Bild, das du geschickt hast.
   - Der obere Bildschirm ist groß und in echtem 16:9-Breitbild: Die Kamera des Spiels zeigt
     links und rechts mehr, nichts wird verzerrt. Anzeigen wie Sterne und Münzen bleiben im
     mittleren 4:3-Bereich, wo das Spiel sie hinlegt. Am Rand können Dinge spät auftauchen, weil

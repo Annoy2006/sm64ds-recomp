@@ -19,6 +19,7 @@ SDL3-devel-*-mingw.zip), with the window.
 """
 
 import os
+import pathlib
 import shutil
 import struct
 import subprocess
@@ -198,8 +199,23 @@ def main():
             sys.exit("no Windows game program built")
         if mingw_sdl3 and (b"SDL3.dll" not in exe.read_bytes() or not (data / "build/SDL3.dll").exists()):
             sys.exit("the Windows game does not use SDL3.dll, or SDL3.dll was not copied next to it")
+        if mingw_sdl3:
+            # A data folder taken over from an older version: another SDL3.dll next to the game, newer than the
+            # kit's. It is replaced (0.13 stopped here with "File exists"), and a second run leaves it alone.
+            dll = data / "build/SDL3.dll"
+            dll.write_bytes(b"MZ an SDL3.dll from another version")
+            later = pathlib.Path(mingw_sdl3, "bin/SDL3.dll").stat().st_mtime + 86400
+            os.utime(dll, (later, later))
+            for state in ("replaced", "kept"):
+                code, out = launcher(kit, *common, "--data", data, "--cxx", mingw, "--game-seconds", "0", *extra)
+                if code != 0:
+                    print(out)
+                    sys.exit(f"Windows cross build with an older SDL3.dll exited with {code}")
+                if dll.read_bytes() != pathlib.Path(mingw_sdl3, "bin/SDL3.dll").read_bytes() or \
+                        pathlib.Path(str(dll) + ".new").exists():
+                    sys.exit(f"SDL3.dll next to the game was not {state} as it should be")
         print(f"launcher build: Windows cross build ok ({exe.stat().st_size // 1024} KiB"
-              f"{', with the window (SDL3)' if mingw_sdl3 else ', without SDL3'})")
+              f"{', with the window (SDL3), an older SDL3.dll replaced' if mingw_sdl3 else ', without SDL3'})")
     else:
         print("launcher build: Windows cross build skipped (MINGW_CXX not set)")
 

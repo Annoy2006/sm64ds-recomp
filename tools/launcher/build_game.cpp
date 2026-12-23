@@ -1,4 +1,5 @@
 #include "build_game.hpp"
+#include "files.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -306,9 +307,14 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     // The window needs SDL3.dll next to the game (Windows looks there first).
     const fs::path sdl_dll = sdl_dir / "bin" / "SDL3.dll";
     if (sdl && tc.windows && fs::exists(sdl_dll)) {
-        std::error_code ec;
-        fs::copy_file(sdl_dll, build_dir / "SDL3.dll", fs::copy_options::update_existing, ec);
-        if (ec) throw Failure("SDL3.dll ließ sich nicht neben das Spiel kopieren: " + ec.message());
+        Placed placed;
+        try {
+            placed = place_copy(sdl_dll, build_dir / "SDL3.dll");
+        } catch (const std::exception& e) {
+            throw Failure(std::string("SDL3.dll ließ sich nicht neben das Spiel kopieren: ") + e.what());
+        }
+        if (placed == Placed::KeptOld)
+            say("Hinweis: SDL3.dll neben dem Spiel ließ sich nicht ersetzen (läuft das Spiel noch?); die vorhandene bleibt.");
     }
     const fs::path link_key_file = build_dir / "link.key";
     if (todo.empty() && fs::exists(result.exe) && read_text(link_key_file) == lkey) {
