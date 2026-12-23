@@ -6,8 +6,13 @@
 #include "gpu3d.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <mutex>
+#include <thread>
 
 #include "hw.hpp"
 #include "io.hpp"
@@ -19,6 +24,8 @@ namespace ds {
 Gpu3dStats gpu3d_stats;
 
 namespace {
+
+HiresStats hires_stats;  // under Hires::mutex
 
 // Matrices are row-major with 12 fractional bits; vectors are rows (v' = v * M).
 using Mat = std::array<int32_t, 16>;
@@ -150,6 +157,72 @@ RenderList render_list;
 std::vector<uint32_t> frame(256 * 192, 0);
 std::array<uint32_t, 64> render_key{};  // the 3D registers the last frame was rendered with
 bool render_dirty = true;
+
+// The input of the last frame rendered (shared with the high-resolution thread while it draws).
+RenderInput render_input;
+bool render_input_valid = false;  // false: the 3D engine was off, nothing to draw
+
+// The high-resolution frames: one thread that draws the job it is given (with the worker threads) while
+// the game runs on. Only the game's thread starts jobs and reads the result, after waiting for it.
+struct Hires {
+    std::mutex mutex;
+    std::condition_variable wake, done;
+    std::atomic<int> wanted{1};  // set by the window
+    bool busy = false;           // a job is being drawn
+    int job_scale = 0;
+    bool job_empty = false;      // the 3D engine is off: a transparent frame
+    std::vector<uint32_t> pixels;
+    int scale = 0;               // of `pixels` once done (0: nothing there)
+    bool started = false;
+
+    void run() {
+        for (;;) {
+            int s;
+            bool empty;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                wake.wait(lock, [&] { return busy; });
+                s = job_scale;
+                empty = job_empty;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            pixels.resize(static_cast<size_t>(256 * s) * 192 * s);
+            if (empty) std::fill(pixels.begin(), pixels.end(), 0u);
+            else render3d(render_input, s, pixels.data());
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::lock_guard<std::mutex> lock(mutex);
+            scale = s;
+            busy = false;
+            hires_stats.scale = s;
+            ++hires_stats.frames;
+            hires_stats.draw_ms += ms;
+            hires_stats.max_ms = std::max(hires_stats.max_ms, ms);
+            done.notify_all();
+        }
+    }
+    void wait() {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!busy) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        done.wait(lock, [&] { return !busy; });
+        hires_stats.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        ++hires_stats.waits;
+    }
+    void start(int s, bool empty) {
+        wait();
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!started) {
+            started = true;
+            std::thread([this] { run(); }).detach();
+        }
+        job_scale = s;
+        job_empty = empty;
+        scale = 0;
+        busy = true;
+        wake.notify_all();
+    }
+};
+Hires& hires = *new Hires;  // never destroyed: its thread waits on it until the program ends
 
 // ---- Matrices ----------------------------------------------------------------------------------------
 
@@ -393,6 +466,8 @@ void submit_polygon(const ClipVertex* in, int n) {
         o.w = static_cast<int32_t>(w);
         o.x = static_cast<int32_t>((int64_t{c.pos[0]} + w) * geo.vw / (2 * w)) + geo.vx;
         o.y = static_cast<int32_t>((w - int64_t{c.pos[1]}) * geo.vh / (2 * w)) + geo.vy;
+        o.xf = static_cast<int32_t>((int64_t{c.pos[0]} + w) * geo.vw * 256 / (2 * w)) + geo.vx * 256;
+        o.yf = static_cast<int32_t>((w - int64_t{c.pos[1]}) * geo.vh * 256 / (2 * w)) + geo.vy * 256;
         o.z = static_cast<int32_t>(std::clamp<int64_t>((int64_t{c.pos[2]} * 0x4000 / w + 0x3FFF) * 0x200, 0, 0xFFFFFF));
         o.r = c.color[0];
         o.g = c.color[1];
@@ -658,6 +733,11 @@ void gpu3d_reset() {
     render_key = {};
     render_dirty = true;
     gpu3d_stats = Gpu3dStats{};
+    hires.wait();
+    hires.scale = 0;
+    render_input_valid = false;
+    std::lock_guard<std::mutex> lock(hires.mutex);
+    hires_stats = HiresStats{};
 }
 
 void gpu3d_write_fifo(recomp::Cpu&, uint32_t value) {
@@ -772,17 +852,26 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
     }
 
     // The rendering engine draws the list for the next frame (again each frame, as the hardware does;
-    // skipped here when nothing it depends on changed).
+    // skipped here when nothing it depends on changed). The high-resolution frame is started after it.
     const auto key = current_render_key();
+    const int wanted = hires.wanted.load();
     if (render_dirty || key != render_key) {
         render_dirty = false;
         render_key = key;
-        if (io::reg32(0x304) & 4) {
-            render3d(render_list, frame.data());
+        hires.wait();  // it reads render_input
+        render_input_valid = io::reg32(0x304) & 4;
+        if (render_input_valid) {
+            render3d_input(render_list, render_input);
+            render3d(render_input, 1, frame.data());
             ++gpu3d_stats.frames_rendered;
         } else {
             std::fill(frame.begin(), frame.end(), 0u);
         }
+        if (wanted > 1) hires.start(wanted, !render_input_valid);
+        else hires.scale = 0;  // what it has is of an older frame now
+    } else if (wanted > 1) {
+        hires.wait();
+        if (hires.scale != wanted) hires.start(wanted, !render_input_valid);  // turned on or changed
     }
 
     while (!geo.swap_pending && !geo.queue.empty()) {
@@ -794,5 +883,21 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
 }
 
 const uint32_t* gpu3d_line(int y) { return &frame[static_cast<size_t>(std::clamp(y, 0, 191)) * 256]; }
+
+const RenderList& gpu3d_render_list() { return render_list; }
+
+void gpu3d_set_hires_scale(int scale) { hires.wanted = std::clamp(scale, 1, kMaxRenderScale); }
+int gpu3d_hires_scale() { return hires.wanted.load(); }
+
+HiresStats gpu3d_hires_stats() {
+    std::lock_guard<std::mutex> lock(hires.mutex);
+    return hires_stats;
+}
+
+const uint32_t* gpu3d_hires_frame(int& scale) {
+    hires.wait();
+    scale = hires.wanted.load() > 1 ? hires.scale : 0;
+    return scale ? hires.pixels.data() : nullptr;
+}
 
 }  // namespace ds

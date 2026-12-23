@@ -7,6 +7,8 @@
 //   later commands wait in the FIFO.
 // - The rendering engine (render3d.cpp) draws the list into a 256x192 frame with depth buffer,
 //   textures, translucency, shadows, fog and edge marking. The 2D engine A shows it as BG0.
+//   For the window it can also draw the same list at a multiple of that size (the resolution setting);
+//   the game only ever sees the 256x192 frame.
 //
 // Commands take no time here: the FIFO is empty except while a swap waits for VBlank.
 #pragma once
@@ -24,6 +26,7 @@ namespace ds {
 // A vertex after clipping and the viewport transform.
 struct Vertex3D {
     int32_t x = 0, y = 0;         // screen position in pixels (x 0-256, y 0-192)
+    int32_t xf = 0, yf = 0;       // the same in 1/256 pixel (x == xf >> 8), for drawing at a higher resolution
     int32_t z = 0;                // depth for the Z-buffer, 0-0xFFFFFF
     int32_t w = 1;                // clip-space W (1-0xFFFFFF), for perspective and the W-buffer
     int32_t r = 0, g = 0, b = 0;  // color, 9 bits per channel (5-bit color c as c ? c * 16 + 15 : 0)
@@ -44,6 +47,26 @@ struct RenderList {
     std::vector<Polygon3D> polygons;  // in drawing order: opaque ones first
     bool wbuffer = false;
 };
+
+// Everything the rendering engine reads, taken at one moment: the list, the 3D registers and the
+// texture memory. A frame can then be drawn while the game goes on.
+struct RenderInput {
+    std::vector<Polygon3D> polygons;
+    bool wbuffer = false;
+    uint32_t disp3dcnt = 0, clear_color = 0, fog_color = 0;
+    uint16_t clear_depth = 0, clear_offset = 0, alpha_ref = 0, fog_offset = 0;
+    std::array<uint16_t, 8> edge_colors{};
+    std::array<uint8_t, 32> fog_table{};
+    std::array<uint16_t, 32> toon{};
+    std::vector<uint8_t> texture, palette;  // the texture image and texture palette VRAM as mapped now
+};
+// The input for `list` from the registers and VRAM as they are now.
+void render3d_input(const RenderList& list, RenderInput& in);
+// Draws the frame `scale` (1-8) times as large in each direction: (256 * scale) x (192 * scale) pixels
+// into `out`, bits 0-5 red, 8-13 green, 16-21 blue, 24-28 alpha, 0 where nothing was drawn. Scale 1 is
+// the DS's own frame. Uses the worker threads (workers.hpp); one call at a time per scale class (1, >1).
+void render3d(const RenderInput& in, int scale, uint32_t* out);
+constexpr int kMaxRenderScale = 8;
 
 struct Gpu3dStats {
     uint64_t commands = 0, swaps = 0, frames_rendered = 0;
@@ -71,6 +94,28 @@ const uint32_t* gpu3d_line(int y);
 
 // The renderer (render3d.cpp): draws `list` with the 3D registers as they are now (DISP3DCNT, clear
 // color and depth, fog, edge and toon tables) into `out` (256x192, format of gpu3d_line).
-void render3d(const RenderList& list, uint32_t* out);
+void render3d(const RenderList& list, uint32_t* out);  // render3d_input, then render3d at scale 1
+
+// The list the renderer draws now (from the last SWAP_BUFFERS), for tests.
+const RenderList& gpu3d_render_list();
+
+// High resolution for the window: each frame is also drawn `scale` (1-8) times as large, by a thread of
+// its own while the game goes on with the next frame (1: off). The game still sees only gpu3d_line.
+void gpu3d_set_hires_scale(int scale);
+int gpu3d_hires_scale();
+// The large frame that belongs to what gpu3d_line shows now: (256 * scale) x (192 * scale) pixels in the
+// format of gpu3d_line, waited for if it is still being drawn. nullptr (and scale 0) if there is none:
+// high resolution off, or not drawn yet since it was turned on or changed.
+const uint32_t* gpu3d_hires_frame(int& scale);
+
+struct HiresStats {
+    int scale = 0;         // of the last frame drawn
+    uint64_t frames = 0;   // drawn at a higher resolution
+    double draw_ms = 0;    // time spent drawing them, in all
+    double max_ms = 0;     // the longest one
+    double wait_ms = 0;    // time the game waited for one to be finished, in all
+    uint64_t waits = 0;    // times it had to wait
+};
+HiresStats gpu3d_hires_stats();
 
 }  // namespace ds

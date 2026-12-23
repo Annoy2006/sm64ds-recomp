@@ -2,6 +2,9 @@
 // opened on SDL's offscreen video driver, fed events as a user would make them, its picture read back.
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <thread>
 
 #include "arm7.hpp"
@@ -9,6 +12,7 @@
 #include "frontend.hpp"
 #include "game.hpp"
 #include "gpu2d.hpp"
+#include "gpu3d.hpp"
 #include "hw.hpp"
 #include "test.hpp"
 
@@ -66,6 +70,31 @@ TEST(input_mapping) {
     ds::apply_input({});
     CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
     CHECK(!ds::arm7_input.touching);
+}
+
+
+TEST(resolution_setting) {
+    CHECK_EQ(ds::parse_resolution("auto"), 0);
+    CHECK_EQ(ds::parse_resolution(" Auto "), 0);
+    CHECK_EQ(ds::parse_resolution("1"), 1);
+    CHECK_EQ(ds::parse_resolution("4x"), 4);
+    CHECK_EQ(ds::parse_resolution("8"), 8);
+    for (const char* bad : {"", "0", "9", "12", "x", "fast"}) CHECK_EQ(ds::parse_resolution(bad), -1);
+    // The line is replaced where it is (Windows line ends kept), or added with its comment.
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_settings_test.txt";
+    std::ofstream(file, std::ios::binary) << "# head\r\nscale=0\r\nresolution=2\r\nvolume=100\r\n";
+    CHECK(ds::save_setting(file, "resolution", "auto"));
+    auto read = [&] {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    CHECK(read() == "# head\r\nscale=0\r\nresolution=auto\r\nvolume=100\r\n");
+    std::ofstream(file, std::ios::binary) << "scale=0\nvolume=50\n";
+    CHECK(ds::save_setting(file, "resolution", "6", "comment"));
+    CHECK(read() == "scale=0\nvolume=50\n# comment\nresolution=6\n");
+    std::filesystem::remove(file);
 }
 
 #ifdef RECOMP_HAVE_SDL3
@@ -212,6 +241,94 @@ TEST(window_offscreen) {
     SDL_PushEvent(&e);
     CHECK(!update());
     ds::frontend_close();
+    ds::apply_input({});
+}
+
+
+// The settings panel: F10 opens it over the upper screen, the arrow keys and the mouse on the slider
+// change the 3D resolution (the game gets no arrow keys meanwhile), closing it saves the setting; Auto
+// follows the window's size. The large picture of engine A is shown in its screen.
+TEST(window_resolution_panel) {
+    fresh();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_panel_test.txt";
+    std::ofstream(file, std::ios::binary) << "scale=2\nresolution=auto\n";
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 0;
+    options.settings_file = file;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    CHECK_EQ(ds::gpu3d_hires_scale(), 2);  // Auto in a window of twice the size
+    float x0 = 0, x1 = 0, y = 0;
+    int resolution = -1;
+    CHECK(!ds::frontend_slider(x0, x1, y, resolution));
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    CHECK(update());
+    CHECK(ds::frontend_slider(x0, x1, y, resolution));
+    CHECK_EQ(resolution, 0);
+    push_key(SDL_SCANCODE_RIGHT, true);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // not the D-pad
+    push_key(SDL_SCANCODE_RIGHT, false);
+    push_key(SDL_SCANCODE_RIGHT, true);
+    push_key(SDL_SCANCODE_RIGHT, false);
+    push_key(SDL_SCANCODE_RIGHT, true);
+    push_key(SDL_SCANCODE_RIGHT, false);
+    CHECK(update());
+    CHECK(ds::frontend_slider(x0, x1, y, resolution));
+    CHECK_EQ(resolution, 3);
+    CHECK_EQ(ds::gpu3d_hires_scale(), 3);
+    CHECK(x0 > 0 && x1 > x0 && x1 < 512 && y > 0 && y < 384);
+    // The mouse: pressed on the right end (8x), dragged to the third stop (2x), let go.
+    push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x1, y);
+    CHECK(update());
+    CHECK(ds::frontend_slider(x0, x1, y, resolution));
+    CHECK_EQ(resolution, 8);
+    CHECK_EQ(ds::gpu3d_hires_scale(), 8);
+    push_mouse(SDL_EVENT_MOUSE_MOTION, x0 + (x1 - x0) * 2 / 8 + 1, y + 1);
+    push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, x0 + (x1 - x0) * 2 / 8 + 1, y + 1);
+    CHECK(update());
+    CHECK(ds::frontend_slider(x0, x1, y, resolution));
+    CHECK_EQ(resolution, 2);
+    CHECK(!ds::arm7_input.touching);
+    push_key(SDL_SCANCODE_ESCAPE, true);
+    push_key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(update());
+    CHECK(!ds::frontend_slider(x0, x1, y, resolution));
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        CHECK(ss.str() == "scale=2\nresolution=2\n");
+    }
+    // Engine A's large picture goes into its screen (here the lower one), the other screen stays.
+    ds::screens.top.fill(0xFFFB0000u);
+    ds::screens.bottom.fill(0xFF0000FBu);
+    ds::screens.frame = 20;
+    ds::hires_screen.scale = 2;
+    ds::hires_screen.top = false;
+    ds::hires_screen.frame = 20;
+    ds::hires_screen.pixels.assign(512 * 384, 0xFF00FB00u);
+    ds::hires_screen.pixels[5 * 512 + 7] = 0xFFFFFFFFu;  // one pixel of the large picture
+    CHECK(update());
+    int w = 0, h = 0;
+    const std::vector<uint32_t> px = ds::frontend_capture(w, h);
+    CHECK_EQ(w, 512);
+    CHECK_EQ(h, 768);
+    if (w == 512 && h == 768) {
+        CHECK_EQ(px[10 * 512 + 500], 0xFFFB0000u);         // upper screen: the DS picture
+        CHECK_EQ(px[(384 + 100) * 512 + 300], 0xFF00FB00u);  // lower screen: the large one
+        CHECK_EQ(px[(384 + 5) * 512 + 7], 0xFFFFFFFFu);      // at its own pixels
+        CHECK_EQ(px[(384 + 5) * 512 + 8], 0xFF00FB00u);
+    }
+    ds::hires_screen.scale = 0;
+    ds::frontend_close();
+    CHECK_EQ(ds::gpu3d_hires_scale(), 1);
+    std::filesystem::remove(file);
     ds::apply_input({});
 }
 

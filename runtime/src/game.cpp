@@ -13,6 +13,7 @@
 #include "arm7.hpp"
 #include "card.hpp"
 #include "gpu3d.hpp"
+#include "workers.hpp"
 #include "io.hpp"
 #include "rom_files.hpp"
 #include "log.hpp"
@@ -42,6 +43,7 @@ struct Run {
     size_t script_started = 0;  // scripted inputs logged as started
     int script_active = -1;     // the inputs held now, as a key (-1: none applied yet)
     uint64_t pair_shot = 0;     // the frame after a screenshot, taken too (--shot-pairs; 0: none due)
+    bool hires_pending = false;  // without a window: high resolution starts at options.resolution_at
     // Hang detection: the last frame the screens changed or the 3D engine got a new frame.
     uint64_t progress_frame = 0, hashed_frame = ~0ull, screen_hash = 0, swaps_seen = 0;
     uint64_t stall_since = 0;
@@ -321,6 +323,13 @@ void on_poll(recomp::Cpu& cpu) {
             threads_text(cpu) + display_text());
     }
     if (!run->options.window && !run->options.input_script.empty()) scripted_input();
+    if (run->hires_pending && host_seconds() >= run->options.resolution_at) {
+        run->hires_pending = false;
+        gpu3d_set_hires_scale(run->options.frontend.resolution);
+        log("3D: from frame " + std::to_string(display.frames) + " on also drawn at " +
+            std::to_string(run->options.frontend.resolution) + "x on " + std::to_string(worker_threads()) +
+            " threads (last-hires.png at the end)");
+    }
     if (run->time_up.load(std::memory_order_relaxed))
         stop("time limit reached (" + std::to_string(static_cast<int>(run->options.seconds)) + " s)");
     if (run->options.max_frames && display.frames >= run->options.max_frames)
@@ -447,6 +456,10 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
         return kGameSetup;
     }
 
+    // High resolution: the window sets it as it opens (Auto or the setting) and with F10; without one, as the
+    // options say, from resolution_at on.
+    gpu3d_set_hires_scale(1);
+    state.hires_pending = !options.window && options.frontend.resolution > 1;
     if (options.window && !frontend_open(options.frontend)) {
         log("cannot start: no window (see above)");
         run = nullptr;
@@ -502,6 +515,12 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     log("end: " + end);
     if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
         log("could not write " + (options.screenshot_dir / "last.png").string());
+    if (!options.screenshot_dir.empty() && hires_screen.scale > 1) {
+        const std::filesystem::path p = options.screenshot_dir / "last-hires.png";
+        if (!write_png(p, hires_screen.pixels.data(), kScreenWidth * hires_screen.scale, kScreenHeight * hires_screen.scale))
+            log("could not write " + p.string());
+    }
+    gpu3d_set_hires_scale(1);
     run = nullptr;
     return result;
 }
@@ -531,6 +550,16 @@ std::string game_report(recomp::Cpu& cpu) {
                   static_cast<unsigned long long>(gpu3d_stats.frames_rendered), gpu3d_stats.polygons, gpu3d_stats.vertices,
                   gpu3d_stats.overflow ? " (polygon or vertex RAM ran full)" : "");
     s += buf;
+    const HiresStats hs = gpu3d_hires_stats();
+    if (hs.frames) {
+        std::snprintf(buf, sizeof buf,
+                      "3D high resolution: %dx, %llu frames drawn, %.1f ms each on average (longest %.1f) on %d threads; "
+                      "the game waited for one %llu times, %.2f ms per frame on average\n",
+                      hs.scale, static_cast<unsigned long long>(hs.frames), hs.draw_ms / static_cast<double>(hs.frames), hs.max_ms,
+                      worker_threads(), static_cast<unsigned long long>(hs.waits),
+                      display.frames ? hs.wait_ms / static_cast<double>(display.frames) : 0.0);
+        s += buf;
+    }
     s += rom_files_summary();
     if (previous_screens.frame > 0)
         s += "screens at frame " + std::to_string(previous_screens.frame) + ":\n" + screens_text(previous_screens);

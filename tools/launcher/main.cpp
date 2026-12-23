@@ -33,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.11";
+constexpr const char* kVersion = "0.12";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -348,6 +348,7 @@ struct GameRun {
     std::optional<rc::LearnedEntry> missing;    // a call into code no recompiled function starts at
     std::vector<std::string> missing_context;   // the machine words the game logged with it
     std::vector<fs::path> screenshots;          // both screens every 5 seconds (frame_NNNNN.png) and at the end (last.png)
+    bool hires_whole_run = false;               // the 3D frame was drawn large the whole run, not only at its end
 };
 
 // What the test run does by itself to get past the title screen, each half a second after a screenshot (one
@@ -357,6 +358,8 @@ struct GameRun {
 constexpr const char* kTestInput =
     "330+10=touch:128:136,630+5=A,930+5=START,1230+10=touch:128:96,1530+5=A,1830+10=touch:128:176,2130+5=A,"
     "2430+5=A,2730+5=A,3030+5=A,3330+5=A";
+
+constexpr int kHiresScale = 4, kHiresSeconds = 15;
 
 GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
                    const fs::path& data, const fs::path& logs, const std::string& game_code) {
@@ -374,11 +377,16 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
     const fs::path save = data / "saves" / (game_code + ".sav"), test_save = data / "saves" / "testlauf.sav";
     fs::remove(test_save, ec);
     if (fs::exists(save, ec)) fs::copy_file(save, test_save, ec);
+    // The last seconds of the run also draw the 3D frame at 4x, to show what it costs on this computer.
+    const int seconds = static_cast<int>(opt.game_seconds);
+    const int hires_at = seconds > 2 * kHiresSeconds ? seconds - kHiresSeconds : 0;
     GameRun run;
+    run.hires_whole_run = hires_at == 0;
     run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", test_save,
-                                 "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2",
+                                 "--seconds", std::to_string(seconds), "--status", "2",
                                  "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput,
-                                 "--wav", logs / "testlauf.wav"},
+                                 "--wav", logs / "testlauf.wav", "--resolution", std::to_string(kHiresScale),
+                                 "--resolution-at", std::to_string(hires_at)},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -450,6 +458,38 @@ void report_sound(Report& r, const GameRun& run, const fs::path& logs) {
     }
 }
 
+// The high-resolution 3D frames of the test run, from the report's "3D high resolution:" line.
+void report_hires(Report& r, const GameRun& run, const fs::path& shots) {
+    int scale = 0, threads = 0;
+    unsigned long long frames = 0, waits = 0;
+    double avg = 0, longest = 0, wait = 0;
+    bool found = false;
+    for (const std::string& l : run.lines) {
+        const size_t at = l.find("3D high resolution: ");
+        if (at == std::string::npos) continue;
+        found = std::sscanf(l.c_str() + at,
+                            "3D high resolution: %dx, %llu frames drawn, %lf ms each on average (longest %lf) on %d threads; "
+                            "the game waited for one %llu times, %lf ms per frame on average",
+                            &scale, &frames, &avg, &longest, &threads, &waits, &wait) == 7;
+    }
+    if (!found || frames == 0) return;
+    char buf[240];
+    const std::string when = run.hires_whole_run ? "im ganzen Testlauf" : "in den letzten " + std::to_string(kHiresSeconds) + " s";
+    std::snprintf(buf, sizeof buf, "3D in %dx Auflösung (%d x %d), probeweise %s: im Schnitt %.1f ms pro Bild", scale,
+                  256 * scale, 192 * scale, when.c_str(), avg);
+    r.line(buf);
+    std::snprintf(buf, sizeof buf, "     (längstes %.1f ms) mit %d Threads.", longest, threads);
+    r.line(buf);
+    if (avg < 12)
+        r.line("     Das reicht für 60 Bilder pro Sekunde; im Fenster stellt F10 die Auflösung ein (bis 8x).");
+    else if (avg < 16.7)
+        r.line("     Knapp genug für 60 Bilder pro Sekunde; höher als 4x wird es eng. Im Fenster: F10.");
+    else
+        r.line("     Zu langsam für 60 Bilder pro Sekunde: im Fenster mit F10 eine kleinere Stufe wählen.");
+    std::error_code ec;
+    if (fs::exists(shots / "last-hires.png", ec)) r.line("     Bild davon: " + rc::path_text(shots / "last-hires.png"));
+}
+
 void report_run(Report& r, const GameRun& run, const fs::path& logs) {
     switch (run.code) {
         case 0: {
@@ -487,6 +527,7 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
         r.line("jedem Foto ist dabei, weil manche Spiele 3D abwechselnd auf beide Bildschirme zeichnen.");
     }
     report_sound(r, run, logs);
+    if (!run.screenshots.empty()) report_hires(r, run, run.screenshots[0].parent_path());
     // The whole log if short, otherwise its start and end (the report section is at the end).
     r.line("Protokoll (" + rc::path_text(logs / "game.log") + "):");
     const std::vector<std::string>& lines = run.lines;
@@ -506,18 +547,34 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
         const std::u8string u = fs::absolute(p).u8string();
         return std::string(u.begin(), u.end());
     };
-    std::ofstream f(game_exe.parent_path() / "game_settings.txt", std::ios::binary);
+    const fs::path file = game_exe.parent_path() / "game_settings.txt";
+    // What the player chose stays (in the file or with F10 in the window); the paths are written anew.
+    std::map<std::string, std::string> kept = {{"scale", "0"}, {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"}};
+    {
+        std::istringstream in(read_text(file));
+        for (std::string l; std::getline(in, l);) {
+            if (!l.empty() && l.back() == '\r') l.pop_back();
+            const size_t eq = l.find('=');
+            if (l.empty() || l[0] == '#' || eq == std::string::npos) continue;
+            const auto it = kept.find(l.substr(0, eq));
+            if (it != kept.end() && eq + 1 < l.size()) it->second = l.substr(eq + 1);
+        }
+    }
+    std::ofstream f(file, std::ios::binary);
     f << "# Von SM64DS-Recomp geschrieben: womit SM64DS-Game ohne Argumente startet.\n"
       << "rom=" << utf8(rom) << "\n"
       << "extract=" << utf8(extract) << "\n"
       << "save=" << utf8(data / "saves" / (game_code + ".sav")) << "\n"
       << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
       << "screenshots=" << utf8(data / "screens" / "fenster") << "\n"
-      << "scale=0\n"
-      << "fullscreen=0\n"
+      << "# Fenstergröße beim Start: 1, 2, 3 ... (mal 256 x 384), 0 = passend zum Bildschirm (höchstens 3).\n"
+      << "scale=" << kept["scale"] << "\n"
+      << "fullscreen=" << kept["fullscreen"] << "\n"
       << "# Lautstärke in Prozent (0 = ohne Ton, bis 400); im Spiel schaltet M den Ton aus und an.\n"
-      << "volume=100\n";
-    if (!f) throw Failure("Konnte " + rc::path_text(game_exe.parent_path() / "game_settings.txt") + " nicht schreiben.");
+      << "volume=" << kept["volume"] << "\n"
+      << "# 3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar.\n"
+      << "resolution=" << kept["resolution"] << "\n";
+    if (!f) throw Failure("Konnte " + rc::path_text(file) + " nicht schreiben.");
 #ifdef _WIN32
     if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
         std::ofstream(base / "Spielen.bat", std::ios::binary) << "@echo off\r\n\"%~dp0data\\build\\SM64DS-Game.exe\"\r\n";
@@ -664,12 +721,15 @@ int main(int argc, char** argv) {
                 report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
                 report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem unteren");
                 report.line("        Bild = Touchscreen.");
+                report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x (2048 x 1536), oder");
+                report.line("        Auto (passend zur Fenstergröße). Pfeile links/rechts oder Maus am Regler; bleibt gespeichert.");
                 report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                 report.line("        Fehlersuche, wenn das Spiel hängt.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
                 report.line("        linker Stick oder Steuerkreuz = Steuerkreuz.");
                 report.line("Lautstärke: \"volume=\" in " + rc::path_text(built.exe.parent_path() / "game_settings.txt") +
                             " (Prozent, 0 = ohne Ton).");
+                report.line("Die 3D-Auflösung steht dort als \"resolution=\".");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }
@@ -684,7 +744,8 @@ int main(int argc, char** argv) {
         }
 
         report.title("Wie es weitergeht");
-        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik, Ton und Eingabe im Fenster. Der");
+        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik, Ton und Eingabe im Fenster; das");
+        report.line("3D-Bild auf Wunsch in bis zu 8-facher Auflösung (F10). Der");
         report.line("Testlauf zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens, sein Ton in");
         report.line("data\\logs\\testlauf.wav. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht kannte,");
         report.line("lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");

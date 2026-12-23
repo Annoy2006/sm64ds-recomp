@@ -116,6 +116,7 @@ void unpack(const Say& say, const fs::path& zip, const fs::path& dir, const fs::
 struct Unit {
     fs::path source, object, key_file, log;
     std::string key;
+    std::vector<std::string> extra;  // flags for this file only
 };
 
 // "-I" and a path, without going through a narrow string (Windows paths need not be ASCII).
@@ -232,9 +233,10 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     const std::string common_key = common.hex_digest();
 
     std::vector<Unit> units;
-    auto add = [&](const fs::path& source, const std::string& prefix) {
+    auto add = [&](const fs::path& source, const std::string& prefix, std::vector<std::string> extra) {
         Unit u;
         u.source = source;
+        u.extra = std::move(extra);
         const std::string stem = prefix + "_" + text(source.stem());
         u.object = obj / (stem + ".o");
         u.key_file = obj / (stem + ".key");
@@ -243,11 +245,13 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
         const std::string content = read_text(source);
         h.update(content.data(), content.size());
         h.update(common_key.data(), common_key.size());
+        for (const std::string& f : u.extra) h.update(f.data(), f.size() + 1);
         u.key = h.hex_digest();
         units.push_back(std::move(u));
     };
-    for (const fs::path& f : files_with(src, ".cpp")) add(f, "rt");
-    for (const fs::path& f : files_with(gen_dir, ".cpp")) add(f, "gen");
+    // The runtime (renderers, sound) is small and does the heavy drawing: optimized more than the game's code.
+    for (const fs::path& f : files_with(src, ".cpp")) add(f, "rt", {"-O2"});
+    for (const fs::path& f : files_with(gen_dir, ".cpp")) add(f, "gen", {});
 
     std::vector<Unit*> todo;
     for (Unit& u : units) {
@@ -269,6 +273,7 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
             fs::remove(u.key_file, ec);
             const fs::path tmp = fs::path(u.object).concat(".tmp");
             std::vector<fs::path> args = compile_args;
+            args.insert(args.end(), u.extra.begin(), u.extra.end());
             args.insert(args.end(), {"-c", u.source, "-o", tmp});
             const int code = run_process(tc.cxx, args, u.log);
             std::lock_guard<std::mutex> lock(mutex);

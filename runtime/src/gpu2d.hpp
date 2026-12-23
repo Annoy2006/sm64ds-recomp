@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace ds {
 
@@ -24,6 +25,17 @@ struct Screens {
 };
 extern Screens screens;
 extern Screens previous_screens;  // the frame before (games that alternate 3D between the screens)
+
+// With high resolution on (gpu3d_set_hires_scale): engine A's screen of the last frame with the 3D frame
+// `scale` times as large, (256 * scale) x (192 * scale) pixels; the 2D layers stay at their size. scale 0:
+// none for this frame (high resolution off, or its 3D frame not drawn yet).
+struct HiresScreen {
+    std::vector<uint32_t> pixels;
+    int scale = 0;
+    bool top = true;     // engine A is on the top screen
+    uint64_t frame = 0;  // as Screens::frame
+};
+extern HiresScreen hires_screen;
 
 // Display captures done (DISPCAPCNT), and those that wrote nothing: the bank was not mapped to the CPU.
 struct CaptureStats {
@@ -41,5 +53,9 @@ void gpu2d_affine_written(int engine, int bg);
 
 // An engine's output (before the screen swap), for tests.
 const ScreenBuffer& gpu2d_engine_output(int engine);
+// For tests: keep what high resolution needs also at scale 1, and compose engine A's last frame with a
+// 3D frame of `scale` (at scale 1 with gpu3d_line's frame it must equal gpu2d_engine_output(0)).
+void gpu2d_record_hires(bool always);
+void gpu2d_compose_hires(const uint32_t* frame3d, int scale, std::vector<uint32_t>& out);
 
 }  // namespace ds

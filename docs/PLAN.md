@@ -85,7 +85,9 @@
       ARM7-Ersatz quittierte keine Liste; er erkennt die Nummerierung jetzt an der ersten Liste (0.9).
       Der schwarze obere Bildschirm war das Intro (0.8 zeigt danach das Titelbild auf beiden).
 - [ ] Kantenglättung (Anti-Aliasing), genaue Kantenregeln der Hardware, 1-Punkt-Polygone in der Tiefe.
-- [ ] GPU-Renderer mit höherer Auflösung (Phase 6).
+- [x] Höhere Auflösung: 3D in 1x bis 8x, in Bändern auf allen Kernen und neben dem Spiel; 2D-Mischung je
+      3D-Pixel; Regler im Fenster (F10) mit Auto, gespeichert in `game_settings.txt` (0.12).
+- [ ] GPU-Renderer (nur falls die CPU für 8x nicht reicht).
 - **Meilenstein:** Mario läuft durch das Schloss.
 
 ### 5. ARM7 (HLE)
@@ -96,7 +98,8 @@
 - **Meilenstein:** Das Spiel ist mit Ton durchspielbar.
 
 ### 6. Verbesserungen und Mods
-- [ ] Höhere Auflösung, Widescreen (über die Kamera-Funktionen), 60 FPS.
+- [x] Höhere Auflösung des 3D-Bildes (0.12).
+- [ ] Widescreen (über die Kamera-Funktionen), 60 FPS.
 - [ ] Gamepad mit Analogstick, freie Kamera.
 - [ ] Hooks: Spielfunktionen durch eigene C++-Funktionen ersetzen oder umschließen.
 

@@ -71,6 +71,8 @@ uint16_t view_read16(View v, uint32_t offset);
 // Direct pointer to a view's bytes if exactly one bank backs the slot, else nullptr. Valid up to the end
 // of the slot (1 << slot_shift).
 const uint8_t* view_pointer(View v, uint32_t offset);
+// The whole view as the hardware reads it (view_info(v).size bytes into `dst`).
+void view_copy(View v, uint8_t* dst);
 
 // Whether a CPU read of `addr` reaches memory or I/O (false: unmapped, it would read 0 and be logged).
 bool cpu_readable(uint32_t addr);

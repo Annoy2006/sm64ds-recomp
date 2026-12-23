@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <vector>
 
+#include "workers.hpp"
+
 #include "gpu3d.hpp"
 #include "hw.hpp"
 #include "io.hpp"
@@ -15,6 +17,7 @@ namespace ds {
 Screens screens;
 Screens previous_screens;
 CaptureStats capture_stats;
+HiresScreen hires_screen;
 
 namespace {
 
@@ -89,6 +92,42 @@ uint32_t to_screen(uint16_t color, int bright_mode, int factor) {
     return out;
 }
 
+// High resolution: how the 3D frame enters engine A's picture at one pixel, so that each of the pixels
+// of the large 3D frame that fall on it can be mixed in as the DS would have mixed the small one there.
+enum MixMode : uint8_t {
+    kMixBase,        // the 3D frame does not show here: always `base`
+    kMix3D,          // the 3D pixel on top, as it is
+    kMix3DBlend,     // the 3D pixel on top, blended by its alpha with `other` below it
+    kMix3DBrighten,  // the 3D pixel on top, brightened by EVY
+    kMix3DDarken,    // ... darkened
+    kMixOver3D,      // `other` on top, blended with the 3D pixel below it (weights wa, wb)
+    kMixConst,       // a 2D layer on top hides it: `other` (but with no 3D pixel the picture is `base`)
+};
+struct Mix {
+    uint32_t base = 0;   // the screen color where the 3D frame has no pixel
+    uint16_t other = 0;  // the 15-bit 2D color the 3D pixel mixes with
+    uint8_t mode = kMixBase, wa = 0, wb = 0;
+};
+struct MixLine {
+    int hofs = 0;  // BG0HOFS: the 3D frame's scroll
+    int bright_mode = 0, factor = 0, evy = 0;
+};
+
+// One pixel of the large 3D frame (non-zero) at a pixel with `m`, to the screen.
+uint32_t mix_hires(const Mix& m, const MixLine& l, uint32_t c3) {
+    const uint16_t c = rgb15_from_3d(c3);
+    uint16_t out;
+    switch (m.mode) {
+        case kMix3D: out = c; break;
+        case kMix3DBlend: out = blend_3d(c, m.other, static_cast<int>(std::min<uint32_t>(c3 >> 24, 31))); break;
+        case kMix3DBrighten: out = brighten(c, l.evy); break;
+        case kMix3DDarken: out = darken(c, l.evy); break;
+        case kMixOver3D: out = blend_alpha(m.other, c, m.wa, m.wb); break;
+        default: out = m.other; break;
+    }
+    return to_screen(out, l.bright_mode, l.factor);
+}
+
 class Engine {
 public:
     Engine(int id) : id_(id), io_(id ? 0x1000u : 0u), pal_(id ? 0x400u : 0u), oam_(id ? 0x400u : 0u) {}
@@ -102,6 +141,37 @@ public:
     }
     void reload(int bg) { reload_[bg - 2] = true; }
     const ScreenBuffer& output() const { return out_; }
+    // Whether every line of the frame now ending was recorded for high resolution.
+    bool recorded() const { return record_ && recorded_ == kScreenHeight; }
+    void record_always(bool on) { record_always_ = on; }
+
+    // Engine A's picture with a 3D frame `scale` times as large: (256 * scale) x (192 * scale) into `out`.
+    void compose(const uint32_t* frame3d, int scale, std::vector<uint32_t>& out) const {
+        const int W = kScreenWidth * scale, H = kScreenHeight * scale;
+        out.resize(static_cast<size_t>(W) * H);
+        const int bands = std::min(H, std::max(1, worker_threads() * 2));
+        const int rows = (H + bands - 1) / bands;
+        parallel_for(bands, [&](int b) {
+            for (int Y = b * rows; Y < std::min(H, (b + 1) * rows); ++Y) {
+                const int y = Y / scale;
+                const MixLine& l = mix_line_[static_cast<size_t>(y)];
+                const Mix* row = &mix_[static_cast<size_t>(y) * kScreenWidth];
+                // Where the 3D frame shows, x + hofs is on it (kMixBase elsewhere).
+                const uint32_t* src = frame3d + static_cast<ptrdiff_t>(Y) * W + static_cast<ptrdiff_t>(l.hofs) * scale;
+                uint32_t* dst = &out[static_cast<size_t>(Y) * W];
+                for (int x = 0; x < kScreenWidth; ++x) {
+                    const Mix& m = row[x];
+                    uint32_t* d = dst + x * scale;
+                    if (m.mode == kMixBase) {
+                        std::fill(d, d + scale, m.base);
+                        continue;
+                    }
+                    const uint32_t* c = src + x * scale;
+                    for (int i = 0; i < scale; ++i) d[i] = c[i] ? mix_hires(m, l, c[i]) : m.base;
+                }
+            }
+        });
+    }
 
     void render_line(int line) {
         uint32_t* dst = &out_[static_cast<size_t>(line) * kScreenWidth];
@@ -119,6 +189,11 @@ public:
         const uint32_t display_mode = (dispcnt >> 16) & (id_ ? 1 : 3);
         const uint16_t bright = r16(0x6C);
         const int bright_mode = (bright >> 14) & 3, factor = std::min(16, bright & 0x1F);
+        if (!id_ && line == 0) {  // engine A keeps how the 3D frame enters each pixel, for high resolution
+            record_ = record_always_ || gpu3d_hires_scale() > 1;
+            recorded_ = 0;
+        }
+        mixed_ = false;
         const int lut_key = (bright_mode == 1 || bright_mode == 2) && factor ? bright_mode * 32 + factor : 0;
         if (lut_key != lut_key_) {  // 15-bit color to the screen with this brightness, for every color
             lut_key_ = lut_key;
@@ -142,6 +217,18 @@ public:
             draw(line, dispcnt);
             drawn = true;
             for (int x = 0; x < kScreenWidth; ++x) dst[x] = lut_[final_[x]];
+        }
+        if (record_ && !id_) {
+            MixLine& l = mix_line_[static_cast<size_t>(line)];
+            l.hofs = static_cast<int>(static_cast<int16_t>(r16(0x10) << 7) >> 7);
+            l.bright_mode = bright_mode;
+            l.factor = factor;
+            l.evy = std::min(16, r16(0x54) & 0x1F);
+            if (!mixed_) {  // not drawn from layers (or without the 3D frame): the picture as it is
+                Mix* m = &mix_[static_cast<size_t>(line) * kScreenWidth];
+                for (int x = 0; x < kScreenWidth; ++x) m[x] = Mix{dst[x], 0, kMixBase, 0, 0};
+            }
+            if (line == recorded_) ++recorded_;
         }
         if (!id_ && enabled) capture(line, dispcnt, drawn);
         // The affine reference points move on by PB/PD each line.
@@ -258,6 +345,87 @@ private:
                 else if (effect == 3) c = darken(c, evy);
             }
             final_[x] = c;
+        }
+        if (record_ && bg0_3d && on[0]) {
+            mixed_ = true;
+            const int hofs = static_cast<int>(static_cast<int16_t>(r16(0x10) << 7) >> 7);
+            Mix* mix = &mix_[static_cast<size_t>(line) * kScreenWidth];
+            for (int x = 0; x < kScreenWidth; ++x) {
+                Mix& m = mix[x];
+                m = Mix{lut_[final_[x]], 0, kMixBase, 0, 0};
+                if (!(win[x] & 1) || static_cast<unsigned>(x + hofs) >= static_cast<unsigned>(kScreenWidth)) continue;
+                // The top three layers with the 3D frame counted as there.
+                uint16_t color[3] = {backdrop, backdrop, backdrop};
+                int layer[3] = {kBackdrop, kBackdrop, kBackdrop};
+                int found = 0;
+                for (int p = 0; p < 4 && found < 3; ++p) {
+                    if (obj_on && (win[x] & 0x10) && (obj_line_[x] & kOpaque) && obj_prio_[x] == p) {
+                        color[found] = obj_line_[x] & 0x7FFF;
+                        layer[found++] = kObj;
+                    }
+                    for (int k = 0; k < count[p] && found < 3; ++k) {
+                        const int n = by_prio[p][k];
+                        if ((win[x] & (1 << n)) && (n == 0 || (bg_line_[n][x] & kOpaque))) {
+                            color[found] = n == 0 ? 0 : bg_line_[n][x] & 0x7FFF;
+                            layer[found++] = n;
+                        }
+                    }
+                }
+                const int pos = layer[0] == kBg0 ? 0 : layer[1] == kBg0 ? 1 : 2;
+                if (pos == 2) continue;  // two layers above it: never seen, `base` as drawn
+                // Without a 3D pixel here: the other two layers (the 3D frame is not on top of them).
+                const int al[2] = {layer[pos == 0 ? 1 : 0], layer[2]};
+                const uint16_t ac[2] = {color[pos == 0 ? 1 : 0], color[2]};
+                uint16_t b = ac[0];
+                {
+                    const bool st = bldcnt & (0x100 << al[1]);
+                    if (al[0] == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && st) {
+                        if (obj_flags_[x] & kBitmapObj) {
+                            const int a = obj_alpha_[x] + 1;
+                            b = blend_alpha(ac[0], ac[1], a, 16 - a);
+                        } else {
+                            b = blend_alpha(ac[0], ac[1], eva, evb);
+                        }
+                    } else if ((win[x] & 0x20) && (bldcnt & (1 << al[0]))) {
+                        if (effect == 1 && st) b = blend_alpha(ac[0], ac[1], eva, evb);
+                        else if (effect == 2) b = brighten(b, evy);
+                        else if (effect == 3) b = darken(b, evy);
+                    }
+                }
+                m.base = lut_[b];
+                if (pos == 0) {  // the 3D pixel on top
+                    if (bldcnt & (0x100 << layer[1])) {
+                        m.mode = kMix3DBlend;
+                        m.other = color[1];
+                    } else if ((win[x] & 0x20) && (bldcnt & 1) && (effect == 2 || effect == 3)) {
+                        m.mode = effect == 2 ? kMix3DBrighten : kMix3DDarken;
+                    } else {
+                        m.mode = kMix3D;
+                    }
+                } else {  // a layer on top of it
+                    const int top = layer[0];
+                    const uint16_t c0 = color[0];
+                    const bool st = bldcnt & 0x100;
+                    m.other = c0;
+                    m.mode = kMixConst;
+                    if (top == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && st) {
+                        m.mode = kMixOver3D;
+                        const int a = obj_alpha_[x] + 1;
+                        m.wa = static_cast<uint8_t>((obj_flags_[x] & kBitmapObj) ? a : eva);
+                        m.wb = static_cast<uint8_t>((obj_flags_[x] & kBitmapObj) ? 16 - a : evb);
+                    } else if ((win[x] & 0x20) && (bldcnt & (1 << top))) {
+                        if (effect == 1 && st) {
+                            m.mode = kMixOver3D;
+                            m.wa = static_cast<uint8_t>(eva);
+                            m.wb = static_cast<uint8_t>(evb);
+                        } else if (effect == 2) {
+                            m.other = brighten(c0, evy);
+                        } else if (effect == 3) {
+                            m.other = darken(c0, evy);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -605,6 +773,11 @@ private:
     bool capturing_ = false;
     std::vector<uint32_t> lut_ = std::vector<uint32_t>(0x8000);
     int lut_key_ = -1;
+    // High resolution (engine A): per pixel and line how the 3D frame enters the picture.
+    bool record_ = false, record_always_ = false, mixed_ = false;
+    int recorded_ = 0;
+    std::vector<Mix> mix_ = std::vector<Mix>(kScreenWidth * kScreenHeight);
+    std::array<MixLine, kScreenHeight> mix_line_{};
 };
 
 Engine engines[2] = {Engine(0), Engine(1)};
@@ -632,7 +805,22 @@ void gpu2d_vblank() {
     screens.top = engines[a_on_top ? 0 : 1].output();
     screens.bottom = engines[a_on_top ? 1 : 0].output();
     screens.frame = display.frames;
+    // Engine A's picture with the large 3D frame that was shown in it (drawn at the VBlank before).
+    hires_screen.scale = 0;
+    if (engines[0].recorded() && gpu3d_hires_scale() > 1) {
+        int scale = 0;
+        if (const uint32_t* frame3d = gpu3d_hires_frame(scale)) {
+            engines[0].compose(frame3d, scale, hires_screen.pixels);
+            hires_screen.scale = scale;
+            hires_screen.top = a_on_top;
+            hires_screen.frame = display.frames;
+        }
+    }
 }
+
+void gpu2d_compose_hires(const uint32_t* frame3d, int scale, std::vector<uint32_t>& out) { engines[0].compose(frame3d, scale, out); }
+
+void gpu2d_record_hires(bool always) { engines[0].record_always(always); }
 
 void gpu2d_affine_written(int engine, int bg) { engines[engine & 1].reload(bg); }
 

@@ -201,6 +201,22 @@ Alpha-Blending, Polygon-IDs für transparente Flächen, Schatten (Maske und Scha
 Kantenmarkierung, Hintergrundebene (Farbe oder Bitmap). Ausgabe 6 Bit je Kanal plus Alpha, die die 2D-Engine
 mischt. 1500 texturierte Dreiecke brauchen hier etwa 4 bis 6 ms.
 
+**Höhere Auflösung** (0.12): Der Viewport liefert jede Bildschirmposition zusätzlich in 1/256 Pixel
+(`Vertex3D::xf/yf`). `render3d(RenderInput, scale, out)` zeichnet daraus ein Bild von 256·S x 192·S
+(S = 1 bis 8); bei S = 1 nimmt es die ganzzahligen Positionen und ist Bit für Bit das alte Bild.
+`RenderInput` ist eine Kopie von allem, was das Zeichnen liest (Polygonliste, Register, Textur- und
+Paletten-VRAM über `view_copy`), darum zeichnet ein eigener Thread das große Bild, während das Spiel das
+nächste rechnet; die VBlank danach wartet darauf (nur, wenn es noch nicht fertig ist). Das Zeichnen ist
+in Zeilenbänder geteilt, die `workers.cpp` auf alle Kerne verteilt (Kerne − 2, mindestens 1;
+`RECOMP_RENDER_THREADS=N` legt es fest). Die Polygone werden dafür einmal vorbereitet; Schablone (Stencil),
+Kanten und Nebel arbeiten je Band. Die Hintergrund-Bitmap wird vergrößert gelesen. 1500 Dreiecke: 4x
+etwa 13 ms auf 4 Kernen (1x: 1,5 ms).
+
+Die 2D-Engine A merkt sich dabei je Pixel, wie sie 3D und 2D gemischt hat (`Mix`: Bild ohne 3D, zweite
+Ebene, Art der Mischung, Gewichte; je Zeile Helligkeit und Verschiebung von BG0). `gpu2d_compose_hires`
+setzt damit das große Bild zusammen: 2D in DS-Pixeln (Blöcke), das 3D in jedem seiner Pixel neu gemischt.
+Ein Test vergleicht das bei 1x mit dem Bild der Engine und bei 2x/3x mit dem vergrößerten Bild.
+
 ## Ton
 
 Der Sound-Treiber des SDK läuft auf dem ARM7; das Spiel schickt ihm nur Befehlslisten (Sequenz starten,
@@ -248,8 +264,13 @@ verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `vo
 
 `frontend_sdl.cpp` (mit `RECOMP_HAVE_SDL3`, sonst ohne Fenster) zeigt beide Bildschirme in einem Fenster
 (Vielfaches von 256x384, skalierbar, F11 Vollbild, F12 Schnappschuss fürs Protokoll, M Ton aus/an) und
-liest Tastatur,
-Gamepads und Maus. Es läuft im
+liest Tastatur, Gamepads und Maus. Es teilt das Fenster selbst auf (beide Bildschirme so groß wie möglich,
+schwarze Ränder) und legt das große Bild der Engine A über ihren Bildschirm: weich verkleinert, wenn es
+größer ist als im Fenster, sonst mit scharfen Pixeln. F10 öffnet das Einstellungsfeld (Text mit SDLs
+eingebauter 8x8-Schrift, darum ohne Umlaute): ein Regler Auto, 1x bis 8x, mit Pfeiltasten oder Maus, dazu
+die Zeichenzeit je Bild und die Threads; solange es offen ist, gehen die Pfeiltasten nicht ans Spiel.
+Auto ist die Stufe, die der Fenstergröße am nächsten liegt. Beim Schließen schreibt es `resolution=` in
+`game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben). Es läuft im
 Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
 Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
 KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchscreen des ARM7; Links und
@@ -263,8 +284,11 @@ Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
-Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie),
-öffnet das Fenster und schreibt sein Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es.
+Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
+und behält dabei `scale`, `fullscreen`, `volume` und `resolution`), öffnet das Fenster und schreibt sein
+Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
+`--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
+eine Zeile „3D high resolution“ in den Bericht; der Testlauf des Starters tut das in seinen letzten 15 s mit 4x.
 
 ## Spiel-Host
 
@@ -355,7 +379,8 @@ neben das Spiel kopiert.
 ## Noch offen
 
 - **Grafik:** Kantenglättung (Anti-Aliasing) und die genauen Kantenregeln der 3D-Hardware; im 2D Mosaik
-  und Main-Memory-Display; ein GPU-Renderer mit höherer Auflösung.
+  und Main-Memory-Display. Die höhere Auflösung zeichnet in Software auf der CPU; ein GPU-Renderer wäre
+  schneller, ist aber nicht nötig, solange 4x bis 8x in 16 ms passen.
 - **Ton:** Capture im Modus „addieren“, das Mikrofon; die Befehlsnummern von 2004 am echten Spiel bestätigen;
   Feinheiten, die erst beim Hören auffallen.
 - **Das echte Spiel:** was der Testlauf mit dem ROM zeigt (unbekannte Anfragen, fehlende Register,

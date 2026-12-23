@@ -90,6 +90,15 @@ std::vector<uint8_t> encode_png(const uint32_t* pixels, int width, int height) {
     return out;
 }
 
+bool write_png(const std::filesystem::path& path, const uint32_t* pixels, int width, int height) {
+    const std::vector<uint8_t> png = encode_png(pixels, width, height);
+    std::error_code ec;
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    return static_cast<bool>(f);
+}
+
 bool write_screens_png(const std::filesystem::path& path, const Screens& s) {
     std::vector<uint32_t> both(s.top.begin(), s.top.end());
     both.insert(both.end(), s.bottom.begin(), s.bottom.end());

@@ -33,6 +33,7 @@ struct GameOptions {
     std::filesystem::path save_path;    // backup memory (empty: not kept)
     ClockMode mode = ClockMode::Paced;
     double seconds = 0;          // stop after this much host time (0: no limit)
+    double resolution_at = 0;    // without a window: draw the 3D frame large (frontend.resolution) from this host second on
     uint64_t max_frames = 0;     // stop after this many frames (0: no limit)
     double status_interval = 5;  // host seconds between status lines in the log (0: none)
     FirmwareSettings firmware;

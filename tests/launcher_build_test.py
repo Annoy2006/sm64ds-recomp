@@ -125,9 +125,17 @@ def main():
     expect(out, "berührt der Testlauf jeweils eine halbe Sekunde nach einem", "data\\saves\\testlauf.sav")
     if not (kit / "data/screens/last.png").exists():
         sys.exit("no screenshot from the test run")
+    # The 3D frame drawn at 4x as well (the whole run: it is short), its cost in the report, its picture.
+    expect(out, "3D in 4x Auflösung (1024 x 768), probeweise im ganzen Testlauf: im Schnitt", "last-hires.png")
+    if not (kit / "data/screens/last-hires.png").exists():
+        sys.exit("no high-resolution picture from the test run")
     settings = (kit / "data/build/game_settings.txt").read_text()
-    if f"rom={rom}" not in settings or "log=" not in settings or "volume=100" not in settings:
+    if f"rom={rom}" not in settings or "log=" not in settings or "volume=100" not in settings \
+            or "resolution=auto" not in settings:
         sys.exit(f"game_settings.txt is incomplete:\n{settings}")
+    # The player's choices (here: 3D at 3x, volume 70) stay when the launcher writes the file again.
+    (kit / "data/build/game_settings.txt").write_text(
+        settings.replace("resolution=auto", "resolution=3").replace("volume=100", "volume=70"))
     print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
 
     # The game by itself, as Spielen.bat starts it: no arguments, the settings file, the window.
@@ -138,7 +146,8 @@ def main():
                            env={**os.environ, "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "dummy"})
         log = (kit / "data/logs/game-window.log").read_text() if (kit / "data/logs/game-window.log").exists() else ""
         if p.returncode != 0 or "window: " not in log or "end: time limit reached (2 s)" not in log \
-                or "sound: 32728 Hz stereo to the default device, volume 100%" not in log \
+                or "sound: 32728 Hz stereo to the default device, volume 70%" not in log \
+                or "window: 3D resolution 3x (768x576)" not in log or "3D high resolution: 3x, 1 frames drawn" not in log \
                 or "SM64DS-Recomp läuft" not in p.stdout:
             print(p.stdout, p.stderr, log)
             sys.exit(f"the game did not run by itself in a window (exit {p.returncode})")
@@ -154,6 +163,9 @@ def main():
         print(out)
         sys.exit(f"second launcher run exited with {code}")
     expect(out, "Gelernte Einsprünge (learned_entries.txt): 1", "Spiel ist aktuell (alle", "end: time limit reached (1 s)")
+    settings = (kit / "data/build/game_settings.txt").read_text()
+    if "resolution=3\n" not in settings or "volume=70\n" not in settings or settings.count("resolution=") != 1:
+        sys.exit(f"the launcher did not keep the player's settings:\n{settings}")
     if "Durchlauf" in out:
         sys.exit("the second run learned again")
     if game.stat().st_mtime_ns != stamp:

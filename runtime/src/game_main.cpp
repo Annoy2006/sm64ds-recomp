@@ -3,10 +3,11 @@
 //
 //   game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]
 //        [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]
-//        [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE]
+//        [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]
 //
 // Without arguments it reads them from game_settings.txt next to it (one "name=value" per line, UTF-8:
-// rom, extract, save, screenshots, scale, fullscreen, volume, seconds, log), shows the window and writes the log to `log`.
+// rom, extract, save, screenshots, scale, fullscreen, volume, resolution, seconds, log), shows the window and writes
+// the log to `log`. A resolution chosen in the window (F10) is saved back into the file.
 // The launcher writes that file, so the game can be started by itself.
 
 #include <cstdio>
@@ -39,8 +40,12 @@ int usage() {
     std::fprintf(stderr,
                  "usage: game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]\n"
                  "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES] [--shot-pairs]\n"
-                 "            [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--input FRAME+FRAMES=WHAT,...]\n"
+                 "            [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]\n"
+                 "            [--resolution-at SECONDS] [--input FRAME+FRAMES=WHAT,...]\n"
                  "  --volume: sound in the window, 0 for none (default 100); --wav: record the sound into FILE\n"
+                 "  --resolution: the 3D frame at 1-8 times the DS's resolution, auto: as large as the window shows it\n"
+                 "    (default auto with a window, 1 without; without a window, last-hires.png shows it)\n"
+                 "  --resolution-at: without a window, start drawing it large after SECONDS (default 0)\n"
                  "  --input: without a window, hold buttons or touch at fixed frames: WHAT is A B X Y L R START SELECT\n"
                  "           UP DOWN LEFT RIGHT or touch:X:Y, several joined by '&' (\"300+10=touch:128:96,600+5=A\")\n");
     return ds::kGameSetup;
@@ -91,7 +96,7 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
         if (key == "rom" || key == "extract" || key == "save" || key == "screenshots") {
             out.emplace_back("--" + key);
             out.push_back(utf8_path(value));
-        } else if (key == "scale" || key == "seconds" || key == "volume") {
+        } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution") {
             out.emplace_back("--" + key);
             out.emplace_back(value);
         } else if (key == "fullscreen" && value == "1") {
@@ -108,6 +113,7 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
 int main(int argc, char** argv) {
     ds::GameOptions options;
     uint32_t dump_addr = 0, dump_count = 0;
+    bool resolution_given = false;
     std::vector<std::filesystem::path> args = arguments(argc, argv);
     // Started by itself (double click, Spielen.bat): the settings the launcher wrote.
     const bool from_settings = args.empty();
@@ -118,6 +124,7 @@ int main(int argc, char** argv) {
 #endif
         const std::filesystem::path settings = executable_dir() / "game_settings.txt";
         args = settings_arguments(settings, log_file);
+        options.frontend.settings_file = settings;
         if (args.empty()) {
             std::printf("Keine Einstellungen gefunden (%s).\nBitte zuerst SM64DS-Recomp.exe ausführen; es baut das Spiel und legt sie an.\n",
                         reinterpret_cast<const char*>(settings.u8string().c_str()));
@@ -172,6 +179,16 @@ int main(int argc, char** argv) {
         else if (a == "--status") options.status_interval = std::atof(v.c_str());
         else if (a == "--crash-test") options.crash_test = v;
         else if (a == "--scale") options.frontend.scale = std::atoi(v.c_str());
+        else if (a == "--resolution-at") options.resolution_at = std::atof(v.c_str());
+        else if (a == "--resolution") {
+            options.frontend.resolution = ds::parse_resolution(v);
+            if (options.frontend.resolution < 0) {
+                std::fprintf(stderr, "--resolution: 1 to 8 or auto, not \"%s\"\n", v.c_str());
+                if (!from_settings) return usage();
+                options.frontend.resolution = 0;  // a mistyped setting: Auto rather than no game
+            }
+            resolution_given = true;
+        }
         else if (a == "--input") {
             std::string error;
             options.input_script = ds::parse_input_script(v, error);
@@ -183,6 +200,9 @@ int main(int argc, char** argv) {
         else return usage();
     }
     if (options.rom_path.empty()) return usage();
+    // Without a window, high resolution only when asked for (Auto has no window to fit).
+    if (!options.window && !resolution_given) options.frontend.resolution = 1;
+    if (!options.window && options.frontend.resolution == 0) options.frontend.resolution = 1;
 
     recomp::Cpu cpu;
     ds::crash_handler_install(&cpu);

@@ -48,8 +48,10 @@ add_library(recomp_runtime_core STATIC
   runtime/src/spu.cpp
   runtime/src/runtime.cpp
   runtime/src/sched.cpp
+  runtime/src/settings.cpp
   runtime/src/threads.cpp
-  runtime/src/timers.cpp)
+  runtime/src/timers.cpp
+  runtime/src/workers.cpp)
 target_include_directories(recomp_runtime_core PUBLIC runtime/include PRIVATE runtime/src)
 # The window (runtime/src/frontend_sdl.cpp) with SDL3 if it is found (-DSDL3_DIR=.../lib/cmake/SDL3);
 # without it the runtime builds and runs, but has no window.
@@ -68,7 +70,8 @@ target_link_libraries(recomp_runtime PUBLIC recomp_runtime_core)
 
 add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp tests/runtime/memory_test.cpp
   tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp tests/runtime/gpu2d_test.cpp tests/runtime/gpu3d_test.cpp
-  tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp)
+  tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp
+  tests/runtime/hires_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

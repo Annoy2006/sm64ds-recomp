@@ -363,6 +363,21 @@ const uint8_t* view_pointer(View v, uint32_t offset) {
     return &mem.vram[s[0].bank][s[0].offset + (offset & ((1u << info.slot_shift) - 1))];
 }
 
+void view_copy(View v, uint8_t* dst) {
+    const ViewInfo& info = kViews[static_cast<size_t>(v)];
+    const uint32_t step = 1u << info.slot_shift;
+    for (uint32_t off = 0; off < info.size; off += step) {
+        const std::vector<Mapping>& s = slot(v, off);
+        if (s.empty()) {
+            std::memset(dst + off, 0, step);
+        } else {
+            std::memcpy(dst + off, &mem.vram[s[0].bank][s[0].offset], step);
+            for (size_t k = 1; k < s.size(); ++k)
+                for (uint32_t i = 0; i < step; ++i) dst[off + i] |= mem.vram[s[k].bank][s[k].offset + i];
+        }
+    }
+}
+
 uint32_t bus_read32(recomp::Cpu& cpu, uint32_t addr) { return bus_read<uint32_t>(cpu, addr & ~3u); }
 uint16_t bus_read16(recomp::Cpu& cpu, uint32_t addr) { return bus_read<uint16_t>(cpu, addr & ~1u); }
 void bus_write32(recomp::Cpu& cpu, uint32_t addr, uint32_t value) { bus_write<uint32_t>(cpu, addr & ~3u, value); }

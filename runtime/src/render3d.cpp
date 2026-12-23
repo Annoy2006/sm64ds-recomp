@@ -1,6 +1,11 @@
 // The rendering engine of the DS (GBATEK "DS 3D Rendering", "DS 3D Texture Formats", "DS 3D Texture
 // Attributes", "DS 3D Polygon Attributes", "DS 3D Toon, Edge, Fog, Alpha-Blending, Anti-Aliasing",
-// "DS 3D Rear-Plane"): draws the polygon list of the last SWAP_BUFFERS into a 256x192 frame.
+// "DS 3D Rear-Plane"): draws the polygon list of the last SWAP_BUFFERS into a 256x192 frame, or into
+// one `scale` times as large for the window (vertex positions have 1/256 pixel; everything else is the
+// same, textures are sampled at each pixel's center, so they get sharper rather than blockier).
+//
+// Bands of lines are drawn at the same time by the worker threads: every pixel still sees the polygons
+// in the list's order, so the result does not depend on the number of threads.
 //
 // Polygons are filled where a pixel's center lies inside (rows and columns half-open), at least one pixel
 // per row as the hardware does for thin polygons. Attributes are interpolated perspective-correctly, Z
@@ -16,7 +21,8 @@
 #include "gpu3d.hpp"
 #include "io.hpp"
 #include "log.hpp"
-#include "vram_reader.hpp"
+#include "memory.hpp"
+#include "workers.hpp"
 
 namespace ds {
 
@@ -26,16 +32,46 @@ constexpr int kW = 256, kH = 192;
 constexpr uint8_t kNoId = 0xFF;
 enum PixelFlag : uint8_t { kFog = 1, kEdge = 2, kStencil = 4 };
 
+// The buffers of one frame size.
 struct Buffers {
-    std::array<uint32_t, kW * kH> color;  // bits 0-5 red, 8-13 green, 16-21 blue, 24-28 alpha
-    std::array<uint32_t, kW * kH> depth;
-    std::array<uint8_t, kW * kH> opaque_id;  // polygon ID of the opaque pixel (or of the rear plane)
-    std::array<uint8_t, kW * kH> trans_id;   // polygon ID of the translucent pixel on top, kNoId if none
-    std::array<uint8_t, kW * kH> flags;
-};
-Buffers buf;
+    int w = 0, h = 0, scale = 0;
+    std::vector<uint32_t> color;  // bits 0-5 red, 8-13 green, 16-21 blue, 24-28 alpha
+    std::vector<uint32_t> depth;
+    std::vector<uint8_t> opaque_id;  // polygon ID of the opaque pixel (or of the rear plane)
+    std::vector<uint8_t> trans_id;   // polygon ID of the translucent pixel on top, kNoId if none
+    std::vector<uint8_t> flags;
 
-ViewReader tex_reader, pal_reader;
+    void resize(int s) {
+        if (scale == s) return;
+        scale = s;
+        w = kW * s;
+        h = kH * s;
+        const size_t n = static_cast<size_t>(w) * h;
+        color.assign(n, 0);
+        depth.assign(n, 0);
+        opaque_id.assign(n, 0);
+        trans_id.assign(n, 0);
+        flags.assign(n, 0);
+    }
+};
+
+// A VRAM view taken by render3d_input, read as the hardware reads it (ViewReader's wrapping).
+struct Flat {
+    const uint8_t* data = nullptr;
+    uint32_t size = 1, mask = 0;
+
+    Flat() = default;
+    explicit Flat(const std::vector<uint8_t>& v) : data(v.data()), size(static_cast<uint32_t>(v.size())) {
+        mask = (size & (size - 1)) ? 0 : size - 1;
+    }
+    uint32_t wrap(uint32_t off) const { return mask ? off & mask : off % size; }
+    uint8_t read8(uint32_t off) const { return data[wrap(off)]; }
+    uint16_t read16(uint32_t off) const {
+        off = wrap(off) & ~1u;
+        return static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    }
+    uint32_t read32(uint32_t off) const { return read16(off & ~3u) | (static_cast<uint32_t>(read16((off & ~3u) + 2)) << 16); }
+};
 
 uint32_t expand6(uint32_t c5) { return c5 ? c5 * 2 + 1 : 0; }
 
@@ -51,6 +87,7 @@ uint16_t mix5(uint16_t a, uint16_t b, int wa, int wb) {  // per channel (a * wa 
 }
 
 struct Texture {
+    Flat tex_reader, pal_reader;
     uint32_t format = 0, addr = 0, pal = 0;
     int w = 8, h = 8;
     bool rep_s = false, rep_t = false, flip_s = false, flip_t = false, color0 = false;
@@ -216,6 +253,20 @@ Attrs vertex_attrs(const Vertex3D& v) {
     return a;
 }
 
+// A polygon ready to draw at one scale: its vertices on that grid and its attributes, worked out once
+// for all bands.
+struct Prepared {
+    int n = 0;
+    std::array<int32_t, 10> x{}, y{};
+    std::array<Attrs, 10> va;
+    int y0 = 0, y1 = -1;  // the lines it covers (on the screen)
+    bool flat = false;    // all vertices on one line
+    int li = 0, ri = 0;   // flat: the leftmost and rightmost vertex
+    bool mask = false, equal = false;
+    uint32_t attr = 0;
+    Shader sh;
+};
+
 struct Context {
     uint32_t disp3dcnt = 0;
     bool wbuffer = false;
@@ -223,7 +274,9 @@ struct Context {
     bool stencil_dirty = false;  // a shadow polygon was drawn since the stencil was last cleared
 };
 
-void plot(Context& ctx, const Polygon3D& poly, const Shader& sh, int idx, uint32_t color, uint32_t z, bool edge) {
+Buffers native_buf, hires_buf;  // scale 1 and the window's scale, drawn by separate callers
+
+void plot(Buffers& buf, Context& ctx, const Prepared& poly, const Shader& sh, int idx, uint32_t color, uint32_t z, bool edge) {
     const uint32_t a = color >> 24;
     if (a == 0) return;
     if ((ctx.disp3dcnt & 4) && a <= ctx.alpha_ref) return;  // alpha test
@@ -262,50 +315,92 @@ bool depth_pass(uint32_t z, uint32_t old, bool equal, bool wbuffer) {
     return z < old;
 }
 
-void draw_polygon(Context& ctx, const Polygon3D& poly, const Shader& sh) {
-    const int n = poly.count;
-    if (n < 2) return;
-    std::array<Attrs, 10> va;
+Prepared prepare(const RenderInput& in, const Polygon3D& poly, int scale, Buffers& buf) {
+    Prepared p;
+    p.n = poly.count;
+    p.attr = poly.attr;
+    p.equal = poly.attr & 0x4000;
+    Shader& sh = p.sh;
+    sh.disp3dcnt = in.disp3dcnt;
+    sh.toon = in.toon;
+    sh.mode = static_cast<int>((poly.attr >> 4) & 3);
+    sh.alpha = static_cast<int>((poly.attr >> 16) & 31);
+    sh.wireframe = sh.alpha == 0;
+    sh.id = static_cast<uint8_t>((poly.attr >> 24) & 63);
+    const uint32_t tp = poly.texparam;
+    sh.tex.tex_reader = Flat(in.texture);
+    sh.tex.pal_reader = Flat(in.palette);
+    sh.tex.format = (tp >> 26) & 7;
+    sh.textured = (in.disp3dcnt & 1) && sh.tex.format != 0;
+    sh.tex.addr = (tp & 0xFFFF) << 3;
+    sh.tex.w = 8 << ((tp >> 20) & 7);
+    sh.tex.h = 8 << ((tp >> 23) & 7);
+    sh.tex.rep_s = tp & (1u << 16);
+    sh.tex.rep_t = tp & (1u << 17);
+    sh.tex.flip_s = tp & (1u << 18);
+    sh.tex.flip_t = tp & (1u << 19);
+    sh.tex.color0 = tp & (1u << 29);
+    sh.tex.pal = poly.pltt;
+    p.mask = sh.mode == 3 && sh.id == 0;
+    if (p.n < 2) return p;
     int ytop = 1 << 30, ybot = -(1 << 30);
-    for (int i = 0; i < n; ++i) {
-        va[i] = vertex_attrs(poly.v[i]);
-        ytop = std::min(ytop, poly.v[i].y);
-        ybot = std::max(ybot, poly.v[i].y);
+    for (int i = 0; i < p.n; ++i) {
+        const Vertex3D& v = poly.v[i];
+        // On the grid of this scale; at scale 1 exactly the vertex's own pixel position.
+        p.x[i] = scale == 1 ? v.x : static_cast<int32_t>((int64_t{v.xf} * scale) >> 8);
+        p.y[i] = scale == 1 ? v.y : static_cast<int32_t>((int64_t{v.yf} * scale) >> 8);
+        p.va[i] = vertex_attrs(v);
+        p.va[i].x = p.x[i];
+        ytop = std::min(ytop, p.y[i]);
+        ybot = std::max(ybot, p.y[i]);
     }
-    const bool mask = sh.mode == 3 && sh.id == 0;
+    p.flat = ytop == ybot;
+    p.y0 = std::max(0, ytop);
+    p.y1 = std::min(buf.h - 1, p.flat ? ytop : ybot - 1);
+    if (p.flat) {
+        for (int i = 1; i < p.n; ++i) {
+            if (p.x[i] < p.x[p.li]) p.li = i;
+            if (p.x[i] > p.x[p.ri]) p.ri = i;
+        }
+    }
+    return p;
+}
+
+// The rows band_y0..band_y1 of a polygon.
+void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, int band_y1) {
+    const int n = poly.n;
+    if (n < 2) return;
+    const Shader& sh = poly.sh;
+    const bool mask = poly.mask;
     if (mask && ctx.stencil_dirty) {  // a new shadow volume: clear the stencil
-        for (uint8_t& f : buf.flags) f = static_cast<uint8_t>(f & ~kStencil);
+        const size_t from = static_cast<size_t>(band_y0) * buf.w, to = static_cast<size_t>(band_y1 + 1) * buf.w;
+        for (size_t i = from; i < to; ++i) buf.flags[i] = static_cast<uint8_t>(buf.flags[i] & ~kStencil);
         ctx.stencil_dirty = false;
     }
     if (sh.mode == 3 && !mask) ctx.stencil_dirty = true;
-    const bool equal = poly.attr & 0x4000;
+    const bool equal = poly.equal;
+    const int W = buf.w;
 
-    const bool flat = ytop == ybot;
-    const int y0 = std::max(0, ytop), y1 = std::min(kH - 1, flat ? ytop : ybot - 1);
-    for (int y = y0; y <= y1; ++y) {
+    const int y0 = poly.y0, y1 = poly.y1;
+    for (int y = std::max(y0, band_y0); y <= std::min(y1, band_y1); ++y) {
         // The polygon's left and right edge on this row (at the row's center; a flat polygon at its vertices).
         Attrs left, right;
-        if (flat) {
-            int li = 0, ri = 0;
-            for (int i = 1; i < n; ++i) {
-                if (poly.v[i].x < poly.v[li].x) li = i;
-                if (poly.v[i].x > poly.v[ri].x) ri = i;
-            }
-            left = va[li];
-            right = va[ri];
+        if (poly.flat) {
+            left = poly.va[poly.li];
+            right = poly.va[poly.ri];
         } else {
             const double yc = y + 0.5;
             int found = 0;
             Attrs pts[2];
             for (int i = 0; i < n && found < 2; ++i) {
-                const Vertex3D& a = poly.v[i];
-                const Vertex3D& b = poly.v[(i + 1) % n];
-                if (a.y == b.y) continue;
-                const bool down = a.y < b.y;
-                const double ya = down ? a.y : b.y, yb = down ? b.y : a.y;
+                const int j = (i + 1) % n;
+                const int ay = poly.y[i], by = poly.y[j];
+                if (ay == by) continue;
+                const bool down = ay < by;
+                const double ya = down ? ay : by, yb = down ? by : ay;
                 if (yc < ya || yc >= yb) continue;
-                const Attrs& top = down ? va[i] : va[(i + 1) % n];
-                const Attrs& bottom = down ? va[(i + 1) % n] : va[i];
+                const Attrs& top = down ? poly.va[i] : poly.va[j];
+                const Attrs& bottom = down ? poly.va[j] : poly.va[i];
                 pts[found++] = lerp(top, bottom, (yc - ya) / (yb - ya));
             }
             if (found < 2) continue;
@@ -316,7 +411,7 @@ void draw_polygon(Context& ctx, const Polygon3D& poly, const Shader& sh) {
         if (xs > xe) xs = xe = static_cast<int>(std::floor(left.x));  // thinner than a pixel: still one
         const int first = xs, last = xe;
         xs = std::max(xs, 0);
-        xe = std::min(xe, kW - 1);
+        xe = std::min(xe, W - 1);
         const double span = right.x - left.x;
         const bool edge_row = y == y0 || y == y1;
         for (int x = xs; x <= xe; ++x) {
@@ -327,7 +422,7 @@ void draw_polygon(Context& ctx, const Polygon3D& poly, const Shader& sh) {
             const double w = 1.0 / p.iw;
             const uint32_t z = ctx.wbuffer ? static_cast<uint32_t>(std::clamp(w, 0.0, 16777215.0))
                                            : static_cast<uint32_t>(std::clamp(p.z, 0.0, 16777215.0));
-            const int idx = y * kW + x;
+            const int idx = y * W + x;
             const bool pass = depth_pass(z, buf.depth[idx], equal, ctx.wbuffer);
             if (mask) {  // shadow mask: marks the stencil where it is hidden
                 if (!pass) buf.flags[idx] |= kStencil;
@@ -338,134 +433,168 @@ void draw_polygon(Context& ctx, const Polygon3D& poly, const Shader& sh) {
             const uint32_t g = static_cast<uint32_t>(std::clamp(p.g * w, 0.0, 511.0)) >> 3;
             const uint32_t b = static_cast<uint32_t>(std::clamp(p.b * w, 0.0, 511.0)) >> 3;
             const int s = static_cast<int>(std::floor(p.s * w)) >> 4, t = static_cast<int>(std::floor(p.t * w)) >> 4;
-            plot(ctx, poly, sh, idx, sh.shade(r, g, b, s, t), z, edge);
+            plot(buf, ctx, poly, sh, idx, sh.shade(r, g, b, s, t), z, edge);
         }
     }
 }
 
-void clear(uint32_t disp3dcnt) {
-    const uint32_t clear_color = io::reg32(0x350);
+// The rear plane on the rows y0..y1.
+void clear(Buffers& buf, const RenderInput& in, int y0, int y1) {
+    const uint32_t clear_color = in.clear_color;
     const uint32_t alpha = (clear_color >> 16) & 31;
     const uint8_t id = static_cast<uint8_t>((clear_color >> 24) & 63);
-    if (disp3dcnt & 0x4000) {  // rear-plane bitmap: color in texture slot 2, depth in slot 3
-        const uint16_t ofs = io::reg16(0x356);
-        for (int y = 0; y < kH; ++y)
-            for (int x = 0; x < kW; ++x) {
-                const uint32_t i = ((static_cast<uint32_t>(y) + (ofs >> 8)) & 255) * 256 + ((static_cast<uint32_t>(x) + ofs) & 255);
-                const uint16_t c = tex_reader.read16(0x40000 + i * 2), d = tex_reader.read16(0x60000 + i * 2);
-                const int idx = y * kW + x;
+    const size_t from = static_cast<size_t>(y0) * buf.w, to = static_cast<size_t>(y1 + 1) * buf.w;
+    if (in.disp3dcnt & 0x4000) {  // rear-plane bitmap: color in texture slot 2, depth in slot 3
+        const Flat tex(in.texture);
+        const uint16_t ofs = in.clear_offset;
+        for (int y = y0; y <= y1; ++y)
+            for (int x = 0; x < buf.w; ++x) {
+                const uint32_t ny = static_cast<uint32_t>(y / buf.scale), nx = static_cast<uint32_t>(x / buf.scale);
+                const uint32_t i = ((ny + (ofs >> 8)) & 255) * 256 + ((nx + ofs) & 255);
+                const uint16_t c = tex.read16(0x40000 + i * 2), d = tex.read16(0x60000 + i * 2);
+                const size_t idx = static_cast<size_t>(y) * buf.w + x;
                 buf.color[idx] = rgb6(c) | ((c & 0x8000) ? 31u << 24 : 0u);
                 buf.depth[idx] = expand_depth(d & 0x7FFF);
                 buf.flags[idx] = (d & 0x8000) ? kFog : 0;
             }
     } else {
         const uint32_t color = rgb6(static_cast<uint16_t>(clear_color)) | (alpha << 24);
-        buf.color.fill(color);
-        buf.depth.fill(expand_depth(io::reg16(0x354) & 0x7FFF));
-        buf.flags.fill((clear_color & 0x8000) ? kFog : 0);
+        std::fill(buf.color.begin() + from, buf.color.begin() + to, color);
+        std::fill(buf.depth.begin() + from, buf.depth.begin() + to, expand_depth(in.clear_depth & 0x7FFF));
+        std::fill(buf.flags.begin() + from, buf.flags.begin() + to, static_cast<uint8_t>((clear_color & 0x8000) ? kFog : 0));
     }
-    buf.opaque_id.fill(id);
-    buf.trans_id.fill(kNoId);
+    std::fill(buf.opaque_id.begin() + from, buf.opaque_id.begin() + to, id);
+    std::fill(buf.trans_id.begin() + from, buf.trans_id.begin() + to, kNoId);
 }
 
-void edge_marking() {
-    const uint32_t clear_color = io::reg32(0x350);
-    const uint8_t clear_id = static_cast<uint8_t>((clear_color >> 24) & 63);
-    const uint32_t clear_depth = expand_depth(io::reg16(0x354) & 0x7FFF);
-    std::array<uint32_t, 8> colors;
-    for (uint32_t i = 0; i < 8; ++i) colors[i] = rgb6(io::reg16(0x330 + 2 * i));
-    static std::array<uint32_t, kW * kH> out;
-    out = buf.color;
-    for (int y = 0; y < kH; ++y)
-        for (int x = 0; x < kW; ++x) {
-            const int idx = y * kW + x;
-            if (!(buf.flags[idx] & kEdge)) continue;
-            const uint8_t id = buf.opaque_id[idx];
-            const uint32_t z = buf.depth[idx];
-            bool mark = false;
-            const int nx[4] = {x - 1, x + 1, x, x}, ny[4] = {y, y, y - 1, y + 1};
-            for (int k = 0; k < 4 && !mark; ++k) {
-                const bool inside = nx[k] >= 0 && nx[k] < kW && ny[k] >= 0 && ny[k] < kH;
-                const int j = ny[k] * kW + nx[k];
-                const uint8_t nid = inside ? buf.opaque_id[j] : clear_id;
-                const uint32_t nz = inside ? buf.depth[j] : clear_depth;
-                mark = nid != id && z < nz;
+// Edge marking and fog, which work on the finished frame, for the rows y0..y1 into `out`.
+struct Finish {
+    bool edges = false, fog = false, alpha_only = false;
+    uint8_t clear_id = 0;
+    uint32_t clear_depth = 0;
+    std::array<uint32_t, 8> edge_colors{};
+    uint32_t fog_color = 0, fog_alpha = 0, fog_offset = 0;
+    int fog_shift = 0;
+    std::array<uint32_t, 34> fog_table{};
+
+    explicit Finish(const RenderInput& in) {
+        edges = in.disp3dcnt & 0x20;
+        fog = in.disp3dcnt & 0x80;
+        alpha_only = in.disp3dcnt & 0x40;
+        clear_id = static_cast<uint8_t>((in.clear_color >> 24) & 63);
+        clear_depth = expand_depth(in.clear_depth & 0x7FFF);
+        for (uint32_t i = 0; i < 8; ++i) edge_colors[i] = rgb6(in.edge_colors[i]);
+        fog_color = rgb6(static_cast<uint16_t>(in.fog_color));
+        fog_alpha = (in.fog_color >> 16) & 31;
+        fog_offset = (in.fog_offset & 0x7FFF) * 0x200u;
+        fog_shift = static_cast<int>((in.disp3dcnt >> 8) & 15);
+        for (uint32_t i = 0; i < 32; ++i) fog_table[i + 1] = in.fog_table[i] & 0x7F;
+        fog_table[0] = fog_table[1];
+        fog_table[33] = fog_table[32];
+    }
+
+    void rows(const Buffers& buf, int y0, int y1, uint32_t* out) const {
+        const int W = buf.w, H = buf.h;
+        for (int y = y0; y <= y1; ++y)
+            for (int x = 0; x < W; ++x) {
+                const int idx = y * W + x;
+                uint32_t c = buf.color[idx];
+                const uint8_t flags = buf.flags[idx];
+                if (edges && (flags & kEdge)) {
+                    const uint8_t id = buf.opaque_id[idx];
+                    const uint32_t z = buf.depth[idx];
+                    bool mark = false;
+                    const int nx[4] = {x - 1, x + 1, x, x}, ny[4] = {y, y, y - 1, y + 1};
+                    for (int k = 0; k < 4 && !mark; ++k) {
+                        const bool inside = nx[k] >= 0 && nx[k] < W && ny[k] >= 0 && ny[k] < H;
+                        const int j = ny[k] * W + nx[k];
+                        const uint8_t nid = inside ? buf.opaque_id[j] : clear_id;
+                        const uint32_t nz = inside ? buf.depth[j] : clear_depth;
+                        mark = nid != id && z < nz;
+                    }
+                    if (mark) c = edge_colors[id >> 3] | (c & 0xFF000000u);
+                }
+                if (fog && (flags & kFog)) {
+                    // The table's entry n is reached at offset + (n + 1) steps; linear in between (GBATEK "DS 3D Fog").
+                    const uint32_t z = buf.depth[idx];
+                    uint32_t density = fog_table[0];
+                    if (z >= fog_offset) {
+                        const uint64_t d = static_cast<uint64_t>((z - fog_offset) >> 2) << fog_shift;
+                        uint32_t id = static_cast<uint32_t>(d >> 17), frac = static_cast<uint32_t>(d & 0x1FFFF);
+                        if (id >= 32) id = 32, frac = 0;
+                        density = (fog_table[id] * (0x20000 - frac) + fog_table[id + 1] * frac) >> 17;
+                    }
+                    if (density >= 127) density = 128;
+                    uint32_t f = 0;
+                    for (int s = 0; s < 24; s += 8) {
+                        const uint32_t src = (c >> s) & 63;
+                        f |= (alpha_only ? src : ((((fog_color >> s) & 63) * density + src * (128 - density)) >> 7)) << s;
+                    }
+                    const uint32_t a = ((fog_alpha * density) + ((c >> 24) & 31) * (128 - density)) >> 7;
+                    c = f | (a << 24);
+                }
+                out[idx] = (c >> 24) ? c : 0;
             }
-            if (mark) out[idx] = colors[id >> 3] | (buf.color[idx] & 0xFF000000u);
-        }
-    buf.color = out;
-}
-
-void fog(uint32_t disp3dcnt) {
-    const uint32_t fog_color = io::reg32(0x358);
-    const uint32_t fc = rgb6(static_cast<uint16_t>(fog_color)), fa = (fog_color >> 16) & 31;
-    const uint32_t offset = (io::reg16(0x35C) & 0x7FFF) * 0x200u;
-    const int shift = static_cast<int>((disp3dcnt >> 8) & 15);
-    std::array<uint32_t, 34> table{};
-    for (uint32_t i = 0; i < 32; ++i) table[i + 1] = (io::reg32(0x360 + (i & ~3u)) >> ((i & 3) * 8)) & 0x7F;
-    table[0] = table[1];
-    table[33] = table[32];
-    const bool alpha_only = disp3dcnt & 0x40;
-    for (int idx = 0; idx < kW * kH; ++idx) {
-        if (!(buf.flags[idx] & kFog)) continue;
-        // The table's entry n is reached at offset + (n + 1) steps; linear in between (GBATEK "DS 3D Fog").
-        const uint32_t z = buf.depth[idx];
-        uint32_t density = table[0];
-        if (z >= offset) {
-            const uint64_t d = static_cast<uint64_t>((z - offset) >> 2) << shift;
-            uint32_t id = static_cast<uint32_t>(d >> 17), frac = static_cast<uint32_t>(d & 0x1FFFF);
-            if (id >= 32) id = 32, frac = 0;
-            density = (table[id] * (0x20000 - frac) + table[id + 1] * frac) >> 17;
-        }
-        if (density >= 127) density = 128;
-        const uint32_t c = buf.color[idx];
-        uint32_t out = 0;
-        for (int s = 0; s < 24; s += 8) {
-            const uint32_t src = (c >> s) & 63;
-            out |= (alpha_only ? src : ((((fc >> s) & 63) * density + src * (128 - density)) >> 7)) << s;
-        }
-        const uint32_t a = ((fa * density) + ((c >> 24) & 31) * (128 - density)) >> 7;
-        buf.color[idx] = out | (a << 24);
     }
-}
+};
 
 }  // namespace
 
-void render3d(const RenderList& list, uint32_t* out) {
-    tex_reader.load(View::Texture);
-    pal_reader.load(View::TexPalette);
-    Context ctx;
-    ctx.disp3dcnt = io::reg32(0x060);
-    ctx.wbuffer = list.wbuffer;
-    ctx.alpha_ref = io::reg16(0x340) & 31;
-    if (ctx.disp3dcnt & 0x10) log_once("3D anti-aliasing is not emulated", ctx.disp3dcnt);
+void render3d_input(const RenderList& list, RenderInput& in) {
+    in.polygons = list.polygons;
+    in.wbuffer = list.wbuffer;
+    in.disp3dcnt = io::reg32(0x060);
+    in.alpha_ref = io::reg16(0x340) & 31;
+    in.clear_color = io::reg32(0x350);
+    in.clear_depth = io::reg16(0x354);
+    in.clear_offset = io::reg16(0x356);
+    in.fog_color = io::reg32(0x358);
+    in.fog_offset = io::reg16(0x35C);
+    for (uint32_t i = 0; i < 8; ++i) in.edge_colors[i] = io::reg16(0x330 + 2 * i);
+    for (uint32_t i = 0; i < 32; ++i) in.fog_table[i] = static_cast<uint8_t>(io::reg32(0x360 + (i & ~3u)) >> ((i & 3) * 8));
+    for (uint32_t i = 0; i < 32; ++i) in.toon[i] = io::reg16(0x380 + 2 * i) & 0x7FFF;
+    in.texture.resize(view_info(View::Texture).size);
+    in.palette.resize(view_info(View::TexPalette).size);
+    view_copy(View::Texture, in.texture.data());
+    view_copy(View::TexPalette, in.palette.data());
+    if (in.disp3dcnt & 0x10) log_once("3D anti-aliasing is not emulated", in.disp3dcnt);
+}
 
-    clear(ctx.disp3dcnt);
-    Shader sh;
-    sh.disp3dcnt = ctx.disp3dcnt;
-    for (uint32_t i = 0; i < 32; ++i) sh.toon[i] = io::reg16(0x380 + 2 * i) & 0x7FFF;
-    for (const Polygon3D& p : list.polygons) {
-        sh.mode = static_cast<int>((p.attr >> 4) & 3);
-        sh.alpha = static_cast<int>((p.attr >> 16) & 31);
-        sh.wireframe = sh.alpha == 0;
-        sh.id = static_cast<uint8_t>((p.attr >> 24) & 63);
-        const uint32_t tp = p.texparam;
-        sh.tex.format = (tp >> 26) & 7;
-        sh.textured = (ctx.disp3dcnt & 1) && sh.tex.format != 0;
-        sh.tex.addr = (tp & 0xFFFF) << 3;
-        sh.tex.w = 8 << ((tp >> 20) & 7);
-        sh.tex.h = 8 << ((tp >> 23) & 7);
-        sh.tex.rep_s = tp & (1u << 16);
-        sh.tex.rep_t = tp & (1u << 17);
-        sh.tex.flip_s = tp & (1u << 18);
-        sh.tex.flip_t = tp & (1u << 19);
-        sh.tex.color0 = tp & (1u << 29);
-        sh.tex.pal = p.pltt;
-        draw_polygon(ctx, p, sh);
-    }
-    if (ctx.disp3dcnt & 0x20) edge_marking();
-    if (ctx.disp3dcnt & 0x80) fog(ctx.disp3dcnt);
-    for (int i = 0; i < kW * kH; ++i) out[i] = (buf.color[i] >> 24) ? buf.color[i] : 0;
+void render3d(const RenderInput& in, int scale, uint32_t* out) {
+    scale = std::clamp(scale, 1, kMaxRenderScale);
+    Buffers& buf = scale == 1 ? native_buf : hires_buf;
+    buf.resize(scale);
+    Context base;
+    base.disp3dcnt = in.disp3dcnt;
+    base.wbuffer = in.wbuffer;
+    base.alpha_ref = in.alpha_ref & 31;
+
+    std::vector<Prepared> polys;
+    polys.reserve(in.polygons.size());
+    for (const Polygon3D& p : in.polygons) polys.push_back(prepare(in, p, scale, buf));
+
+    // Bands of lines, a few per thread (polygons are not spread evenly over the screen).
+    const int bands = std::min(buf.h, std::max(1, worker_threads() * 3));
+    const int rows = (buf.h + bands - 1) / bands;
+    parallel_for(bands, [&](int b) {
+        const int y0 = b * rows, y1 = std::min(buf.h - 1, y0 + rows - 1);
+        if (y0 > y1) return;
+        clear(buf, in, y0, y1);
+        Context ctx = base;
+        for (const Prepared& p : polys)
+            if (p.n >= 2 && ((p.y1 >= y0 && p.y0 <= y1) || p.mask || p.sh.mode == 3)) draw_rows(buf, ctx, p, y0, y1);
+    });
+    const Finish finish(in);
+    parallel_for(bands, [&](int b) {
+        const int y0 = b * rows, y1 = std::min(buf.h - 1, y0 + rows - 1);
+        if (y0 <= y1) finish.rows(buf, y0, y1, out);
+    });
+}
+
+void render3d(const RenderList& list, uint32_t* out) {
+    static RenderInput in;
+    render3d_input(list, in);
+    render3d(in, 1, out);
 }
 
 }  // namespace ds
