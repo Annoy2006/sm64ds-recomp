@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "recomp/ops.hpp"
 
@@ -24,6 +25,16 @@ bool is_thread_token(uint32_t pc);
 // Continues the game thread at `pc` (bit 0: Thumb). The CPU registers must already be that thread's.
 void continue_at(recomp::Cpu& cpu, uint32_t pc);
 size_t thread_count();
+
+// What a game thread did last, for diagnosing hangs: the functions it entered before it was switched out
+// (oldest first; for the running thread, empty: the global trace has them) and its stack pointer then.
+struct ThreadInfo {
+    uint32_t token = 0, start_pc = 0, sp = 0;
+    uint64_t runs = 0;  // how often it was switched to
+    bool running = false;
+    std::vector<recomp::TraceEntry> last;
+};
+std::vector<ThreadInfo> thread_infos(recomp::Cpu& cpu);
 
 }  // namespace ds
 

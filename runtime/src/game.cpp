@@ -13,6 +13,8 @@
 #include "arm7.hpp"
 #include "card.hpp"
 #include "gpu3d.hpp"
+#include "io.hpp"
+#include "rom_files.hpp"
 #include "log.hpp"
 #include "memory.hpp"
 #include "png.hpp"
@@ -37,8 +39,20 @@ struct Run {
     std::string stop_reason;
     size_t script_started = 0;  // scripted inputs logged as started
     int script_active = -1;     // the inputs held now, as a key (-1: none applied yet)
+    uint64_t pair_shot = 0;     // the frame after a screenshot, taken too (--shot-pairs; 0: none due)
+    // Hang detection: the last frame the screens changed or the 3D engine got a new frame.
+    uint64_t progress_frame = 0, hashed_frame = ~0ull, screen_hash = 0, swaps_seen = 0;
+    uint64_t stall_since = 0;
+    bool stalled = false;
+    int stall_reports = 0;
 };
 Run* run = nullptr;
+
+// What the hang detection saw in the last run (for the report, which comes after the run).
+struct StallStats {
+    uint64_t longest = 0, from = 0;
+    bool at_end = false;
+} stall_stats;
 
 const char* const kScriptButtons[] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
 
@@ -87,9 +101,154 @@ std::string last_function() {
     return e.module ? std::string(e.module) + ":" + hex(e.addr) : "-";
 }
 
+// The function a code address lies in ("main:02012345+0x1c"), from the module's function table.
+std::string function_of(recomp::Cpu& cpu, uint32_t addr) {
+    const recomp::ModuleInfo* m = recomp::module_at(cpu, addr);
+    if (!m || !m->function_count) return hex(addr);
+    const recomp::FunctionEntry* f = m->functions;
+    size_t lo = 0, hi = m->function_count;  // the last entry at or below addr
+    while (hi - lo > 1) {
+        const size_t mid = (lo + hi) / 2;
+        (f[mid].addr <= addr ? lo : hi) = mid;
+    }
+    if (f[lo].addr > addr) return std::string(m->name) + ":" + hex(addr);
+    char off[16];
+    std::snprintf(off, sizeof off, "+0x%x", addr - f[lo].addr);
+    return std::string(m->name) + ":" + hex(f[lo].addr) + (addr == f[lo].addr ? "" : off);
+}
+
+// Return addresses on a thread's stack: words that point just behind a call instruction (BL, BLX, or
+// "mov lr, pc" before a BX) in loaded code. A guess at the call chain, innermost first.
+std::string call_chain(recomp::Cpu& cpu, uint32_t sp) {
+    std::string out;
+    int found = 0;
+    for (uint32_t a = sp & ~3u; a < (sp & ~3u) + 0x1000 && found < 10; a += 4) {
+        if (!cpu_readable(a)) break;
+        const uint32_t v = recomp::read32(cpu, a);
+        if (v < 0x01000000 || v >= 0x03000000) continue;
+        bool call = false;
+        if (v & 1) {
+            const uint32_t at = (v & ~1u) - 2;
+            if (!cpu_readable(at) || !recomp::module_at(cpu, at)) continue;
+            const uint16_t h = recomp::read16(cpu, at);
+            call = (h & 0xE800) == 0xE800 || (h & 0xFF87) == 0x4780;
+        } else if ((v & 3) == 0) {
+            const uint32_t at = v - 4;
+            if (!cpu_readable(at) || !recomp::module_at(cpu, at)) continue;
+            const uint32_t w = recomp::read32(cpu, at);
+            call = ((w & 0x0F000000) == 0x0B000000 && (w >> 28) != 0xF) || (w & 0xFE000000) == 0xFA000000 ||
+                   (w & 0x0FFFFFF0) == 0x012FFF30 ||
+                   ((w & 0x0FFFFFF0) == 0x012FFF10 && cpu_readable(v - 8) && recomp::read32(cpu, v - 8) == 0xE1A0E00F);
+        }
+        if (!call) continue;
+        out += (found++ ? " < " : "") + function_of(cpu, (v & ~1u) - ((v & 1) ? 2 : 4));
+    }
+    return out.empty() ? "-" : out;
+}
+
+std::string trace_text(const std::vector<recomp::TraceEntry>& entries) {
+    std::string out, prev;
+    int repeat = 0;
+    auto flush = [&] {
+        if (prev.empty()) return;
+        out += (out.empty() ? "" : " ") + prev + (repeat > 1 ? "(" + std::to_string(repeat) + "x)" : "");
+    };
+    for (const recomp::TraceEntry& e : entries) {
+        const std::string name = std::string(e.module ? e.module : "?") + ":" + hex(e.addr);
+        if (name == prev) {
+            ++repeat;
+            continue;
+        }
+        flush();
+        prev = name;
+        repeat = 1;
+    }
+    flush();
+    return out.empty() ? "-" : out;
+}
+
+// Every game thread: how often it ran, the functions it entered last, the calls on its stack.
+std::string threads_text(recomp::Cpu& cpu) {
+    std::string s;
+    for (const ThreadInfo& t : thread_infos(cpu)) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "  thread %u%s: %s, switched to %llu times, sp %08x%s\n",
+                      (t.token & 0xFFFF) / 16, t.start_pc ? (" (starts at " + hex(t.start_pc) + ")").c_str() : " (the first)",
+                      t.running ? "running" : "waiting", static_cast<unsigned long long>(t.runs), t.sp, "");
+        s += buf;
+        if (!t.running) s += "    entered last: " + trace_text(t.last) + "\n";
+        s += "    calls on the stack (innermost first, a guess): " + call_chain(cpu, t.sp) + "\n";
+    }
+    return s;
+}
+
+// The display registers: which engine shows where, what each draws, VRAM banks, capture, brightness.
+std::string display_text() {
+    char buf[512];
+    auto r16 = [](uint32_t off) { return static_cast<unsigned>(io::reg16(off)); };
+    auto r32 = [](uint32_t off) { return static_cast<unsigned>(io::reg32(off)); };
+    std::snprintf(buf, sizeof buf,
+                  "  POWCNT1 %04x (engine A on the %s screen), DISP3DCNT %04x, DISPCAPCNT %08x (captures %llu, %llu of them "
+                  "into a bank not mapped to the CPU)\n"
+                  "  engine A: DISPCNT %08x, BG0-3CNT %04x %04x %04x %04x, BLDCNT %04x, BLDALPHA %04x, MASTER_BRIGHT %04x\n"
+                  "  engine B: DISPCNT %08x, BG0-3CNT %04x %04x %04x %04x, BLDCNT %04x, BLDALPHA %04x, MASTER_BRIGHT %04x\n"
+                  "  VRAMCNT A-I: %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                  r16(0x304), (r16(0x304) & 0x8000) ? "top" : "bottom", r16(0x060), r32(0x064),
+                  static_cast<unsigned long long>(capture_stats.captures), static_cast<unsigned long long>(capture_stats.not_lcdc),
+                  r32(0x000), r16(0x008), r16(0x00A), r16(0x00C), r16(0x00E), r16(0x050), r16(0x052), r16(0x06C),
+                  r32(0x1000), r16(0x1008), r16(0x100A), r16(0x100C), r16(0x100E), r16(0x1050), r16(0x1052), r16(0x106C),
+                  mem.vramcnt[0], mem.vramcnt[1], mem.vramcnt[2], mem.vramcnt[3], mem.vramcnt[4], mem.vramcnt[5],
+                  mem.vramcnt[6], mem.vramcnt[7], mem.vramcnt[8]);
+    return buf;
+}
+
+uint64_t screens_hash() {
+    uint64_t h = 1469598103934665603ull;
+    for (uint32_t v : screens.top) h = (h ^ v) * 1099511628211ull;
+    for (uint32_t v : screens.bottom) h = (h ^ v) * 1099511628211ull;
+    return h;
+}
+
+// Hang detection: the screens did not change and the 3D engine got no new frame for 3 seconds. Logs the
+// threads and the display state (the first 5 times), and when the screens change again.
+constexpr uint64_t kStallFrames = 180;
+void watch_progress(recomp::Cpu& cpu) {
+    if (screens.frame != run->hashed_frame) {
+        run->hashed_frame = screens.frame;
+        const uint64_t h = screens_hash();
+        if (h != run->screen_hash) {
+            run->screen_hash = h;
+            run->progress_frame = screens.frame;
+        }
+    }
+    if (gpu3d_stats.swaps != run->swaps_seen) {
+        run->swaps_seen = gpu3d_stats.swaps;
+        run->progress_frame = display.frames;
+    }
+    if (run->stalled && run->progress_frame > run->stall_since) {
+        run->stalled = false;
+        const uint64_t length = run->progress_frame - run->stall_since;
+        log("stall over: the screens change again at frame " + std::to_string(run->progress_frame) + " (after " +
+            std::to_string(length) + " frames)");
+    }
+    if (!run->stalled && display.frames > run->progress_frame + kStallFrames) {
+        run->stalled = true;
+        run->stall_since = run->progress_frame;
+        if (run->stall_reports++ < 5) {
+            log("stall: nothing changed on the screens and no new 3D frame since frame " + std::to_string(run->progress_frame) +
+                " (now " + std::to_string(display.frames) + "); the threads and the display:\n" + threads_text(cpu) +
+                display_text());
+        }
+    }
+    if (run->stalled && display.frames - run->stall_since > stall_stats.longest) {
+        stall_stats.longest = display.frames - run->stall_since;
+        stall_stats.from = run->stall_since;
+    }
+}
+
 void status_line() {
     char buf[256];
-    std::snprintf(buf, sizeof buf, "status: %.1f s, frame %llu (%.1f s emulated), irqs %llu, threads %zu, PXI words %llu, card reads %llu, in %s",
+    std::snprintf(buf, sizeof buf, "status: %.1f s, frame %llu (%.1f s emulated), irqs %llu, threads %zu, PXI words %llu, card reads %llu, 3D frames %llu, in %s",
                   host_seconds(), static_cast<unsigned long long>(display.frames),
                   static_cast<double>(sched.now) / static_cast<double>(kClockHz), static_cast<unsigned long long>(irq.delivered),
                   thread_count(), [] {
@@ -97,7 +256,8 @@ void status_line() {
                       for (uint64_t w : arm7_stats.words_by_tag) n += w;
                       return n;
                   }(),
-                  static_cast<unsigned long long>(card_stats.rom_reads), last_function().c_str());
+                  static_cast<unsigned long long>(card_stats.rom_reads), static_cast<unsigned long long>(gpu3d_stats.swaps),
+                  last_function().c_str());
     log(buf);
 }
 
@@ -126,20 +286,39 @@ void crash_test(const std::string& kind) {
     }
 }
 
-void on_poll(recomp::Cpu&) {
+void on_poll(recomp::Cpu& cpu) {
     if (run->stopping) return;  // already unwinding (another coroutine)
+    watch_progress(cpu);
     if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
     if (run->options.window && !frontend_update()) stop("window closed");
+    if (run->options.window && frontend_snapshot_requested()) {
+        std::string shot;
+        if (!run->options.screenshot_dir.empty()) {
+            char name[32];
+            std::snprintf(name, sizeof name, "f12_%05llu.png", static_cast<unsigned long long>(screens.frame));
+            shot = write_screens_png(run->options.screenshot_dir / name, screens)
+                       ? ", screenshot " + (run->options.screenshot_dir / name).string()
+                       : ", could not write the screenshot";
+        }
+        log("snapshot (F12) at frame " + std::to_string(display.frames) + shot + "; the threads and the display:\n" +
+            threads_text(cpu) + display_text());
+    }
     if (!run->options.window && !run->options.input_script.empty()) scripted_input();
     if (run->time_up.load(std::memory_order_relaxed))
         stop("time limit reached (" + std::to_string(static_cast<int>(run->options.seconds)) + " s)");
     if (run->options.max_frames && display.frames >= run->options.max_frames)
         stop("frame limit reached (" + std::to_string(run->options.max_frames) + " frames)");
-    if (run->options.screenshot_every && screens.frame >= run->next_shot) {
+    const bool pair_due = run->pair_shot && screens.frame >= run->pair_shot;
+    if ((run->options.screenshot_every && screens.frame >= run->next_shot) || pair_due) {
         char name[32];
         std::snprintf(name, sizeof name, "frame_%05llu.png", static_cast<unsigned long long>(screens.frame));
         if (!write_screens_png(run->options.screenshot_dir / name, screens)) log_once("could not write a screenshot", 0);
-        run->next_shot = (screens.frame / run->options.screenshot_every + 1) * run->options.screenshot_every;
+        if (pair_due) {
+            run->pair_shot = 0;
+        } else {
+            run->next_shot = (screens.frame / run->options.screenshot_every + 1) * run->options.screenshot_every;
+            if (run->options.screenshot_pairs) run->pair_shot = screens.frame + 1;
+        }
     }
     if (run->options.status_interval > 0 && Clock::now() >= run->next_status) {
         run->next_status += std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(run->options.status_interval));
@@ -259,6 +438,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
 
     state.start = Clock::now();
     state.next_shot = options.screenshot_every;
+    stall_stats = {};
     state.next_status = state.start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.status_interval));
     poll_hook = on_poll;
     // Paced: a host thread asks for a poll every half millisecond, so the game keeps up with the clock and
@@ -293,6 +473,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     if (ticker.joinable()) ticker.join();
     poll_hook = nullptr;
     if (options.window) frontend_close();
+    stall_stats.at_end = state.stalled;
     log("end: " + end);
     if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
         log("could not write " + (options.screenshot_dir / "last.png").string());
@@ -325,7 +506,15 @@ std::string game_report(recomp::Cpu& cpu) {
                   static_cast<unsigned long long>(gpu3d_stats.frames_rendered), gpu3d_stats.polygons, gpu3d_stats.vertices,
                   gpu3d_stats.overflow ? " (polygon or vertex RAM ran full)" : "");
     s += buf;
+    s += rom_files_summary();
+    if (previous_screens.frame > 0)
+        s += "screens at frame " + std::to_string(previous_screens.frame) + ":\n" + screens_text(previous_screens);
     if (screens.frame > 0) s += "screens at frame " + std::to_string(screens.frame) + ":\n" + screens_text(screens);
+    s += "display:\n" + display_text();
+    if (stall_stats.longest)
+        s += "longest time without a change on the screens: " + std::to_string(stall_stats.longest) + " frames from frame " +
+             std::to_string(stall_stats.from) + (stall_stats.at_end ? " (until the end)" : "") + "\n";
+    s += "threads:\n" + threads_text(cpu);
     s += "registers:";
     for (int i = 0; i < 16; ++i) s += (i % 8 == 0 ? "\n " : "") + std::string(" r") + std::to_string(i) + "=" + hex(cpu.r[i]);
     s += "\nlast functions entered (oldest first):\n";

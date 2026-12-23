@@ -79,6 +79,10 @@
 - [x] Software-Renderer: alle Texturformate, Tiefe (Z/W), Transparenz, Polygon-IDs, Schatten, Nebel,
       Toon/Highlight, Kantenmarkierung, Hintergrundebene; 3D auf BG0 mit Blending (0.7).
 - [x] Testlauf mit Eingaben nach Zeitplan (`--input`), um über das Titelbild hinauszukommen (0.7).
+- [x] Fehlersuche für Hänger: Dateien aus dem ROM im Protokoll, Erkennen eines stehenden Bildes mit
+      Threads und Anzeige-Registern, F12 im Fenster, 60-Sekunden-Testlauf mit Bildpaaren (0.8).
+- [ ] Hänger nach etwa 20 Sekunden (0.7, beim Nutzer) und schwarzer oberer Bildschirm: mit dem Bericht
+      von 0.8 klären.
 - [ ] Kantenglättung (Anti-Aliasing), genaue Kantenregeln der Hardware, 1-Punkt-Polygone in der Tiefe.
 - [ ] GPU-Renderer mit höherer Auflösung (Phase 6).
 - **Meilenstein:** Mario läuft durch das Schloss.

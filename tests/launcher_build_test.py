@@ -118,7 +118,7 @@ def main():
         sys.exit(f"test run save file missing or wrong size: {test_save}")
     if save.exists():
         sys.exit(f"the test run wrote the real save file: {save}")
-    expect(out, "berührt der Testlauf nach 5,5 s den unteren Bildschirm", "data\\saves\\testlauf.sav")
+    expect(out, "berührt der Testlauf jeweils eine halbe Sekunde nach einem", "data\\saves\\testlauf.sav")
     if not (kit / "data/screens/last.png").exists():
         sys.exit("no screenshot from the test run")
     settings = (kit / "data/build/game_settings.txt").read_text()

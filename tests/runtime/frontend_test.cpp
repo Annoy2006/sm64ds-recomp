@@ -187,6 +187,25 @@ TEST(window_offscreen) {
     CHECK(update());
     CHECK(!ds::arm7_input.touching);
 
+    // F12: a snapshot request, taken once; held down (key repeat) it is not asked again.
+    CHECK(!ds::frontend_snapshot_requested());
+    const uint16_t keys_before = ds::keypad.keyinput;  // F12 is no DS button
+    push_key(SDL_SCANCODE_F12, true);
+    CHECK(update());
+    CHECK(ds::frontend_snapshot_requested());
+    CHECK(!ds::frontend_snapshot_requested());
+    e = {};
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.scancode = SDL_SCANCODE_F12;
+    e.key.down = true;
+    e.key.repeat = true;
+    SDL_PushEvent(&e);
+    CHECK(update());
+    CHECK(!ds::frontend_snapshot_requested());
+    push_key(SDL_SCANCODE_F12, false);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, keys_before);
+
     // Closing the window.
     e = {};
     e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;

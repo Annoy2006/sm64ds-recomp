@@ -40,6 +40,7 @@ struct Window {
     bool mouse_down = false;
     float mouse_x = 0, mouse_y = 0;  // in the 256x384 picture
     bool closed = false;
+    bool snapshot = false;  // F12
     std::chrono::steady_clock::time_point last_events{}, fps_start{};
     uint64_t fps_frames = 0;
 };
@@ -96,6 +97,8 @@ void handle(SDL_Event& e) {
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
                 const bool full = SDL_GetWindowFlags(win->window) & SDL_WINDOW_FULLSCREEN;
                 SDL_SetWindowFullscreen(win->window, !full);
+            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat) {
+                win->snapshot = true;
             } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) {
                 SDL_SetWindowFullscreen(win->window, false);
             }
@@ -255,6 +258,12 @@ bool frontend_update() {
     return !win->closed;
 }
 
+bool frontend_snapshot_requested() {
+    if (!win || !win->snapshot) return false;
+    win->snapshot = false;
+    return true;
+}
+
 std::vector<uint32_t> frontend_capture(int& width, int& height) {
     width = height = 0;
     if (!win) return {};
@@ -300,6 +309,7 @@ bool frontend_open(const FrontendOptions&) {
     return false;
 }
 bool frontend_update() { return false; }
+bool frontend_snapshot_requested() { return false; }
 void frontend_close() {}
 std::vector<uint32_t> frontend_capture(int& width, int& height) {
     width = height = 0;

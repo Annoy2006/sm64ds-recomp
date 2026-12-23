@@ -38,7 +38,7 @@ namespace {
 int usage() {
     std::fprintf(stderr,
                  "usage: game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]\n"
-                 "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]\n"
+                 "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES] [--shot-pairs]\n"
                  "            [--window] [--scale N] [--fullscreen] [--input FRAME+FRAMES=WHAT,...]\n"
                  "  --input: without a window, hold buttons or touch at fixed frames: WHAT is A B X Y L R START SELECT\n"
                  "           UP DOWN LEFT RIGHT or touch:X:Y, several joined by '&' (\"300+10=touch:128:96,600+5=A\")\n");
@@ -139,8 +139,9 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string a = args[i].string();
         auto value = [&]() -> const std::filesystem::path* { return i + 1 < args.size() ? &args[++i] : nullptr; };
-        if (a == "--virtual" || a == "--window" || a == "--fullscreen") {
+        if (a == "--virtual" || a == "--window" || a == "--fullscreen" || a == "--shot-pairs") {
             if (a == "--virtual") options.mode = ds::ClockMode::Virtual;
+            if (a == "--shot-pairs") options.screenshot_pairs = true;
             if (a == "--window") options.window = true;
             if (a == "--fullscreen") options.frontend.fullscreen = true;
             continue;

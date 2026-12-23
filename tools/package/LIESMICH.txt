@@ -19,20 +19,28 @@ Was das Programm macht
    Mal den freien C++-Compiler llvm-mingw von GitHub (181 MB, entpackt etwa 690 MB im Ordner
    tools\). Vorher fragt es nach. Der Download wird anhand seiner SHA-256-Prüfsumme geprüft.
    Das erste Bauen dauert einige Minuten; danach werden unveränderte Dateien wiederverwendet.
-7. Es startet das Spiel für einen Testlauf von 20 Sekunden ohne Fenster und macht alle
-   5 Sekunden ein Bildschirmfoto beider Bildschirme (data\screens\). Um über das Titelbild
-   hinauszukommen, berührt der Testlauf nach 5,5 Sekunden den unteren Bildschirm und drückt
-   nach 10,5 und 15,5 Sekunden A. Er spielt mit einer Kopie deines Spielstands
-   (data\saves\testlauf.sav); dein eigentlicher Spielstand bleibt unverändert. Ruft das Spiel Code an
-   einer Stelle auf, die der Recompiler nicht kannte, merkt sich das Programm die Stelle
-   (data\learned_entries.txt), übersetzt und baut neu (nur geänderte Dateien) und startet noch
-   einmal, bis zu 40 Mal.
+7. Es startet das Spiel für einen Testlauf von 60 Sekunden ohne Fenster und macht alle
+   5 Sekunden ein Bildschirmfoto beider Bildschirme, dazu eines vom Bild danach (data\screens\).
+   Um über das Titelbild hinauszukommen, berührt der Testlauf jeweils eine halbe Sekunde nach
+   einem Foto den unteren Bildschirm oder drückt A oder Start. Er spielt mit einer Kopie deines
+   Spielstands (data\saves\testlauf.sav); dein eigentlicher Spielstand bleibt unverändert. Ruft das
+   Spiel Code an einer Stelle auf, die der Recompiler nicht kannte, merkt sich das Programm die
+   Stelle (data\learned_entries.txt), übersetzt und baut neu (nur geänderte Dateien) und startet
+   noch einmal, bis zu 40 Mal.
 8. Es schreibt einen Bericht nach data\report.txt. Darin steht, wie weit das Spiel im Testlauf
    gekommen ist, mit einem groben Textbild der Bildschirme.
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.7: 3D-Grafik. Die 3D-Befehle des Spiels werden verarbeitet und in Software gezeichnet,
+Neu in 0.8: Fehlersuche, weil das Spiel nach etwa 20 Sekunden hängen bleibt. Das Protokoll
+(data\logs\game.log, im Fenster data\logs\game-window.log) zeigt jetzt:
+  - welche Dateien das Spiel wann aus dem ROM lädt ("file:"),
+  - wenn sich 3 Sekunden lang nichts auf den Bildschirmen ändert ("stall:"): wo jeder Thread
+    des Spiels steht und wie die Anzeige eingestellt ist,
+  - im Fenster auf Knopfdruck (F12) dasselbe, mit einem Bildschirmfoto in data\screens\fenster\.
+Der Testlauf dauert 60 statt 20 Sekunden und drückt öfter Tasten.
+
+In 0.7: 3D-Grafik. Die 3D-Befehle des Spiels werden verarbeitet und in Software gezeichnet,
 in der Auflösung des DS (256x192): Texturen, Licht, Transparenz, Nebel, Kantenlinien, Toon-Shading.
 
 Was es noch nicht kann: Ton. Außerdem fehlen noch Kantenglättung (Anti-Aliasing) im 3D-Bild
@@ -48,6 +56,7 @@ Tastatur (nach Lage der Tasten):
   Enter               Start
   Rücktaste           Select
   F11                 Vollbild an/aus (Esc: Vollbild aus)
+  F12                 Zustand des Spiels ins Protokoll schreiben, mit Bildschirmfoto (zur Fehlersuche)
 Maus: linke Taste auf dem unteren Bild = Touchscreen.
 Gamepad (XInput, PlayStation, Switch und andere, die SDL kennt): die vier Tasten rechts nach
   ihrer Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten und Trigger L/R,
@@ -83,7 +92,8 @@ Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
   data\logs\      Protokolle von dsd, vom Bauen, vom Testlauf (game.log) und vom Spielen
                   im Fenster (game-window.log)
-  data\screens\   Bildschirmfotos des letzten Testlaufs
+  data\screens\   Bildschirmfotos des letzten Testlaufs; in fenster\ die vom Spielen im Fenster
+                  (F12 und das letzte Bild beim Beenden)
   data\learned_entries.txt  im Testlauf gelernte Einsprünge (darf gelöscht werden)
   data\report.txt der Bericht
 Diese Dateien stammen aus deinem Spiel: bitte nicht weitergeben.

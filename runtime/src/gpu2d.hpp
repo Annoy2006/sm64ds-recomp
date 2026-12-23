@@ -23,6 +23,13 @@ struct Screens {
     uint64_t frame = 0;  // display.frames when it was taken
 };
 extern Screens screens;
+extern Screens previous_screens;  // the frame before (games that alternate 3D between the screens)
+
+// Display captures done (DISPCAPCNT), and those that wrote nothing: the bank was not mapped to the CPU.
+struct CaptureStats {
+    uint64_t captures = 0, not_lcdc = 0;
+};
+extern CaptureStats capture_stats;
 
 void gpu2d_reset();
 // Draws `line` (0-191) of both engines with the registers as they are now.

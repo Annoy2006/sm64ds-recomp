@@ -2,7 +2,8 @@
 // buttons and touch screen. With SDL3 (RECOMP_HAVE_SDL3); without it, frontend_open says so and fails.
 //
 // Keys (by position, as on a German or US keyboard): arrow keys = D-pad, D = A, S = B, W = X, A = Y,
-// Q = L, E = R, Enter = Start, Backspace or right Shift = Select; F11 = full screen.
+// Q = L, E = R, Enter = Start, Backspace or right Shift = Select; F11 = full screen, F12 = a snapshot for
+// the log (a screenshot, the threads and the display registers).
 // Gamepads by position: right/bottom/top/left face button = A/B/X/Y, shoulders and triggers = L/R,
 // Start/Back = Start/Select, D-pad and left stick = D-pad. Left mouse button on the lower screen = touch.
 #pragma once
@@ -35,6 +36,8 @@ bool frontend_available();  // built with SDL3
 bool frontend_open(const FrontendOptions& options);
 // Shows the newest complete frame (if a new one exists) and takes the input. False once the window was closed.
 bool frontend_update();
+// True once after each press of F12.
+bool frontend_snapshot_requested();
 void frontend_close();
 // For tests: what the window shows (0xFFRRGGBB, row by row); empty without a window.
 std::vector<uint32_t> frontend_capture(int& width, int& height);

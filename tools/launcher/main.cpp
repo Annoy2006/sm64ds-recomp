@@ -31,13 +31,13 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.7";
+constexpr const char* kVersion = "0.8";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
     std::optional<fs::path> rom, data, dsd, decomp_config, extracted, cxx, runtime, sdl3;
     std::optional<std::string> fetch_toolchain;  // test hook: only download and unpack llvm-mingw from this URL
-    double game_seconds = 20;
+    double game_seconds = 60;
     bool no_build = false;  // stop after the recompilation
     bool choose_rom = false;
     bool yes = false;  // no questions, no pause: for tests and scripts
@@ -348,9 +348,11 @@ struct GameRun {
     std::vector<fs::path> screenshots;          // both screens every 5 seconds (frame_NNNNN.png) and at the end (last.png)
 };
 
-// What the test run does by itself to get past the title screen: touch the lower screen after 5.5 seconds,
-// then press A after 10.5 and 15.5 seconds (just after the screenshots at 5, 10 and 15 seconds).
-constexpr const char* kTestInput = "330+10=touch:128:136,630+5=A,930+5=A";
+// What the test run does by itself to get past the title screen, each half a second after a screenshot (one
+// every 5 seconds): touch the lower screen, press A or Start.
+constexpr const char* kTestInput =
+    "330+10=touch:128:136,630+5=A,930+5=START,1230+10=touch:128:96,1530+5=A,1830+5=START,2130+5=A,2430+5=A,"
+    "2730+5=START,3030+5=A,3330+5=A";
 
 GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
                    const fs::path& data, const fs::path& logs, const std::string& game_code) {
@@ -371,7 +373,7 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
     GameRun run;
     run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", test_save,
                                  "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2",
-                                 "--screenshots", shots, "--shot-every", "300", "--input", kTestInput},
+                                 "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -402,7 +404,19 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
 
 void report_run(Report& r, const GameRun& run, const fs::path& logs) {
     switch (run.code) {
-        case 0: r.line("Ergebnis: Das Spiel lief bis zum Zeitlimit ohne Fehler der Runtime."); break;
+        case 0: {
+            r.line("Ergebnis: Das Spiel lief bis zum Zeitlimit ohne Fehler der Runtime.");
+            // "longest time without a change on the screens: N frames from frame F (until the end)"
+            for (const std::string& l : run.lines) {
+                const std::string tag = "longest time without a change on the screens: ";
+                if (l.rfind(tag, 0) != 0 || l.find("(until the end)") == std::string::npos) continue;
+                const size_t from = l.find("from frame ");
+                const std::string frame = from == std::string::npos ? "?" : l.substr(from + 11, l.find(' ', from + 11) - from - 11);
+                r.line("Aber: Seit Bild " + frame + " hat sich auf den Bildschirmen nichts mehr geändert, und es kam kein");
+                r.line("neues 3D-Bild: Das Spiel hängt vermutlich. Wo seine Threads stehen, steht unten unter \"threads:\".");
+            }
+            break;
+        }
         case 1: r.line("Ergebnis: Das Spiel hat etwas getan, das die Runtime noch nicht kann (Details unten)."); break;
         case 2: r.line("Ergebnis: Das Spiel ließ sich nicht starten (Details unten)."); break;
         case 3: r.line("Ergebnis: Das Spiel ist abgestürzt; wo, steht unten nach \"CRASH\"."); break;
@@ -421,12 +435,13 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
         std::string names;
         for (const fs::path& p : run.screenshots) names += (names.empty() ? "  " : ", ") + rc::path_text(p.filename());
         r.line(names);
-        r.line("Ein grobes Textbild des letzten Bildes steht im Protokoll unter \"screens at frame\".");
+        r.line("Ein grobes Textbild des letzten Bildes steht im Protokoll unter \"screens at frame\". Das Bild nach");
+        r.line("jedem Foto ist dabei, weil manche Spiele 3D abwechselnd auf beide Bildschirme zeichnen.");
     }
     // The whole log if short, otherwise its start and end (the report section is at the end).
     r.line("Protokoll (" + rc::path_text(logs / "game.log") + "):");
     const std::vector<std::string>& lines = run.lines;
-    const size_t head = 40, tail = 120;
+    const size_t head = 100, tail = 300;
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines.size() > head + tail && i == head) r.line("  [... " + std::to_string(lines.size() - head - tail) + " Zeilen ...]");
         if (lines.size() > head + tail && i >= head && i < lines.size() - tail) continue;
@@ -448,6 +463,7 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "extract=" << utf8(extract) << "\n"
       << "save=" << utf8(data / "saves" / (game_code + ".sav")) << "\n"
       << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
+      << "screenshots=" << utf8(data / "screens" / "fenster") << "\n"
       << "scale=0\n"
       << "fullscreen=0\n";
     if (!f) throw Failure("Konnte " + rc::path_text(game_exe.parent_path() / "game_settings.txt") + " nicht schreiben.");
@@ -547,9 +563,11 @@ int main(int argc, char** argv) {
             if (opt.game_seconds > 0) {
                 report.title("Testlauf");
                 report.line("Starte das Spiel für " + std::to_string(static_cast<int>(opt.game_seconds)) +
-                            " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto. Um über das Titelbild");
-                report.line("hinauszukommen, berührt der Testlauf nach 5,5 s den unteren Bildschirm und drückt nach 10,5 s");
-                report.line("und 15,5 s A. Er spielt mit einer Kopie des Spielstands (data\\saves\\testlauf.sav) ...");
+                            " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto und eines vom Bild danach.");
+                report.line("Um über das Titelbild hinauszukommen, berührt der Testlauf jeweils eine halbe Sekunde nach einem");
+                report.line("Foto den unteren Bildschirm oder drückt A oder Start (im Protokoll: \"input:\"). Er spielt mit");
+                report.line("einer Kopie des Spielstands (data\\saves\\testlauf.sav). Ändert sich 3 Sekunden lang nichts auf den");
+                report.line("Bildschirmen, schreibt das Spiel ins Protokoll, wo seine Threads stehen (\"stall:\") ...");
                 // A call into code no recompiled function starts at: learn the address as an entry point,
                 // translate and build again (only the changed files), start again.
                 constexpr int kMaxRounds = 40;
@@ -594,6 +612,8 @@ int main(int argc, char** argv) {
 #endif
                 report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
                 report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild. Maus auf dem unteren Bild = Touchscreen.");
+                report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
+                report.line("        Fehlersuche, wenn das Spiel hängt.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
                 report.line("        linker Stick oder Steuerkreuz = Steuerkreuz.");
                 report.line("Noch ohne Ton.");

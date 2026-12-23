@@ -38,6 +38,7 @@ struct GameOptions {
     FirmwareSettings firmware;
     std::filesystem::path screenshot_dir;  // PNGs of both screens go here (empty: none)
     uint64_t screenshot_every = 0;         // a screenshot every this many frames, and one at the end (last.png)
+    bool screenshot_pairs = false;         // and one of the frame after each (games that alternate their screens)
     bool window = false;                   // show the game in a window and take input from it (needs SDL3)
     FrontendOptions frontend;
     std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3

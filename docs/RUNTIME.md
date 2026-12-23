@@ -197,7 +197,8 @@ mischt. 1500 texturierte Dreiecke brauchen hier etwa 4 bis 6 ms.
 ## Fenster und Eingabe
 
 `frontend_sdl.cpp` (mit `RECOMP_HAVE_SDL3`, sonst ohne Fenster) zeigt beide Bildschirme in einem Fenster
-(Vielfaches von 256x384, skalierbar, F11 Vollbild) und liest Tastatur, Gamepads und Maus. Es läuft im
+(Vielfaches von 256x384, skalierbar, F11 Vollbild, F12 Schnappschuss fürs Protokoll) und liest Tastatur,
+Gamepads und Maus. Es läuft im
 Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
 Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
 KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchscreen des ARM7; Links und
@@ -224,6 +225,21 @@ ARM7-Nachrichten je Kanal, Kartenzugriffe, 3D-Befehle und Polygone, Register und
 Recompiler an den Anfang jeder Funktion `RECOMP_ENTER`, das Modul und Adresse in einen Ring von 64 Einträgen
 schreibt.
 
+Zur Fehlersuche, wenn das Spiel hängen bleibt (seit 0.8):
+
+- `rom_files.cpp` liest die Dateitabellen des ROMs (FNT, FAT, Overlay-Tabellen) und schreibt beim ersten
+  Lesen jeder Datei `file: frame N, PFAD (GRÖSSE bytes)` ins Protokoll (erneut mit `again`, wenn sie nach
+  mehr als 10 Sekunden wieder gelesen wird); der Bericht nennt die zuletzt gelesenen.
+- Ändert sich 180 Bilder lang nichts auf den Bildschirmen (Prüfsumme beider Bilder) und kommt kein neues
+  3D-Bild, schreibt der Host `stall:` mit jedem Thread (Startadresse, wie oft er lief, Stapelzeiger, seine
+  letzten Funktionen und eine geratene Aufrufkette: Rücksprungadressen auf seinem Stapel hinter BL/BLX)
+  und den Anzeige-Registern beider Engines, VRAMCNT und den Display-Captures. Der Bericht nennt die längste
+  solche Pause; reicht sie bis zum Ende, meldet das Starterprogramm einen vermutlichen Hänger.
+- `--shot-pairs` macht zu jedem Bildschirmfoto eines vom nächsten Bild (Spiele, die 3D abwechselnd auf
+  beide Bildschirme legen), und der Bericht zeigt die letzten beiden Bilder.
+- Im Fenster schreibt F12 dasselbe wie `stall:` ins Protokoll, mit einem Bildschirmfoto `f12_BILD.png` im
+  Ordner von `--screenshots` (vom Starterprogramm: `data/screens/fenster`).
+
 Ruft das Spiel Code auf, an dem keine übersetzte Funktion beginnt, schreibt der Host eine Zeile
 `missing entry: MODULE ADRESSE arm|thumb after MODUL:ADRESSE` (dazu die Maschinenwörter um das Ziel und am
 Anfang der zuletzt betretenen Funktion) und beendet den Lauf mit Code 1. Das Modul bestimmt `module_at`:
@@ -237,7 +253,7 @@ bekommt unter Windows 16 MiB Stack für den ersten Thread statt 1 MiB.
 
     SM64DS-Game --rom DATEI [--extract ORDNER] [--save DATEI] [--seconds N] [--frames N]
                 [--language N] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
-                [--screenshots ORDNER] [--shot-every N] [--window] [--scale N] [--fullscreen]
+                [--screenshots ORDNER] [--shot-every N] [--shot-pairs] [--window] [--scale N] [--fullscreen]
                 [--input BILD+BILDER=WAS,...]
 
 Das Starterprogramm baut dieses Programm auf dem PC des Nutzers (`tools/launcher/build_game.cpp`): unter
@@ -252,7 +268,9 @@ neben das Spiel kopiert.
   Anzeige-Timing, DMA, FIFO, Interrupt-Eintritt, CP15 und BIOS (LZ77-Daten von ndspy); 2D-Grafik mit
   selbst gebauten Grafikdaten, deren Pixel von Hand nach GBATEK berechnet sind, und ein Vergleich des
   schnellen OBJ-Wegs mit dem allgemeinen (300 zufällige OBJs); PNG-Prüfsummen und -Aufbau; Eingabe; mit
-  SDL3 das Fenster auf SDLs Offscreen-Treiber (Bild zurückgelesen, Tasten, Gamepad, Maus, Schließen).
+  SDL3 das Fenster auf SDLs Offscreen-Treiber (Bild zurückgelesen, Tasten, Gamepad, Maus, F12, Schließen).
+  Die Dateitabellen des ROMs: Namen mit Unterordnern, Overlays, ein Ordner in sich selbst, Größen über das
+  Ende hinaus und 300 zufällig beschädigte Tabellen.
   3D: Matrizen und Stapel, gepackte Befehle und DMA, Culling, Tiefe, Clipping, Texturen (auch
   4x4-komprimiert und perspektivisch), Transparenz, Swap erst in der VBlank, Licht, Tests, Streifen, Toon
   und Highlight, Nebel und Kanten, Schatten, Display-Capture, das 3D-Bild auf dem Bildschirm; die erwarteten
@@ -270,7 +288,9 @@ neben das Spiel kopiert.
   ROM-Lesen per CPU und per DMA, Spielstand schreiben und in einem zweiten Lauf wieder lesen, Sound-Listen
   und Alarme, VBlank-Zähler, Firmware-Werte, Eingaben nach Zeitplan; einmal mit verschlüsselter Secure
   Area. Das Spiel färbt beide Bildschirme und zeichnet oben ein grünes 3D-Dreieck (über GXFIFO); die
-  Bildschirmfotos (mit zlib dekodiert) und das Textbild müssen es zeigen.
+  Bildschirmfotos (mit zlib dekodiert, auch die Bildpaare) und das Textbild müssen es zeigen. Das ROM hat
+  ein kleines Dateisystem; das Protokoll muss die gelesene Datei nennen und der Bericht Anzeige und Threads.
+  Ein Lauf über 260 Bilder muss das stehende Bild der Endschleife als `stall:` melden, mit der Aufrufkette.
   Mit SDL3 läuft es zusätzlich einmal im (Offscreen-)Fenster.
 - `tests/launcher_build_test.py`: das Starterprogramm baut dasselbe Spiel und startet es (zweiter Lauf
   verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` im Fenster; mit `MINGW_CXX`

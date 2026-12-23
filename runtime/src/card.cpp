@@ -11,6 +11,7 @@
 #include "hw.hpp"
 #include "log.hpp"
 #include "rom.hpp"
+#include "rom_files.hpp"
 
 namespace ds {
 
@@ -67,6 +68,7 @@ void start_transfer(recomp::Cpu& cpu) {
             for (uint32_t i = 0; i < len; ++i) buffer[i] = rom_byte((addr & ~0xFFFu) | ((addr + i) & 0xFFF));  // wraps in 4 KiB
             ++card_stats.rom_reads;
             card_stats.rom_bytes += len;
+            rom_files_note_read(addr, len);
             break;
         }
         case 0xB8:  // chip ID

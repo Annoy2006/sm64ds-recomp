@@ -13,6 +13,8 @@
 namespace ds {
 
 Screens screens;
+Screens previous_screens;
+CaptureStats capture_stats;
 
 namespace {
 
@@ -329,6 +331,8 @@ private:
         if (line == height - 1) {
             capturing_ = false;
             io::set_reg32(0x64, cap & ~0x80000000u);
+            ++capture_stats.captures;
+            if (!writable) ++capture_stats.not_lcdc;
         }
     }
 
@@ -612,6 +616,8 @@ void gpu2d_reset() {
     screens.top.fill(kBlack);
     screens.bottom.fill(kBlack);
     screens.frame = 0;
+    previous_screens = screens;
+    capture_stats = {};
 }
 
 void gpu2d_render_line(int line) {
@@ -621,6 +627,7 @@ void gpu2d_render_line(int line) {
 }
 
 void gpu2d_vblank() {
+    previous_screens = screens;
     const bool a_on_top = io::reg32(0x304) & 0x8000;
     screens.top = engines[a_on_top ? 0 : 1].output();
     screens.bottom = engines[a_on_top ? 1 : 0].output();

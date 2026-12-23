@@ -316,8 +316,15 @@ FUNC entry
     ldr r0, =0x027FFFA8
     ldrh r0, [r0]
     str r0, [r10, #120]              @ 30: X/Y buttons
-1:  b 1b                             @ the host stops after its frame limit
+    bl idle
 ENDF entry
+
+@ The end: a loop in a called function, so that the stack holds a return address (the host's guess at
+@ the call chain when nothing changes any more).
+FUNC idle
+    push {r4, lr}
+1:  b 1b                             @ the host stops after its frame limit
+ENDF idle
 
 FUNC helper_with_mid
     mov r0, #0x11

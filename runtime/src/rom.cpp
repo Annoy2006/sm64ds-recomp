@@ -7,6 +7,7 @@
 
 #include "log.hpp"
 #include "runtime.hpp"
+#include "rom_files.hpp"
 
 namespace ds {
 
@@ -54,6 +55,7 @@ uint32_t Rom::read32(uint32_t offset) const { return offset + 4 <= data.size() ?
 
 void rom_set(std::vector<uint8_t> data) {
     if (data.size() < 0x200) throw Fatal("the ROM file is too small for a DS ROM");
+    rom_files_reset();
     Rom r;
     r.data = std::move(data);
     r.title = text(r.data, 0x00, 12);

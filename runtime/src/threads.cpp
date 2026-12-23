@@ -1,5 +1,7 @@
 #include "threads.hpp"
 
+#include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -23,10 +25,15 @@ constexpr uint32_t kCtxCpsr = 0x00, kCtxR0 = 0x04, kCtxSp = 0x38, kCtxLr = 0x3C,
 
 struct GameThread {
     Coroutine* coroutine;
+    uint32_t start_pc = 0, sp = 0;
+    uint64_t runs = 0;
+    std::array<recomp::TraceEntry, 12> last{};
+    uint32_t last_count = 0;
 };
 
 std::vector<GameThread> threads;
 size_t current = 0;
+recomp::Cpu* thread_cpu = nullptr;  // for the outgoing thread's stack pointer
 std::string pending_fatal;  // an error in another coroutine, rethrown where the first thread continues
 
 uint32_t token_of(size_t id) { return kTokenBase + static_cast<uint32_t>(id) * kTokenStep; }
@@ -58,6 +65,12 @@ void restore_cp(recomp::Cpu& cpu, uint32_t addr) {
 }
 
 void switch_to(size_t id) {
+    GameThread& out = threads[current];
+    out.last_count = std::min<uint32_t>(recomp::trace_pos, static_cast<uint32_t>(out.last.size()));
+    for (uint32_t i = 0; i < out.last_count; ++i)
+        out.last[i] = recomp::trace_ring[(recomp::trace_pos - out.last_count + i) % recomp::kTraceSize];
+    if (thread_cpu) out.sp = recomp::user_reg(*thread_cpu, 13);
+    ++threads[id].runs;
     current = id;
     coroutine_switch(threads[id].coroutine);
     // This thread continues here when another switches back to it.
@@ -73,7 +86,9 @@ void switch_to(size_t id) {
 void threads_reset() {
     threads.clear();
     threads.push_back({coroutine_init()});
+    threads[0].runs = 1;
     current = 0;
+    thread_cpu = nullptr;
     pending_fatal.clear();
 }
 
@@ -86,7 +101,24 @@ bool is_thread_token(uint32_t pc) {
 
 size_t thread_count() { return threads.size(); }
 
+std::vector<ThreadInfo> thread_infos(recomp::Cpu& cpu) {
+    std::vector<ThreadInfo> out;
+    for (size_t i = 0; i < threads.size(); ++i) {
+        const GameThread& t = threads[i];
+        ThreadInfo info;
+        info.token = token_of(i);
+        info.start_pc = t.start_pc;
+        info.runs = t.runs;
+        info.running = i == current;
+        info.sp = info.running ? recomp::user_reg(cpu, 13) : t.sp;
+        if (!info.running) info.last.assign(t.last.begin(), t.last.begin() + t.last_count);
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
 void continue_at(recomp::Cpu& cpu, uint32_t pc) {
+    thread_cpu = &cpu;
     if (is_thread_token(pc)) {
         const size_t id = ((pc & ~1u) - kTokenBase) / kTokenStep;
         if (id >= threads.size()) throw Fatal("continue at an unknown thread token");
@@ -111,6 +143,7 @@ void continue_at(recomp::Cpu& cpu, uint32_t pc) {
         },
         kStackSize);
     threads.push_back({co});
+    threads.back().start_pc = pc;
     switch_to(id);
 }
 
