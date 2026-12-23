@@ -284,6 +284,11 @@ std::string spu_summary() {
                   static_cast<unsigned long long>(s.channel_starts), s.busy_seen,
                   static_cast<unsigned long long>(s.capture_starts));
     std::string out = buf;
+    static const char* const kSources[4] = {"mixer", "channel 1", "channel 3", "channels 1+3"};
+    std::snprintf(buf, sizeof buf, "; master volume %d, output left from %s, right from %s%s%s", spu.master_volume,
+                  kSources[spu.out_left & 3], kSources[spu.out_right & 3], spu.ch1_to_mixer ? "" : ", channel 1 not to the mixer",
+                  spu.ch3_to_mixer ? "" : ", channel 3 not to the mixer");
+    out += buf;
     if (s.bad_reads) out += "; " + std::to_string(s.bad_reads) + " sample reads outside main RAM";
     if (s.capture_add) out += "; capture 'add' mode used (not emulated)";
     return out;

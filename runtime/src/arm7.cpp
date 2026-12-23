@@ -60,8 +60,11 @@ std::array<Alarm, 8> alarms;
 // list). SND_CommandInit sends SHARED_WORK alone in the very first list in all of them, so its ID there
 // tells the version: 29 from about 2006 on (NitroSDK 3 and later), 27 in 2005 (e.g. Advance Wars: Dual
 // Strike: no PREPARE_SEQ, START_PREPARED_SEQ), 25 in 2004 (Super Mario 64 DS: also no SKIP_SEQ and no
-// SURROUND_DECAY; inferred from where its timer, alarm and shared work commands sit). Before the first
-// list the newest numbering applies.
+// MASTER_PAN; inferred from the arguments the game sends: its timer, PCM channel, capture, alarm and output
+// selector commands fit only these places, and 19 comes with 0x3000, a surround decay (0-0x7FFF), not a
+// master volume (0-127); after SHARED_WORK, 27 clears the range a sequence lay in, 28 the one of a bank,
+// 29 (the most frequent) the one of wave archives, so READ_DRIVER_INFO comes first, at 26, never seen).
+// Before the first list the newest numbering applies.
 using C = SndCmd;
 constexpr std::array<SndCmd, 34> kIdsModern = {
     C::StartSeq, C::StopSeq, C::PrepareSeq, C::StartPreparedSeq, C::PauseSeq, C::SkipSeq, C::PlayerParam,
@@ -81,9 +84,11 @@ constexpr std::array<SndCmd, 30> kIds2004 = {
     C::StartSeq, C::StopSeq, C::PauseSeq, C::PlayerParam, C::TrackParam, C::MuteTrack, C::AllocatableChannel,
     C::PlayerLocalVar, C::PlayerGlobalVar, C::StartTimer, C::StopTimer, C::SetupChannelPcm, C::SetupChannelPsg,
     C::SetupChannelNoise, C::SetupCapture, C::SetupAlarm, C::ChannelTimer, C::ChannelVolume, C::ChannelPan,
-    C::MasterVolume, C::MasterPan, C::OutputSelector, C::LockChannel, C::UnlockChannel, C::StopUnlockedChannel,
-    C::SharedWork, C::InvalidateSeq, C::InvalidateBank, C::InvalidateWave, C::ReadDriverInfo};
+    C::SurroundDecay, C::MasterVolume, C::OutputSelector, C::LockChannel, C::UnlockChannel, C::StopUnlockedChannel,
+    C::SharedWork, C::ReadDriverInfo, C::InvalidateSeq, C::InvalidateBank, C::InvalidateWave};
 static_assert(kIdsModern[29] == C::SharedWork && kIds2005[27] == C::SharedWork && kIds2004[25] == C::SharedWork);
+static_assert(kIds2004[19] == C::SurroundDecay && kIds2004[20] == C::MasterVolume && kIds2004[21] == C::OutputSelector &&
+              kIds2004[27] == C::InvalidateSeq && kIds2004[28] == C::InvalidateBank && kIds2004[29] == C::InvalidateWave);
 
 struct SoundIds {
     uint32_t shared_work;

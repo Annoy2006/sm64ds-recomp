@@ -305,10 +305,12 @@ TEST(snd_parameters_and_numbering_2004) {
     send(kList);
     CHECK_EQ(ds::snd_shared_work(), kWork2);
     poke(kSeq, {0x80, 0x7F, 0xFF});
-    // START_SEQ 0, PLAYER_PARAM 3 (player 0, offset 5 = volume, 100, 1 byte), MASTER_VOLUME 19.
+    // START_SEQ 0, PLAYER_PARAM 3 (player 0, offset 5 = volume, 100, 1 byte), MASTER_VOLUME 20, then
+    // SURROUND_DECAY 19 with what the game sends (0x3000): not a master volume (0x3000 & 0x7F would be 0).
     command(kList + 0x40, kList + 0x60, 0, 0, kSeq, 0, kBank);
     command(kList + 0x60, kList + 0x80, 3, 0, 5, 100, 1);
-    command(kList + 0x80, 0, 19, 90, 0, 0, 0);
+    command(kList + 0x80, kList + 0x90, 20, 90, 0, 0, 0);
+    command(kList + 0x90, 0, 19, 0x3000, 0, 0, 0);
     send(kList + 0x40);
     CHECK_EQ(read32(cpu, kWork2), 2u);  // finishCommandTag
     CHECK_EQ(ds::snd_player_active_mask(), 1);
@@ -320,6 +322,20 @@ TEST(snd_parameters_and_numbering_2004) {
     send(kList + 0xA0);
     CHECK_EQ(ds::snd_player_active_mask(), 0);
     CHECK_EQ(read32(cpu, kWork2 + 4) & 1, 0u);
+    // INVALIDATE_SEQ 27 and INVALIDATE_BANK 28 (as the game uses them: the range of the freed data) stop
+    // a player using it; a range around neither stops nothing.
+    command(kList + 0xC0, kList + 0xE0, 0, 0, kSeq, 0, kBank);
+    command(kList + 0xE0, kList + 0x100, 28, kSeq, kSeq + 0x10, 0, 0);
+    command(kList + 0x100, 0, 29, kSeq, kSeq + 0x10, 0, 0);
+    send(kList + 0xC0);
+    CHECK_EQ(ds::snd_player_active_mask(), 1);
+    command(kList + 0x120, 0, 27, kSeq, kSeq + 0x10, 0, 0);
+    send(kList + 0x120);
+    CHECK_EQ(ds::snd_player_active_mask(), 0);
+    command(kList + 0x140, kList + 0x160, 0, 0, kSeq, 0, kBank);
+    command(kList + 0x160, 0, 28, kBank, kBank + 0x100, 0, 0);
+    send(kList + 0x140);
+    CHECK_EQ(ds::snd_player_active_mask(), 0);
 }
 
 TEST(snd_direct_channel_and_timer) {
@@ -358,4 +374,81 @@ TEST(snd_envelope_attack_decay_sustain) {
     CHECK_EQ(ds::spu.ch[4].volume, v & 0xFF);
     CHECK_EQ(ds::spu.ch[4].shift, v >> 8);
     CHECK_EQ(ds::snd_player_active_mask(), 1);
+}
+
+// What Super Mario 64 DS sends when it starts (game.log of 0.10): channels 1 and 3 locked; they play back
+// what captures 0 and 1 record of the left and right mixer (PCM16, 0x200 words, looping); the output is
+// channels 1 + 3 only (their pans 0 and 127 split it into left and right); surround decay 0x3000. The
+// sequence's note must come out, one buffer (1024 frames) later.
+TEST(snd_capture_output_as_in_sm64ds) {
+    Cpu cpu = fresh();
+    write16(cpu, 0x04000184, 0x8408);
+    sound_data(127);
+    constexpr uint32_t kList = 0x02010000, kWork2 = 0x02011000, kBuf1 = 0x02012000, kBuf3 = 0x02013000;
+    auto command = [&](uint32_t at, uint32_t next, uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+        const uint32_t words[6] = {next, id, a0, a1, a2, a3};
+        for (int i = 0; i < 6; ++i) write32(cpu, at + 4 * i, words[i]);
+    };
+    auto send = [&](uint32_t list) { write32(cpu, 0x04000188, 7 | (list << 6)); };
+    command(kList, 0, 25, kWork2, 0, 0, 0);
+    send(kList);
+    poke(kSeq, {0x81, 0x00, 0x3C, 0x7F, 0x60, 0xFF});  // key 60 for 96 ticks
+    const uint32_t cmds[][5] = {
+        {22, 0xA, 0, 0, 0},
+        {11, 1 | 0x200u << 16, kBuf1, 0x200 | 127u << 24, 0u << 16 | 1u << 24 | 1u << 26},
+        {11, 3 | 0x200u << 16, kBuf3, 0x200 | 127u << 24, 127u << 16 | 1u << 24 | 1u << 26},
+        {14, kBuf1, 0x200, 0x20000000, 0},
+        {14, kBuf3, 0x200, 0xA0000000, 0},
+        {21, 3, 3, 1, 1},
+        {9, 0xA, 3, 0, 0},
+        {19, 0x3000, 0, 0, 0},
+        {0, 0, kSeq, 0, kBank},
+    };
+    const uint32_t n = sizeof cmds / sizeof cmds[0];
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t at = kList + 0x40 + 0x20 * i;
+        command(at, i + 1 < n ? at + 0x20 : 0, cmds[i][0], cmds[i][1], cmds[i][2], cmds[i][3], cmds[i][4]);
+    }
+    send(kList + 0x40);
+    CHECK_EQ(read32(cpu, kWork2), 2u);
+    CHECK_EQ(ds::spu.master_volume, 127);
+    CHECK(ds::spu.ch[1].busy && ds::spu.ch[3].busy && ds::spu.cap[0].busy && ds::spu.cap[1].busy);
+    CHECK_EQ(ds::spu.ch[1].volume, 127);  // channels 1 and 3: no surround decay
+    CHECK_EQ(ds::spu.ch[3].volume, 127);
+    CHECK_EQ(ds::snd_player_active_mask(), 1);
+
+    std::vector<int16_t> out;
+    ds::spu_take(out);
+    ds::advance(cpu, ds::kSndFirstInterval);
+    intervals(cpu, 2);  // the note is allocated (channel 4 comes first; 1 and 3 are locked) and started
+    CHECK(ds::spu.ch[4].busy);
+    CHECK_EQ(ds::spu.ch[4].volume, 127);  // pan 64: no surround decay
+    intervals(cpu, 10);  // more than one buffer
+    ds::snd_render_to_now();
+    out.clear();
+    ds::spu_take(out);
+    CHECK(out.size() > 2048);
+    CHECK_EQ(out[out.size() - 2], 8192);  // the mixer's half to each side, back through capture and channel 1
+    CHECK_EQ(out[out.size() - 1], 8192);  // ... and channel 3
+    CHECK(ds::spu.stats.loud_frames > 0);
+
+    // Surround decay on a channel the driver sets up: hard left or right is quieter, the middle is not.
+    ds::snd_list_begin();
+    ds::snd_command(ds::SndCmd::SetupChannelPcm, 5 | 512u << 16, kBuf1, 1 | 127u << 24, 0u << 16 | 1u << 26);
+    ds::snd_command(ds::SndCmd::SetupChannelPcm, 6 | 512u << 16, kBuf1, 1 | 127u << 24, 127u << 16 | 1u << 26);
+    ds::snd_command(ds::SndCmd::SetupChannelPcm, 7 | 512u << 16, kBuf1, 1 | 127u << 24, 64u << 16 | 1u << 26);
+    ds::snd_list_end();
+    CHECK_EQ(ds::spu.ch[5].volume, 109);  // 127 * (0x3000 * 40 + (0x7FFF - 0x3000) * 64) >> 21
+    CHECK_EQ(ds::spu.ch[6].volume, 109);
+    CHECK_EQ(ds::spu.ch[7].volume, 127);
+    ds::snd_list_begin();
+    ds::snd_command(ds::SndCmd::ChannelPan, 1u << 7, 10, 0, 0);
+    ds::snd_command(ds::SndCmd::SurroundDecay, 0, 0, 0, 0);
+    ds::snd_list_end();
+    CHECK_EQ(ds::spu.ch[7].pan, 10);
+    CHECK_EQ(ds::spu.ch[5].volume, 126);  // decay 0 still scales once (as the driver does), then no more
+    ds::snd_list_begin();
+    ds::snd_command(ds::SndCmd::ChannelVolume, 1u << 5, 127, 0, 0);
+    ds::snd_list_end();
+    CHECK_EQ(ds::spu.ch[5].volume, 127);
 }

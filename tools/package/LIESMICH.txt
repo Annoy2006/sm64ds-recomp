@@ -32,7 +32,12 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.10: Ton. Musik und Geräusche spielt jetzt ein Nachbau des Sound-Treibers, der auf dem
+Neu in 0.11: Der Ton ist jetzt zu hören. In 0.10 war er stumm, weil der Nachbau einen Befehl des
+Spiels falsch zugeordnet hat: Der Wert 0x3000 für "Surround" (die Absenkung ganz links und rechts)
+wurde als Master-Lautstärke gelesen, und 0x3000 ergab dort 0. Die Nummern der Befehle sind jetzt
+nach dem Protokoll aus 0.10 korrigiert, auch die für das Freigeben von Musik- und Klangdaten.
+
+In 0.10: Ton. Musik und Geräusche spielt jetzt ein Nachbau des Sound-Treibers, der auf dem
 zweiten Prozessor des DS (ARM7) läuft: er liest die Musikstücke (Sequenzen), Instrumente und
 Klangdaten des Spiels aus dem Speicher und mischt 16 Kanäle wie die Sound-Hardware des DS, mit
 32728 Hz in Stereo. Im Fenster schaltet M den Ton aus und an; die Lautstärke steht als

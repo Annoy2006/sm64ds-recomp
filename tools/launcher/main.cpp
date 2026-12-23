@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -32,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.10";
+constexpr const char* kVersion = "0.11";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -409,6 +410,7 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
 // The sound of the test run, from the report's "sound driver:" and "sound output:" lines.
 void report_sound(Report& r, const GameRun& run, const fs::path& logs) {
     double rendered = -1, audible = 0, peak = 0;
+    int master = -1;
     unsigned long long sequences = 0, ended = 0, notes = 0, no_instrument = 0, no_wave = 0, no_channel = 0;
     bool driver = false, ignored = false;
     for (const std::string& l : run.lines) {
@@ -421,6 +423,8 @@ void report_sound(Report& r, const GameRun& run, const fs::path& logs) {
                                  "%llu without wave, %llu without a free channel)",
                                  &sequences, &ended, &notes, &no_instrument, &no_wave, &no_channel) == 6;
         ignored |= l.find("sound commands ignored") != std::string::npos;
+        if (const size_t mv = l.find("; master volume "); out != std::string::npos && mv != std::string::npos)
+            master = std::atoi(l.c_str() + mv + 16);
     }
     if (rendered < 0) return;  // the run ended before its report
     char buf[200];
@@ -440,8 +444,9 @@ void report_sound(Report& r, const GameRun& run, const fs::path& logs) {
         r.line("Aber: Das Spiel nummeriert seine Ton-Befehle anders als jede bekannte SDK-Version, darum hat die");
         r.line("Runtime sie nicht ausgeführt (im Protokoll: \"sound commands ignored\").");
     } else if (audible < 0.1 && rendered > 5) {
-        r.line("Aber: Im Testlauf war nichts zu hören. Die ersten Ton-Befehle des Spiels stehen im Protokoll");
-        r.line("(\"arm7: sound command\"); sie helfen, den Fehler zu finden.");
+        r.line("Aber: Im Testlauf war nichts zu hören" +
+               std::string(master == 0 ? " (die Master-Lautstärke steht auf 0)" : "") + ". Die ersten Ton-Befehle des");
+        r.line("Spiels stehen im Protokoll (\"arm7: sound command\"); sie helfen, den Fehler zu finden.");
     }
 }
 

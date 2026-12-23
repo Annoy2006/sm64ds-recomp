@@ -176,6 +176,10 @@ struct Driver {
     uint32_t seed = 0x12345678;
     int32_t pan_override = -1;
     std::array<uint8_t, 16> channel_pan{};
+    // Surround decay (SndHw_SetPanEdgeAttenuation): channels panned far to one side get quieter; not 1 and 3,
+    // which play captured sound back.
+    int32_t surround_decay = 0;
+    std::array<uint8_t, 16> channel_volume{};
     uint64_t next = 0;
     int logged_starts = 0;
 };
@@ -187,6 +191,19 @@ uint16_t next_random() {
 }
 
 // ---- Hardware (SndHw_*): channel timers are periods here, the register holds 0x10000 - period ------------
+constexpr uint32_t kPanScaleMask = 0xFFF5;
+int scale_volume_for_pan(int volume, int pan) {
+    const int64_t d = drv.surround_decay;
+    if (pan < 24) return static_cast<int>(volume * (d * (pan + 40) + (0x7FFF - d) * 64) >> 21);
+    if (pan > 104) return static_cast<int>(volume * (-d * (pan - 40) + (d + 0x7FFF) * 64) >> 21);
+    return volume;
+}
+// The volume register for volume at the pan register's value.
+uint8_t hw_volume(int i, int volume, int pan) {
+    drv.channel_volume[i] = static_cast<uint8_t>(volume);
+    if (drv.surround_decay > 0 && (kPanScaleMask >> i & 1)) volume = scale_volume_for_pan(volume, pan);
+    return static_cast<uint8_t>(volume & 0x7F);
+}
 uint8_t hw_pan(int i, int pan) {
     drv.channel_pan[i] = static_cast<uint8_t>(pan & 0x7F);
     return static_cast<uint8_t>(drv.pan_override >= 0 ? drv.pan_override & 0x7F : pan & 0x7F);
@@ -195,10 +212,10 @@ void hw_setup(int i, uint8_t format, int volume, int shift, int timer, int pan) 
     spu_stop(i);
     SpuChannel& c = spu.ch[i];
     c.format = format;
-    c.volume = static_cast<uint8_t>(volume & 0x7F);
+    c.pan = hw_pan(i, pan);
+    c.volume = hw_volume(i, volume, c.pan);
     c.shift = static_cast<uint8_t>(shift & 3);
     c.timer = static_cast<uint16_t>(0x10000 - timer);
-    c.pan = hw_pan(i, pan);
     c.hold = false;
 }
 void hw_setup_pcm(int i, uint32_t addr, int format, int repeat, int loop_start, uint32_t length, int volume, int shift,
@@ -216,10 +233,20 @@ void hw_setup_psg(int i, int duty, int volume, int shift, int timer, int pan) {
 }
 void hw_set_timer(int i, int timer) { spu.ch[i].timer = static_cast<uint16_t>(0x10000 - timer); }
 void hw_set_volume(int i, int volume, int shift) {
-    spu.ch[i].volume = static_cast<uint8_t>(volume & 0x7F);
+    spu.ch[i].volume = hw_volume(i, volume, spu.ch[i].pan);
     spu.ch[i].shift = static_cast<uint8_t>(shift & 3);
 }
-void hw_set_pan(int i, int pan) { spu.ch[i].pan = hw_pan(i, pan); }
+void hw_set_pan(int i, int pan) {
+    spu.ch[i].pan = hw_pan(i, pan);
+    if (drv.surround_decay > 0 && (kPanScaleMask >> i & 1))
+        spu.ch[i].volume = static_cast<uint8_t>(scale_volume_for_pan(drv.channel_volume[i], spu.ch[i].pan) & 0x7F);
+}
+void hw_set_surround_decay(int decay) {
+    drv.surround_decay = decay;
+    for (int i = 0; i < 16; ++i)
+        if (kPanScaleMask >> i & 1)
+            spu.ch[i].volume = static_cast<uint8_t>(scale_volume_for_pan(drv.channel_volume[i], spu.ch[i].pan) & 0x7F);
+}
 bool hw_busy(int i) { return spu.ch[i].busy; }
 
 // ---- LFO, sine ------------------------------------------------------------------------------------------
@@ -1313,6 +1340,7 @@ void snd_command(SndCmd cmd, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
                 if (a0 >> i & 1) hw_set_pan(i, static_cast<int>(a1));
             break;
         case SndCmd::MasterVolume: spu.master_volume = static_cast<uint8_t>(a0 & 0x7F); break;
+        case SndCmd::SurroundDecay: hw_set_surround_decay(static_cast<int32_t>(a0)); break;
         case SndCmd::MasterPan:
             drv.pan_override = static_cast<int32_t>(a0);
             for (int i = 0; i < 16; ++i)
@@ -1352,7 +1380,7 @@ void snd_command(SndCmd cmd, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
             for (int i = 0; i < 16; ++i)
                 if (drv.ch[i].active && drv.ch[i].type == kTypePcm && in_range(drv.ch[i].data, a0, a1)) spu_stop(i);
             break;
-        default: break;  // set up alarm (arm7.cpp), surround decay, read driver info, unknown
+        default: break;  // set up alarm (arm7.cpp), read driver info, unknown
     }
 }
 

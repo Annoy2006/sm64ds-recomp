@@ -220,10 +220,18 @@ dieselbe Struktur hat:
 - Player und Track liegen im Byte-Layout des ARM7, weil `PLAYER_PARAM`/`TRACK_PARAM` über Offsets
   schreiben (z. B. Offset 5 = Lautstärke des Players).
 
-Die Befehlsnummern von SM64DS (2004) sind eine Hypothese aus den gezählten Befehlen: es fehlen gegenüber
-2005 `SkipSeq` und `SurroundDecay`, also 30 Befehle (0 StartSeq ... 25 SharedWork ... 29 ReadDriverInfo).
-Das Protokoll nennt den ersten Befehl jeder Nummer mit seinen Argumenten (`arm7: sound command N (name)`),
-daran lässt sie sich am echten Spiel prüfen.
+Die Befehlsnummern von SM64DS (2004) sind aus den Argumenten erschlossen, die das Spiel schickt (das
+Protokoll nennt den ersten Befehl jeder Nummer: `arm7: sound command N (name): a0 a1 a2 a3`). Gegenüber 2005
+fehlen `SkipSeq` und `MasterPan`; 19 ist `SurroundDecay` (das Spiel schickt 0x3000, eine Master-Lautstärke
+geht nur bis 127: 0.10 las sie als 0 und war stumm), 20 `MasterVolume`, 21 `OutputSelector`; nach
+`SharedWork` (25) kommen 26 `ReadDriverInfo` (nie gesehen), 27 `InvalidateSeq`, 28 `InvalidateBank`,
+29 `InvalidateWave` (27 gab den Bereich einer Sequenz frei, 28 den einer Bank).
+
+SM64DS gibt den Ton über die Capture-Einheiten aus: Kanäle 1 und 3 sind gesperrt und spielen, was Capture
+0 und 1 vom linken und rechten Mixer aufnehmen (PCM16, 0x200 Wörter im Kreis); der Ausgang ist nur
+„Kanal 1 + 3“, deren Pan 0 und 127 ihn in links und rechts teilt. `SurroundDecay` (wie
+`SndHw_SetPanEdgeAttenuation` im AW-Treiber) senkt die Lautstärke weit links oder rechts gepannter Kanäle,
+außer 1 und 3. Der Bericht nennt Master-Lautstärke und Ausgangswahl in der Zeile `sound output:`.
 
 `spu.cpp` mischt die 16 Kanäle wie die Hardware (GBATEK): Lautstärke mit Teiler, Panorama, PCM8/16,
 IMA-ADPCM mit Kopfwort und Zustand am Schleifenanfang, PSG mit Tastgrad, Rauschen (LFSR), Capture 0/1
