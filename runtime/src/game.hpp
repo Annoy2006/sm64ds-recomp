@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "frontend.hpp"
 #include "hw.hpp"
@@ -12,6 +13,19 @@
 #include "rom.hpp"
 
 namespace ds {
+
+// Input at fixed frames, for runs without a window: from frame `start` for `frames` frames, the buttons in
+// `buttons` (bits in Button order) are held, and the touch screen is touched at (x, y) if `touch`.
+struct ScriptedInput {
+    uint64_t start = 0, frames = 1;
+    uint16_t buttons = 0;
+    bool touch = false;
+    int x = 0, y = 0;
+};
+
+// "FRAME+FRAMES=WHAT,..." with WHAT one of A B X Y L R START SELECT UP DOWN LEFT RIGHT or touch:X:Y, several
+// joined by '&' ("300+10=touch:128:96", "600+5=A&RIGHT"). Empty on a syntax error, with the reason in `error`.
+std::vector<ScriptedInput> parse_input_script(const std::string& text, std::string& error);
 
 struct GameOptions {
     std::filesystem::path rom_path;
@@ -27,6 +41,7 @@ struct GameOptions {
     bool window = false;                   // show the game in a window and take input from it (needs SDL3)
     FrontendOptions frontend;
     std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3
+    std::vector<ScriptedInput> input_script;  // input without a window (test runs); ignored with one
 };
 
 // Exit codes of run_game.

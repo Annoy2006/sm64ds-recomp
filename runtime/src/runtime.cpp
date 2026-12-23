@@ -3,6 +3,7 @@
 #include "arm7.hpp"
 #include "card.hpp"
 #include "gpu2d.hpp"
+#include "gpu3d.hpp"
 #include "io.hpp"
 #include "memory.hpp"
 #include "pxi.hpp"
@@ -17,6 +18,7 @@ void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
     pxi_reset();
     card_reset();
     gpu2d_reset();
+    gpu3d_reset();
     cp15_reset();
     threads_reset();
     cpu = {};

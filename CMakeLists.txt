@@ -32,6 +32,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/game.cpp
   runtime/src/frontend_sdl.cpp
   runtime/src/gpu2d.cpp
+  runtime/src/gpu3d.cpp
   runtime/src/input.cpp
   runtime/src/io.cpp
   runtime/src/irq.cpp
@@ -40,6 +41,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/memory.cpp
   runtime/src/png.cpp
   runtime/src/pxi.cpp
+  runtime/src/render3d.cpp
   runtime/src/rom.cpp
   runtime/src/runtime.cpp
   runtime/src/sched.cpp
@@ -62,7 +64,8 @@ target_include_directories(recomp_runtime PRIVATE runtime/src)
 target_link_libraries(recomp_runtime PUBLIC recomp_runtime_core)
 
 add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp tests/runtime/memory_test.cpp
-  tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp tests/runtime/gpu2d_test.cpp tests/runtime/frontend_test.cpp)
+  tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp tests/runtime/gpu2d_test.cpp tests/runtime/gpu3d_test.cpp
+  tests/runtime/frontend_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

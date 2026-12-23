@@ -4,8 +4,8 @@
 // Per engine: text, affine, extended (affine map, 256-color and direct-color bitmap) and large bitmap
 // BGs, OBJs (tiles 16/256 colors, bitmap, affine, 1D/2D mapping, extended palettes), windows 0/1/OBJ,
 // color effects (alpha, brighten, darken, semi-transparent and bitmap OBJs), master brightness,
-// display modes (off, normal, VRAM display). Not yet: mosaic, display capture, main memory display,
-// and the 3D layer on BG0 (transparent until the 3D engine exists).
+// display modes (off, normal, VRAM display), the 3D frame as BG0 of engine A (gpu3d.hpp), display
+// capture. Not yet: mosaic, main memory display.
 #pragma once
 
 #include <array>

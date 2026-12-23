@@ -112,9 +112,13 @@ def main():
     game = kit / "data/build/SM64DS-Game"
     if not game.exists():
         sys.exit("no game program built")
-    save = kit / "data/saves/ASMP.sav"
-    if not save.exists() or save.stat().st_size != 512:
-        sys.exit(f"save file missing or wrong size: {save}")
+    # The test run presses buttons by itself: it plays on a copy of the save file, the real one stays untouched.
+    save, test_save = kit / "data/saves/ASMP.sav", kit / "data/saves/testlauf.sav"
+    if not test_save.exists() or test_save.stat().st_size != 512:
+        sys.exit(f"test run save file missing or wrong size: {test_save}")
+    if save.exists():
+        sys.exit(f"the test run wrote the real save file: {save}")
+    expect(out, "berührt der Testlauf nach 5,5 s den unteren Bildschirm", "data\\saves\\testlauf.sav")
     if not (kit / "data/screens/last.png").exists():
         sys.exit("no screenshot from the test run")
     settings = (kit / "data/build/game_settings.txt").read_text()
@@ -138,6 +142,8 @@ def main():
         print("launcher build: window skipped (this build has no SDL3)")
 
     stamp = game.stat().st_mtime_ns
+    marker = bytes([0xA5]) * 512
+    save.write_bytes(marker)
     code, out = launcher(kit, *common, "--cxx", cxx, "--game-seconds", "1")
     if code != 0:
         print(out)
@@ -147,6 +153,9 @@ def main():
         sys.exit("the second run learned again")
     if game.stat().st_mtime_ns != stamp:
         sys.exit("the game program was linked again although nothing changed")
+    copy = test_save.read_bytes()
+    if save.read_bytes() != marker or copy[:0x10] != marker[:0x10] or copy[0x20:] != marker[0x20:] or copy == marker:
+        sys.exit("the test run did not start from a copy of the save file, or changed the real one")
     print("launcher build: second run ok (all objects and the link reused)")
 
     mingw = os.environ.get("MINGW_CXX")

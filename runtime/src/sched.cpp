@@ -7,6 +7,7 @@
 
 #include "arm7.hpp"
 #include "gpu2d.hpp"
+#include "gpu3d.hpp"
 #include "hw.hpp"
 
 namespace ds {
@@ -124,6 +125,7 @@ void line_event(recomp::Cpu& cpu) {
         dma_trigger(cpu, kDmaVBlank);
         arm7_vblank(cpu);
         gpu2d_vblank();
+        gpu3d_vblank(cpu);
         if (display.on_vblank) display.on_vblank();
     } else if (line == kLines - 1) {
         display.dispstat &= ~0x0001;  // VBlank flag clears in the last line

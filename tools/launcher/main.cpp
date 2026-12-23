@@ -31,7 +31,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.6";
+constexpr const char* kVersion = "0.7";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -348,6 +348,10 @@ struct GameRun {
     std::vector<fs::path> screenshots;          // both screens every 5 seconds (frame_NNNNN.png) and at the end (last.png)
 };
 
+// What the test run does by itself to get past the title screen: touch the lower screen after 5.5 seconds,
+// then press A after 10.5 and 15.5 seconds (just after the screenshots at 5, 10 and 15 seconds).
+constexpr const char* kTestInput = "330+10=touch:128:136,630+5=A,930+5=A";
+
 GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom, const fs::path& extract,
                    const fs::path& data, const fs::path& logs, const std::string& game_code) {
     const fs::path log = logs / "game.log";
@@ -359,10 +363,15 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
             if (f.path().extension() == ".png") fs::remove(f.path(), ec);
+    // The test run touches the screen and presses buttons on its own: it plays on a copy of the save file, so
+    // the one the window uses stays as it is.
+    const fs::path save = data / "saves" / (game_code + ".sav"), test_save = data / "saves" / "testlauf.sav";
+    fs::remove(test_save, ec);
+    if (fs::exists(save, ec)) fs::copy_file(save, test_save, ec);
     GameRun run;
-    run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", data / "saves" / (game_code + ".sav"),
+    run.code = run_process(exe, {"--rom", rom, "--extract", extract, "--save", test_save,
                                  "--seconds", std::to_string(static_cast<int>(opt.game_seconds)), "--status", "2",
-                                 "--screenshots", shots, "--shot-every", "300"},
+                                 "--screenshots", shots, "--shot-every", "300", "--input", kTestInput},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -538,7 +547,9 @@ int main(int argc, char** argv) {
             if (opt.game_seconds > 0) {
                 report.title("Testlauf");
                 report.line("Starte das Spiel für " + std::to_string(static_cast<int>(opt.game_seconds)) +
-                            " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto ...");
+                            " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto. Um über das Titelbild");
+                report.line("hinauszukommen, berührt der Testlauf nach 5,5 s den unteren Bildschirm und drückt nach 10,5 s");
+                report.line("und 15,5 s A. Er spielt mit einer Kopie des Spielstands (data\\saves\\testlauf.sav) ...");
                 // A call into code no recompiled function starts at: learn the address as an entry point,
                 // translate and build again (only the changed files), start again.
                 constexpr int kMaxRounds = 40;
@@ -585,7 +596,7 @@ int main(int argc, char** argv) {
                 report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild. Maus auf dem unteren Bild = Touchscreen.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
                 report.line("        linker Stick oder Steuerkreuz = Steuerkreuz.");
-                report.line("Noch ohne 3D-Grafik und Ton: das 3D-Bild (Mario, Level) fehlt, nur die 2D-Ebenen sind zu sehen.");
+                report.line("Noch ohne Ton.");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }
@@ -600,10 +611,10 @@ int main(int argc, char** argv) {
         }
 
         report.title("Wie es weitergeht");
-        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D-Grafik und Eingabe im Fenster. Der Testlauf zeigt,");
-        report.line("wie weit es kommt; seine Bildschirmfotos liegen in data\\screens. Ruft das Spiel Code an einer Stelle");
-        report.line("auf, die der Recompiler nicht kannte, lernt das Programm sie (data\\learned_entries.txt), baut neu und");
-        report.line("startet noch einmal. 3D-Grafik und Ton kommen in den nächsten Versionen.");
+        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik und Eingabe im Fenster. Der Testlauf");
+        report.line("zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens. Ruft das Spiel Code an einer");
+        report.line("Stelle auf, die der Recompiler nicht kannte, lernt das Programm sie (data\\learned_entries.txt), baut");
+        report.line("neu und startet noch einmal. Der Ton kommt in einer der nächsten Versionen.");
     } catch (const std::exception& e) {
         report.line("");
         report.line(std::string("FEHLER: ") + e.what());

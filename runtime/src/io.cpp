@@ -7,6 +7,7 @@
 
 #include "card.hpp"
 #include "gpu2d.hpp"
+#include "gpu3d.hpp"
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -60,6 +61,10 @@ uint32_t read_word(recomp::Cpu& cpu, uint32_t addr) {
         const int n = static_cast<int>((off - 0x100) / 4);
         return timer_read_counter(n) | (uint32_t{timers[n].control} << 16);
     }
+    if (off >= 0x600 && off < 0x6A4) {
+        uint32_t v = 0;
+        if (gpu3d_read(off, v)) return v;
+    }
     switch (off) {
         case 0x004: timing_read(cpu); return display.dispstat | (uint32_t{display.vcount} << 16);
         case 0x130: return keypad.keyinput | (uint32_t{keypad.keycnt} << 16);
@@ -85,7 +90,6 @@ uint32_t read_word(recomp::Cpu& cpu, uint32_t addr) {
         case 0x2B4: return math.sqrt_result;
         case 0x2B8: return static_cast<uint32_t>(math.sqrt_param);
         case 0x2BC: return static_cast<uint32_t>(math.sqrt_param >> 32);
-        case 0x600: return (1u << 25) | (1u << 26);  // GXSTAT: FIFO empty, geometry engine idle
         case 0x100000: return pxi_read_recv(cpu);
         case 0x100010: return card_read_data(cpu);
         default: break;
@@ -120,7 +124,9 @@ void write_word(recomp::Cpu& cpu, uint32_t addr, uint32_t value, uint32_t mask) 
                     (mask & 0xFFFF) != 0, (mask & 0xFFFF0000u) != 0);
         return;
     }
-    if (off >= 0x400 && off < 0x600) return;  // geometry commands: no 3D engine yet
+    if (off >= 0x400 && off < 0x440) return gpu3d_write_fifo(cpu, value);  // GXFIFO (mirrored)
+    if (off >= 0x440 && off < 0x600) return gpu3d_write_port(cpu, static_cast<uint8_t>(off >> 2), value);
+    if (off == 0x600) return gpu3d_write_gxstat(cpu, value, mask);
     if (off >= 0x1A0 && off < 0x1C0) return card_write_reg(cpu, off - 0x1A0, value, mask);
     switch (off) {
         case 0x004:
@@ -145,7 +151,10 @@ void write_word(recomp::Cpu& cpu, uint32_t addr, uint32_t value, uint32_t mask) 
             irq.ie = merge(irq.ie, value, mask);
             check_irq(cpu);
             return;
-        case 0x214: irq.if_ &= ~(value & mask); return;  // writing 1 acknowledges
+        case 0x214:  // writing 1 acknowledges
+            irq.if_ &= ~(value & mask);
+            gpu3d_check_irq(cpu);  // level-triggered: requested again while its condition holds
+            return;
         case 0x240:
         case 0x244:
         case 0x248:
@@ -181,7 +190,6 @@ void write_word(recomp::Cpu& cpu, uint32_t addr, uint32_t value, uint32_t mask) 
         const uint32_t e = off & 0xFFF;
         if ((off < 0x70 || (off >= 0x1000 && off < 0x1070)) && ((e >= 0x28 && e < 0x30) || (e >= 0x38 && e < 0x40)))
             gpu2d_affine_written(off >= 0x1000 ? 1 : 0, e >= 0x38 ? 3 : 2);
-        if (e == 0x64 && off < 0x70 && (raw_read(0x64) & 0x80000000u)) log_once("display capture is not emulated yet", raw_read(0x64));
         return;
     }
     log_once("I/O write outside the register area", addr);
@@ -193,6 +201,9 @@ void reset() { raw.fill(0); }
 
 uint16_t reg16(uint32_t off) { return off + 1 < kRawSize ? static_cast<uint16_t>(raw[off] | (raw[off + 1] << 8)) : 0; }
 uint32_t reg32(uint32_t off) { return off + 3 < kRawSize ? raw_read(off) : 0; }
+void set_reg32(uint32_t off, uint32_t value) {
+    if (off + 3 < kRawSize) raw_write(off, value, 0xFFFFFFFFu);
+}
 
 uint8_t read8(recomp::Cpu& cpu, uint32_t addr) { return static_cast<uint8_t>(read_word(cpu, addr & ~3u) >> ((addr & 3) * 8)); }
 uint16_t read16(recomp::Cpu& cpu, uint32_t addr) { return static_cast<uint16_t>(read_word(cpu, addr & ~3u) >> ((addr & 2) * 8)); }

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <vector>
 
+#include "gpu3d.hpp"
 #include "hw.hpp"
 #include "io.hpp"
 #include "log.hpp"
 #include "memory.hpp"
+#include "vram_reader.hpp"
 
 namespace ds {
 
@@ -21,38 +23,6 @@ enum Layer { kBg0, kBg1, kBg2, kBg3, kObj, kBackdrop };
 enum ObjFlag : uint8_t { kSemiTransparent = 1, kBitmapObj = 2 };
 
 uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
-
-// Reads of a VRAM view. Slots backed by exactly one bank are read through a pointer; the others (none or
-// several banks, ORed) take the slow path. The pointers are taken again when the VRAM mapping changed.
-struct ViewReader {
-    View view = View::ABg;
-    uint32_t mask = 0;
-    unsigned shift = 14;
-    uint32_t generation = 0;
-    bool loaded = false;
-    std::array<const uint8_t*, 64> slots{};
-
-    void load(View v) {
-        if (loaded && view == v && generation == mem.view_generation) return;
-        loaded = true;
-        generation = mem.view_generation;
-        view = v;
-        const ViewInfo& info = view_info(v);
-        mask = info.size - 1;
-        shift = info.slot_shift;
-        for (uint32_t i = 0; i < (info.size >> shift) && i < slots.size(); ++i) slots[i] = view_pointer(v, i << shift);
-    }
-    uint8_t read8(uint32_t off) const {
-        off &= mask;
-        const uint8_t* p = slots[off >> shift];
-        return p ? p[off & ((1u << shift) - 1)] : view_read8(view, off);
-    }
-    uint16_t read16(uint32_t off) const {
-        off &= mask & ~1u;
-        const uint8_t* p = slots[off >> shift];
-        return p ? le16(p + (off & ((1u << shift) - 1))) : view_read16(view, off);
-    }
-};
 
 // The kinds of BG a mode gives each layer (GBATEK "DS Video BG Modes / Control").
 enum BgKind { kNone, kText, kAffine, kExtended, kLarge };
@@ -71,6 +41,19 @@ uint16_t blend_alpha(uint16_t a, uint16_t b, int eva, int evb) {
         out |= static_cast<uint16_t>(c << s);
     }
     return out;
+}
+
+// The 3D layer over a 2nd target: blended with the 3D pixel's own alpha (0-30).
+uint16_t blend_3d(uint16_t a, uint16_t b, int alpha) {
+    uint16_t out = 0;
+    for (int s = 0; s < 15; s += 5)
+        out |= static_cast<uint16_t>(((((a >> s) & 31) * (alpha + 1) + ((b >> s) & 31) * (31 - alpha)) >> 5) << s);
+    return out;
+}
+
+// A 3D pixel (6 bits per channel) as a 15-bit color.
+uint16_t rgb15_from_3d(uint32_t c) {
+    return static_cast<uint16_t>(((c & 63) >> 1) | ((((c >> 8) & 63) >> 1) << 5) | ((((c >> 16) & 63) >> 1) << 10));
 }
 
 uint16_t brighten(uint16_t a, int evy) {
@@ -139,6 +122,7 @@ public:
             lut_key_ = lut_key;
             for (uint32_t c = 0; c < 0x8000; ++c) lut_[c] = to_screen(static_cast<uint16_t>(c), bright_mode, factor);
         }
+        bool drawn = false;
         if (!enabled) {
             std::fill(dst, dst + kScreenWidth, kBlack);
         } else if (display_mode == 0) {
@@ -154,8 +138,10 @@ public:
             std::fill(dst, dst + kScreenWidth, kWhite);
         } else {
             draw(line, dispcnt);
+            drawn = true;
             for (int x = 0; x < kScreenWidth; ++x) dst[x] = lut_[final_[x]];
         }
+        if (!id_ && enabled) capture(line, dispcnt, drawn);
         // The affine reference points move on by PB/PD each line.
         for (int a = 0; a < 2; ++a) {
             ref_x_[a] += static_cast<int16_t>(r16(0x22 + 0x10 * a));
@@ -178,14 +164,19 @@ private:
         obj_ext_.load(id_ ? View::BObjExtPal : View::AObjExtPal);
 
         const uint32_t mode = dispcnt & 7;
+        const bool bg0_3d = !id_ && (dispcnt & 8);
         std::array<uint16_t, 4> cnt{};
         std::array<bool, 4> on{};
         for (int n = 0; n < 4; ++n) {
             cnt[n] = r16(0x08 + 2 * n);
             BgKind kind = kModes[(id_ && mode > 5) ? 7 : mode][n];  // engine B has modes 0-5 only
-            if (n == 0 && !id_ && (dispcnt & 8)) kind = kNone;  // the 3D layer: not rendered yet
-            on[n] = (dispcnt & (0x100u << n)) && kind != kNone;
+            const bool is_3d = n == 0 && !id_ && (dispcnt & 8);  // BG0 of engine A shows the 3D frame
+            on[n] = (dispcnt & (0x100u << n)) && (kind != kNone || is_3d);
             if (!on[n]) continue;
+            if (is_3d) {
+                layer_3d(line);
+                continue;
+            }
             switch (kind) {
                 case kText: text_bg(n, line, dispcnt, cnt[n]); break;
                 case kAffine:
@@ -250,7 +241,9 @@ private:
             }
             uint16_t c = color[0];
             const bool second_target = bldcnt & (0x100 << layer[1]);
-            if (layer[0] == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && second_target) {
+            if (layer[0] == kBg0 && bg0_3d && second_target) {
+                c = blend_3d(color[0], color[1], alpha_3d_[x]);
+            } else if (layer[0] == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && second_target) {
                 if (obj_flags_[x] & kBitmapObj) {
                     const int a = obj_alpha_[x] + 1;
                     c = blend_alpha(color[0], color[1], a, 16 - a);
@@ -263,6 +256,79 @@ private:
                 else if (effect == 3) c = darken(c, evy);
             }
             final_[x] = c;
+        }
+    }
+
+    // The 3D frame as BG0, scrolled horizontally by BG0HOFS (-256..255).
+    void layer_3d(int line) {
+        auto& dst = bg_line_[0];
+        const uint32_t* src = gpu3d_line(line);
+        const int hofs = static_cast<int>(static_cast<int16_t>(r16(0x10) << 7) >> 7);
+        for (int x = 0; x < kScreenWidth; ++x) {
+            const int sx = x + hofs;
+            const uint32_t c = (sx >= 0 && sx < kScreenWidth) ? src[sx] : 0;
+            dst[x] = c ? static_cast<uint16_t>(rgb15_from_3d(c) | kOpaque) : 0;
+            alpha_3d_[x] = static_cast<uint8_t>(std::min<uint32_t>(c >> 24, 31));
+        }
+    }
+
+    // Display capture (DISPCAPCNT): one line of source A (the engine's picture or the 3D frame) and/or
+    // source B (a VRAM bank), blended, into a VRAM bank. Runs from line 0 while the enable bit is set and
+    // clears it at the end, as the hardware does.
+    void capture(int line, uint32_t dispcnt, bool drawn) {
+        uint32_t cap = r32(0x64);
+        if (line == 0) capturing_ = cap & 0x80000000u;
+        if (!capturing_) return;
+        const uint32_t size = (cap >> 20) & 3;
+        const int width = size == 0 ? 128 : 256;
+        const int height = size == 0 ? 128 : size == 1 ? 64 : size == 2 ? 128 : 192;
+        if (line >= height) return;
+        const uint32_t source = (cap >> 29) & 3;
+        std::array<uint16_t, kScreenWidth> a{}, b{};
+        if (source != 1) {
+            if (cap & (1u << 24)) {
+                const uint32_t* src = gpu3d_line(line);
+                for (int x = 0; x < width; ++x) a[x] = src[x] ? static_cast<uint16_t>(rgb15_from_3d(src[x]) | 0x8000) : 0;
+            } else {
+                if (!drawn) draw(line, dispcnt);
+                for (int x = 0; x < width; ++x) a[x] = final_[x] | 0x8000;
+            }
+        }
+        if (source != 0) {
+            if (cap & (1u << 25)) {
+                log_once("display capture from main memory is not emulated", cap);
+            } else {
+                const std::vector<uint8_t>& bank = mem.vram[(dispcnt >> 18) & 3];
+                const uint32_t base = ((cap >> 26) & 3) * 0x8000u + static_cast<uint32_t>(line) * kScreenWidth * 2;
+                for (int x = 0; x < width; ++x) b[x] = le16(&bank[(base + static_cast<uint32_t>(x) * 2) & 0x1FFFF]);
+            }
+        }
+        const uint32_t dst_bank = (cap >> 16) & 3;
+        // The hardware writes only to a bank mapped to the CPU (LCDC); otherwise nothing is captured.
+        const bool writable = (mem.vramcnt[dst_bank] & 0x87) == 0x80;
+        std::vector<uint8_t>& dst = mem.vram[dst_bank];
+        const uint32_t dst_base = ((cap >> 18) & 3) * 0x8000u + static_cast<uint32_t>(line * width) * 2;
+        const int eva = std::min<int>(16, cap & 31), evb = std::min<int>(16, (cap >> 8) & 31);
+        for (int x = 0; x < width && writable; ++x) {
+            uint16_t c;
+            if (source == 0) {
+                c = a[x];
+            } else if (source == 1) {
+                c = b[x];
+            } else {
+                const int aa = (a[x] >> 15) * eva, ab = (b[x] >> 15) * evb;
+                c = 0;
+                for (int s = 0; s < 15; s += 5)
+                    c |= static_cast<uint16_t>(std::min(31, (((a[x] >> s) & 31) * aa + ((b[x] >> s) & 31) * ab) >> 4) << s);
+                if (aa || ab) c |= 0x8000;
+            }
+            const uint32_t o = (dst_base + static_cast<uint32_t>(x) * 2) & 0x1FFFF;
+            dst[o] = static_cast<uint8_t>(c);
+            dst[o + 1] = static_cast<uint8_t>(c >> 8);
+        }
+        if (line == height - 1) {
+            capturing_ = false;
+            io::set_reg32(0x64, cap & ~0x80000000u);
         }
     }
 
@@ -531,6 +597,8 @@ private:
     std::array<uint16_t, kScreenWidth> obj_line_{}, final_{};
     std::array<uint8_t, kScreenWidth> obj_prio_{}, obj_flags_{}, obj_alpha_{};
     std::array<bool, kScreenWidth> obj_win_{};
+    std::array<uint8_t, kScreenWidth> alpha_3d_{};
+    bool capturing_ = false;
     std::vector<uint32_t> lut_ = std::vector<uint32_t>(0x8000);
     int lut_key_ = -1;
 };

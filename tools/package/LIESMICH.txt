@@ -20,7 +20,10 @@ Was das Programm macht
    tools\). Vorher fragt es nach. Der Download wird anhand seiner SHA-256-Prüfsumme geprüft.
    Das erste Bauen dauert einige Minuten; danach werden unveränderte Dateien wiederverwendet.
 7. Es startet das Spiel für einen Testlauf von 20 Sekunden ohne Fenster und macht alle
-   5 Sekunden ein Bildschirmfoto beider Bildschirme (data\screens\). Ruft das Spiel Code an
+   5 Sekunden ein Bildschirmfoto beider Bildschirme (data\screens\). Um über das Titelbild
+   hinauszukommen, berührt der Testlauf nach 5,5 Sekunden den unteren Bildschirm und drückt
+   nach 10,5 und 15,5 Sekunden A. Er spielt mit einer Kopie deines Spielstands
+   (data\saves\testlauf.sav); dein eigentlicher Spielstand bleibt unverändert. Ruft das Spiel Code an
    einer Stelle auf, die der Recompiler nicht kannte, merkt sich das Programm die Stelle
    (data\learned_entries.txt), übersetzt und baut neu (nur geänderte Dateien) und startet noch
    einmal, bis zu 40 Mal.
@@ -29,8 +32,11 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Was es noch nicht kann: 3D-Grafik und Ton. Zu sehen sind nur die 2D-Ebenen der beiden
-Bildschirme; Mario, die Level und alles andere in 3D fehlen noch. Kommt in den nächsten Versionen.
+Neu in 0.7: 3D-Grafik. Die 3D-Befehle des Spiels werden verarbeitet und in Software gezeichnet,
+in der Auflösung des DS (256x192): Texturen, Licht, Transparenz, Nebel, Kantenlinien, Toon-Shading.
+
+Was es noch nicht kann: Ton. Außerdem fehlen noch Kantenglättung (Anti-Aliasing) im 3D-Bild
+und Feinheiten, die erst mit dem echten Spiel auffallen werden.
 
 
 Steuerung im Fenster
@@ -73,7 +79,7 @@ Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\extract\   das entpackte ROM
   data\gen\       der übersetzte Spielcode (C++)
   data\build\     das gebaute Spielprogramm und seine Zwischendateien
-  data\saves\     Spielstände (z. B. ASMP.sav)
+  data\saves\     Spielstände (z. B. ASMP.sav; testlauf.sav ist die Kopie für den Testlauf)
   data\config\    eine selbst erzeugte Konfiguration (nur falls nötig)
   data\logs\      Protokolle von dsd, vom Bauen, vom Testlauf (game.log) und vom Spielen
                   im Fenster (game-window.log)

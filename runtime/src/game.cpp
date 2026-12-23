@@ -1,5 +1,8 @@
 #include "game.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -9,6 +12,7 @@
 
 #include "arm7.hpp"
 #include "card.hpp"
+#include "gpu3d.hpp"
 #include "log.hpp"
 #include "memory.hpp"
 #include "png.hpp"
@@ -31,8 +35,44 @@ struct Run {
     uint64_t next_shot = 0;  // the frame of the next screenshot
     bool stopping = false;  // a limit was reached: the Fatal that unwinds the game is the regular end
     std::string stop_reason;
+    size_t script_started = 0;  // scripted inputs logged as started
+    int script_active = -1;     // the inputs held now, as a key (-1: none applied yet)
 };
 Run* run = nullptr;
+
+const char* const kScriptButtons[] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y"};
+
+// Scripted input (runs without a window): what is held at this frame, applied when it changes.
+void scripted_input() {
+    const std::vector<ScriptedInput>& script = run->options.input_script;
+    const uint64_t frame = display.frames;
+    InputState in;
+    int key = 0;
+    for (size_t i = 0; i < script.size(); ++i) {
+        const ScriptedInput& e = script[i];
+        if (frame < e.start || frame >= e.start + e.frames) continue;
+        key |= 1 << i;
+        for (int b = 0; b < kButtonCount; ++b)
+            if (e.buttons & (1u << b)) in.held[b] = true;
+        if (e.touch) {
+            in.touching = true;
+            in.touch_x = e.x;
+            in.touch_y = e.y;
+        }
+        if (i >= run->script_started) {
+            std::string what;
+            for (int b = 0; b < kButtonCount; ++b)
+                if (e.buttons & (1u << b)) what += std::string(what.empty() ? "" : "+") + kScriptButtons[b];
+            if (e.touch) what += (what.empty() ? "" : "+") + std::string("touch ") + std::to_string(e.x) + "," + std::to_string(e.y);
+            log("input: frame " + std::to_string(frame) + ", " + what + " for " + std::to_string(e.frames) + " frames");
+            run->script_started = i + 1;
+        }
+    }
+    if (key != run->script_active) {
+        apply_input(in);
+        run->script_active = key;
+    }
+}
 
 double host_seconds() { return std::chrono::duration<double>(Clock::now() - run->start).count(); }
 
@@ -90,6 +130,7 @@ void on_poll(recomp::Cpu&) {
     if (run->stopping) return;  // already unwinding (another coroutine)
     if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
     if (run->options.window && !frontend_update()) stop("window closed");
+    if (!run->options.window && !run->options.input_script.empty()) scripted_input();
     if (run->time_up.load(std::memory_order_relaxed))
         stop("time limit reached (" + std::to_string(static_cast<int>(run->options.seconds)) + " s)");
     if (run->options.max_frames && display.frames >= run->options.max_frames)
@@ -140,6 +181,50 @@ std::vector<uint8_t> read_secure_area(const std::filesystem::path& extract_dir) 
 }
 
 }  // namespace
+
+std::vector<ScriptedInput> parse_input_script(const std::string& text, std::string& error) {
+    std::vector<ScriptedInput> out;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        const size_t comma = std::min(text.find(',', pos), text.size());
+        const std::string item = text.substr(pos, comma - pos);
+        pos = comma + 1;
+        if (item.empty()) {
+            if (comma == text.size()) break;
+            continue;
+        }
+        ScriptedInput e;
+        const size_t plus = item.find('+'), eq = item.find('=');
+        if (plus == std::string::npos || eq == std::string::npos || plus > eq) {
+            error = "\"" + item + "\": expected FRAME+FRAMES=WHAT";
+            return {};
+        }
+        char* end = nullptr;
+        e.start = std::strtoull(item.c_str(), &end, 10);
+        if (end != item.c_str() + plus) { error = "\"" + item + "\": the frame is not a number"; return {}; }
+        e.frames = std::strtoull(item.c_str() + plus + 1, &end, 10);
+        if (end != item.c_str() + eq || e.frames == 0) { error = "\"" + item + "\": the length is not a number above 0"; return {}; }
+        size_t p = eq + 1;
+        while (p <= item.size()) {
+            const size_t amp = std::min(item.find('&', p), item.size());
+            std::string what = item.substr(p, amp - p);
+            p = amp + 1;
+            for (char& c : what) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            if (what.rfind("TOUCH:", 0) == 0) {
+                if (std::sscanf(what.c_str() + 6, "%d:%d", &e.x, &e.y) != 2) { error = "\"" + item + "\": touch:X:Y expected"; return {}; }
+                e.touch = true;
+                continue;
+            }
+            int b = 0;
+            while (b < kButtonCount && what != kScriptButtons[b]) ++b;
+            if (b == kButtonCount) { error = "\"" + item + "\": unknown button \"" + what + "\""; return {}; }
+            e.buttons |= static_cast<uint16_t>(1u << b);
+        }
+        out.push_back(e);
+    }
+    if (out.size() > 30) { error = "at most 30 inputs"; return {}; }
+    return out;
+}
 
 int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleInfo* const* modules, size_t module_count) {
     Run state;
@@ -234,6 +319,11 @@ std::string game_report(recomp::Cpu& cpu) {
     std::snprintf(buf, sizeof buf, "card: %llu ROM reads (%llu bytes), %llu save reads, %llu save writes\n",
                   static_cast<unsigned long long>(card_stats.rom_reads), static_cast<unsigned long long>(card_stats.rom_bytes),
                   static_cast<unsigned long long>(card_stats.backup_reads), static_cast<unsigned long long>(card_stats.backup_writes));
+    s += buf;
+    std::snprintf(buf, sizeof buf, "3D: %llu commands, %llu swaps, %llu frames rendered; last list %u polygons, %u vertices%s\n",
+                  static_cast<unsigned long long>(gpu3d_stats.commands), static_cast<unsigned long long>(gpu3d_stats.swaps),
+                  static_cast<unsigned long long>(gpu3d_stats.frames_rendered), gpu3d_stats.polygons, gpu3d_stats.vertices,
+                  gpu3d_stats.overflow ? " (polygon or vertex RAM ran full)" : "");
     s += buf;
     if (screens.frame > 0) s += "screens at frame " + std::to_string(screens.frame) + ":\n" + screens_text(screens);
     s += "registers:";

@@ -39,7 +39,9 @@ int usage() {
     std::fprintf(stderr,
                  "usage: game --rom FILE [--extract DIR] [--save FILE] [--seconds N] [--frames N] [--language N]\n"
                  "            [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]\n"
-                 "            [--window] [--scale N] [--fullscreen]\n");
+                 "            [--window] [--scale N] [--fullscreen] [--input FRAME+FRAMES=WHAT,...]\n"
+                 "  --input: without a window, hold buttons or touch at fixed frames: WHAT is A B X Y L R START SELECT\n"
+                 "           UP DOWN LEFT RIGHT or touch:X:Y, several joined by '&' (\"300+10=touch:128:96,600+5=A\")\n");
     return ds::kGameSetup;
 }
 
@@ -165,6 +167,14 @@ int main(int argc, char** argv) {
         else if (a == "--status") options.status_interval = std::atof(v.c_str());
         else if (a == "--crash-test") options.crash_test = v;
         else if (a == "--scale") options.frontend.scale = std::atoi(v.c_str());
+        else if (a == "--input") {
+            std::string error;
+            options.input_script = ds::parse_input_script(v, error);
+            if (!error.empty()) {
+                std::fprintf(stderr, "--input: %s\n", error.c_str());
+                return usage();
+            }
+        }
         else return usage();
     }
     if (options.rom_path.empty()) return usage();

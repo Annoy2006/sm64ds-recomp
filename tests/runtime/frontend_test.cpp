@@ -7,6 +7,7 @@
 #include "arm7.hpp"
 #include "fixtures.hpp"
 #include "frontend.hpp"
+#include "game.hpp"
 #include "gpu2d.hpp"
 #include "hw.hpp"
 #include "test.hpp"
@@ -16,6 +17,28 @@
 #endif
 
 using namespace fixtures;
+
+TEST(input_script) {
+    std::string error;
+    auto script = ds::parse_input_script("300+10=touch:128:96,600+5=a&Right&Y", error);
+    CHECK(error.empty());
+    CHECK_EQ(script.size(), 2u);
+    CHECK_EQ(script[0].start, 300u);
+    CHECK_EQ(script[0].frames, 10u);
+    CHECK(script[0].touch);
+    CHECK_EQ(script[0].x, 128);
+    CHECK_EQ(script[0].y, 96);
+    CHECK_EQ(script[0].buttons, 0u);
+    CHECK_EQ(script[1].start, 600u);
+    CHECK(!script[1].touch);
+    CHECK_EQ(script[1].buttons, (1u << ds::kButtonA) | (1u << ds::kRight) | (1u << ds::kButtonY));
+    CHECK(ds::parse_input_script("", error).empty() && error.empty());
+    for (const char* bad : {"300=A", "300+0=A", "x+5=A", "300+5=JUMP", "300+5=touch:12", "300+5", "5=A+3"}) {
+        error.clear();
+        CHECK(ds::parse_input_script(bad, error).empty());
+        CHECK(!error.empty());
+    }
+}
 
 TEST(input_mapping) {
     recomp::Cpu cpu = fresh();

@@ -35,20 +35,23 @@ FUNC entry
     add r11, r4, #0x100              @ for halfword accesses above 0xFF
     ldr r10, =RESULTS
 
-    @ Both screens a known color for the screenshot check: engine A on top with a red backdrop, engine B
-    @ below with a blue one (display mode 1, no layers).
-    ldr r0, =0x8203
-    str r0, [r4, #0x304]             @ POWCNT1: LCDs, engines A and B, A on the top screen
+    @ Both screens a known color for the screenshot check: engine A on top with a red backdrop and the 3D
+    @ layer (a green triangle) on BG0, engine B below with a blue backdrop (display mode 1).
+    ldr r0, =0x820F
+    str r0, [r4, #0x304]             @ POWCNT1: LCDs, engines A and B, 3D engines, A on the top screen
     mov r0, #0x10000
-    str r0, [r4]                     @ DISPCNT A
     add r1, r4, #0x1000
-    str r0, [r1]                     @ DISPCNT B
+    str r0, [r1]                     @ DISPCNT B: no layers
+    ldr r0, =0x10108
+    str r0, [r4]                     @ DISPCNT A: BG0 on, BG0 is 3D
     mov r1, #0x05000000
     ldr r0, =0x001F
     strh r0, [r1]                    @ engine A backdrop: red
     ldr r0, =0x7C00
     add r1, r1, #0x400
     strh r0, [r1]                    @ engine B backdrop: blue
+
+    bl draw_3d
 
     ldr r0, =secure_area             @ 0, 1: secure area as loaded
     ldr r1, [r0]
@@ -302,6 +305,17 @@ FUNC entry
 
     ldr r0, =0x600DF00D
     str r0, [r10, #112]              @ 28: end marker
+
+    @ Input at frame 30 (the test holds A, Right and Y from frame 25 to 34 in one run).
+    ldr r8, =0x027FFC3C
+1:  ldr r0, [r8]
+    cmp r0, #30
+    blo 1b
+    ldrh r0, [r11, #0x30]
+    str r0, [r10, #116]              @ 29: KEYINPUT
+    ldr r0, =0x027FFFA8
+    ldrh r0, [r0]
+    str r0, [r10, #120]              @ 30: X/Y buttons
 1:  b 1b                             @ the host stops after its frame limit
 ENDF entry
 
@@ -323,3 +337,43 @@ FUNC recv_word
     bx lr
 ENDF recv_word
     .ltorg
+
+@ A green triangle through the 3D engine, from clip (-0.5, -0.5), (0.5, -0.5), (0, 0.5): on the screen
+@ (64, 144), (192, 144), (128, 48). Set-up through the command ports, the triangle as packed GXFIFO words.
+    .p2align 2
+FUNC draw_3d
+    ldr r1, =0x04000400
+    mov r0, #0
+    str r0, [r4, #0x60]              @ DISP3DCNT
+    ldr r2, =0x04000350
+    str r0, [r2]                     @ clear color: transparent
+    ldr r0, =0x7FFF
+    str r0, [r2, #4]                 @ clear depth: far
+    mov r0, #0
+    str r0, [r1, #0x40]              @ MTX_MODE projection
+    str r0, [r1, #0x54]              @ MTX_IDENTITY
+    mov r0, #2
+    str r0, [r1, #0x40]              @ MTX_MODE position and vector
+    str r0, [r1, #0x54]              @ MTX_IDENTITY
+    ldr r0, =0xBFFF0000
+    str r0, [r1, #0x180]             @ VIEWPORT 0,0 - 255,191
+    ldr r0, =0x001F00C0
+    str r0, [r1, #0xA4]              @ POLYGON_ATTR: alpha 31, both sides
+    adr r2, gx_words
+    ldr r3, =(gx_words_end - gx_words) / 4
+1:  ldr r0, [r2], #4
+    str r0, [r1]                     @ GXFIFO
+    subs r3, r3, #1
+    bne 1b
+    bx lr
+gx_words:
+    .word 0x23232040                 @ BEGIN_VTXS, COLOR, VTX_16, VTX_16
+    .word 0                          @ triangles
+    .word 0x03E0                     @ green
+    .word 0xF800F800, 0              @ (-0.5, -0.5, 0)
+    .word 0xF8000800, 0              @ (0.5, -0.5, 0)
+    .word 0x00504123                 @ VTX_16, END_VTXS, SWAP_BUFFERS
+    .word 0x08000000, 0              @ (0, 0.5, 0)
+    .word 0                          @ SWAP_BUFFERS parameter
+gx_words_end:
+ENDF draw_3d

@@ -58,7 +58,10 @@ def bcd_ok(v, lo, hi):
     return (v & 0xF) <= 9 and (v >> 4) <= 9 and lo <= (v >> 4) * 10 + (v & 0xF) <= hi
 
 
-def expected(first_run):
+INPUT_SCRIPT = "25+10=A&RIGHT&Y"
+
+
+def expected(first_run, scripted=False):
     alarm = 7 | ((2 | (0x55 << 8)) << 6)
     return [
         ("secure area ID", lambda v: v == 0xE7FFDEFF),
@@ -90,6 +93,10 @@ def expected(first_run):
         ("MAC address", lambda v: v == 0x45BF0900),
         ("callback in the middle of a function (learned entry)", lambda v: v == 0x1EA4ED00),
         ("end marker", lambda v: v == 0x600DF00D),
+        ("KEYINPUT at frame 30" + (" (A and Right held)" if scripted else ""),
+         lambda v: v == (0x3EE if scripted else 0x3FF)),
+        ("X/Y buttons at frame 30" + (" (Y held)" if scripted else ""),
+         lambda v: v == (0x2400 if scripted else 0x2C00)),
     ]
 
 
@@ -143,7 +150,7 @@ def build(work):
 
 def start(game, rom, save, extract=None, extra=()):
     args = [str(game), "--rom", str(rom), "--virtual", "--frames", "40", "--status", "0", "--save", str(save),
-            "--dump", f"{RESULTS:x}", "29", *extra]
+            "--dump", f"{RESULTS:x}", "31", *extra]
     if extract:
         args += ["--extract", str(extract)]
     p = subprocess.run(args, capture_output=True, text=True, timeout=120)
@@ -193,20 +200,26 @@ def png_pixels(path):
 
 
 def check_screenshots(shots, log):
-    """The game colors the top screen red and the bottom one blue: every 16 frames and at the end."""
+    """The game colors the top screen red with a green 3D triangle ((64, 144), (192, 144), (128, 48)) and
+    the bottom one blue: every 16 frames and at the end."""
     names = sorted(f.name for f in shots.glob("*.png"))
     want = ["frame_00016.png", "frame_00032.png", "last.png"]
     good = names == want
     print(f"  {'ok  ' if good else 'FAIL'} screenshots: {', '.join(names) or 'none'}")
     if good:
         width, height, rows = png_pixels(shots / "last.png")
-        red, blue = bytes([0xFB, 0, 0]), bytes([0, 0, 0xFB])
-        pixels_ok = (width, height) == (256, 384) and all(rows[y] == red * 256 for y in range(192)) \
+        red, green, blue = bytes([0xFB, 0, 0]), bytes([0, 0xFB, 0]), bytes([0, 0, 0xFB])
+        px = lambda x, y: rows[y][3 * x:3 * x + 3]
+        triangle_ok = px(128, 100) == green and px(70, 140) == green and px(60, 140) == red \
+            and px(128, 40) == red and px(128, 150) == red
+        top_ok = all(rows[y] == red * 256 for y in list(range(48)) + list(range(144, 192))) and triangle_ok
+        pixels_ok = (width, height) == (256, 384) and top_ok \
             and all(rows[y] == blue * 256 for y in range(192, 384))
-        print(f"  {'ok  ' if pixels_ok else 'FAIL'} last.png: {width}x{height}, top red, bottom blue")
+        print(f"  {'ok  ' if pixels_ok else 'FAIL'} last.png: {width}x{height}, top red with the green 3D triangle,"
+              f" bottom blue")
         good &= pixels_ok
-    text_ok = "screens at frame" in log and "top screen: 1 colors; most common: #fb0000 100%" in log \
-        and "bottom screen: 1 colors; most common: #0000fb 100%" in log
+    text_ok = "screens at frame" in log and "top screen: 2 colors; most common: #fb0000" in log \
+        and "#00fb00" in log and "bottom screen: 1 colors; most common: #0000fb 100%" in log
     print(f"  {'ok  ' if text_ok else 'FAIL'} text picture in the report")
     return good and text_ok
 
@@ -224,8 +237,12 @@ def main():
     shots = WORK / "screens"
     for f in shots.glob("*.png"):
         f.unlink()
-    code, values, log = start(game, rom, save, extra=("--screenshots", str(shots), "--shot-every", "16"))
-    ok &= check("first run", code, values, log, expected(True))
+    code, values, log = start(game, rom, save,
+                              extra=("--screenshots", str(shots), "--shot-every", "16", "--input", INPUT_SCRIPT))
+    ok &= check("first run", code, values, log, expected(True, scripted=True))
+    good = "input: frame 25, A+RIGHT+Y for 10 frames" in log
+    print(f"  {'ok  ' if good else 'FAIL'} scripted input in the log")
+    ok &= good
     ok &= check_screenshots(shots, log)
     data = save.read_bytes() if save.exists() else b""
     want = bytearray(b"\xff" * 512)

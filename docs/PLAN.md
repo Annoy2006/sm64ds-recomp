@@ -19,7 +19,7 @@
 | Interrupts, Timer, DMA, IPC-FIFO, Divider | auf Registerebene nachbilden |
 | 2D-Engines A/B | pro Zeile in Software rendern (Menüs, unterer Bildschirm) |
 | 3D-Geometrie-Engine | vollständig nachbilden: Matrizen, Licht, Polygone, Texturen |
-| 3D-Rendering | eigener OpenGL-Renderer, höher auflösend als 256×192 |
+| 3D-Rendering | zuerst in Software, in der Auflösung des DS (256×192), so nah an der Hardware wie möglich; später ein GPU-Renderer für höhere Auflösung |
 | Kartenbus | Dateien und Overlays aus `rom/sm64ds.nds` lesen |
 
 ## Phasen
@@ -69,12 +69,18 @@
 - [x] 2D-Engines A und B (zeilenweise; BGs, OBJs, Fenster, Farbeffekte, Helligkeit), Tests nach GBATEK.
 - [x] Fenster mit beiden Bildschirmen (SDL3), Bildschirmfotos (PNG und Textbild) im Testlauf.
 - [x] Tastatur, Gamepad, Touchscreen über die Maus; das Spiel startet auch für sich (`Spielen.bat`).
-- [ ] Mosaik, Display-Capture, Main-Memory-Display (bisher nicht gebraucht; das Spiel meldet es im Protokoll).
-- **Meilenstein:** Titelbild und Menüs sind zu sehen.
+- [x] Display-Capture (das Spiel schaltet es auf dem Titelbild ein; mit dem 3D-Bild in 0.7).
+- [ ] Mosaik, Main-Memory-Display (bisher nicht gebraucht; das Spiel meldet es im Protokoll).
+- **Meilenstein erreicht (0.6):** Titelbild ist zu sehen (unterer Bildschirm; das obere ist 3D).
 
 ### 4. 3D
-- [ ] Geometrie-Engine: Befehls-FIFO, Matrixstapel, Licht, Vertices, Polygone, Texturkoordinaten.
-- [ ] Renderer (OpenGL): Texturen, Transparenz, Nebel, Toon/Highlight, Kantenmarkierung, Polygon-IDs.
+- [x] Geometrie-Engine: Befehls-FIFO (gepackt, Ports, DMA), Matrixstapel, Licht, Vertices, Polygone,
+      Clipping, Culling, Texturkoordinaten, Box-/Positions-/Richtungstest, Swap erst im VBlank (0.7).
+- [x] Software-Renderer: alle Texturformate, Tiefe (Z/W), Transparenz, Polygon-IDs, Schatten, Nebel,
+      Toon/Highlight, Kantenmarkierung, Hintergrundebene; 3D auf BG0 mit Blending (0.7).
+- [x] Testlauf mit Eingaben nach Zeitplan (`--input`), um über das Titelbild hinauszukommen (0.7).
+- [ ] Kantenglättung (Anti-Aliasing), genaue Kantenregeln der Hardware, 1-Punkt-Polygone in der Tiefe.
+- [ ] GPU-Renderer mit höherer Auflösung (Phase 6).
 - **Meilenstein:** Mario läuft durch das Schloss.
 
 ### 5. ARM7 (HLE)
