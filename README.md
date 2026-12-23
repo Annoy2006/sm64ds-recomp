@@ -1,6 +1,6 @@
 # sm64ds-recomp
 
-Ein privates Experiment: eine **statische Recompilation** von *Super Mario 64 DS* (EU-Version) zu einem
+Eine **statische Recompilation** von *Super Mario 64 DS* (EU-Version) zu einem
 nativen PC-Programm. Der ARM9-Maschinencode des Spiels wird vorab in C++ übersetzt und zusammen mit einer
 Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code und Runtime sind C++20.
 
