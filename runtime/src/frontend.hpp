@@ -67,8 +67,11 @@ struct FrontendOptions {
     bool stick_run = true;
     // The right stick pushed right turns the view right; true: left.
     bool camera_invert = false;
-    // Settings changed in the window are saved there (resolution=, layout=, aspect=, map_size=, fullscreen=,
-    // pad=, analog=, stick_run=, camera_invert=); empty: not saved.
+    // The large 3D frames on the graphics card (OpenGL 3.3, render3d_gl.hpp) if it can; false, or if it
+    // cannot: by the processor (render3d.cpp).
+    bool gpu = true;
+    // Settings changed in the window are saved there (resolution=, renderer=, layout=, aspect=, map_size=,
+    // fullscreen=, pad=, analog=, stick_run=, camera_invert=); empty: not saved.
     std::filesystem::path settings_file;
 };
 inline constexpr int kMapSizeMin = 15, kMapSizeMax = 50, kMapSizeStep = 5;
@@ -83,6 +86,8 @@ bool parse_aspect(const std::string& text, bool& widescreen);
 int parse_map_size(const std::string& text);
 // "ds" / "xbox"; false if neither.
 bool parse_pad(const std::string& text, PadLayout& pad);
+// "gpu" (also "grafikkarte", "opengl") -> true, "cpu" (also "prozessor", "software") -> false; false if none.
+bool parse_renderer(const std::string& text, bool& gpu);
 // "1", "on", "an", "ja", "yes", "true" / "0", "off", "aus", "nein", "no", "false"; false if none of them.
 bool parse_on_off(const std::string& text, bool& on);
 // Sets `key=value` in a settings file of "key=value" lines: the line of `key` is replaced (the first one)
@@ -106,7 +111,7 @@ std::vector<uint32_t> frontend_capture(int& width, int& height);
 // panel is open, and the resolution set (0 Auto, 1-8); false without a window or with the panel closed.
 bool frontend_slider(float& x0, float& x1, float& y, int& resolution);
 // For tests: where the window shows what (pixels of the window).
-inline constexpr int kPanelRows = 9;
+inline constexpr int kPanelRows = 10;
 struct FrontendView {
     float big[4]{}, small[4]{};  // x, y, width, height: the big picture and the small one (Dual: upper, lower screen)
     float touch[4]{};            // the touchscreen's picture (4:3)
@@ -118,10 +123,13 @@ struct FrontendView {
     bool analog = false;
     bool stick_run = false;
     bool camera_invert = false;
+    bool gpu = false;            // the setting: the large 3D frames on the graphics card
+    bool gpu_usable = false;     // the graphics card's context exists and has not failed
     bool fullscreen = false;     // asked for (F11, the panel or the setting)
     bool panel = false;          // the settings panel is open
     int row = 0;                 // the panel's chosen row
-    // The panel's rows while it is open: resolution, layout, aspect, map size, fullscreen, pad, stick run.
+    // The panel's rows while it is open: resolution, renderer, layout, aspect, map size, fullscreen, pad,
+    // stick, running, camera.
     float rows[kPanelRows][4]{};
 };
 bool frontend_view(FrontendView& view);

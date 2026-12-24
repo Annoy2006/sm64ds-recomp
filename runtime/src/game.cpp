@@ -45,6 +45,8 @@ struct Run {
     size_t script_started = 0;  // scripted inputs logged as started
     int script_active = -1;     // the inputs held now, as a key (-1: none applied yet)
     uint64_t pair_shot = 0;     // the frame after a screenshot, taken too (--shot-pairs; 0: none due)
+    bool snapshot_pending = false;  // F12: taken at frame snapshot_at
+    uint64_t snapshot_at = 0;
     bool hires_pending = false;  // without a window: high resolution starts at options.resolution_at
     // Hang detection: the last frame the screens changed or the 3D engine got a new frame.
     uint64_t progress_frame = 0, hashed_frame = ~0ull, screen_hash = 0, swaps_seen = 0;
@@ -313,6 +315,14 @@ void on_poll(recomp::Cpu& cpu) {
     pump_audio();
     if (run->options.window && !frontend_update()) stop("window closed");
     if (run->options.window && frontend_snapshot_requested()) {
+        // While the graphics card draws the 3D, the DS's own picture is made without it: a few frames
+        // with it first, for the screenshot.
+        run->snapshot_at = display.frames + (gpu3d_native_skipped() ? 3 : 0);
+        run->snapshot_pending = true;
+        gpu3d_want_native(5);
+    }
+    if (run->snapshot_pending && display.frames >= run->snapshot_at) {
+        run->snapshot_pending = false;
         std::string shot;
         if (!run->options.screenshot_dir.empty()) {
             char name[32];
@@ -481,14 +491,14 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     stall_stats = {};
     state.next_status = state.start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.status_interval));
     poll_hook = on_poll;
-    // Paced: a host thread asks for a poll every half millisecond, so the game keeps up with the clock and
-    // the interrupts it is due; and it says when the time limit is up.
+    // Paced: a host thread asks for a poll every millisecond, so the game keeps up with the clock and the
+    // interrupts it is due; and it says when the time limit is up.
     std::atomic<bool> ticking{true};
     std::thread ticker;
     if (options.mode == ClockMode::Paced || options.seconds > 0) {
         ticker = std::thread([&] {
             while (ticking.load()) {
-                std::this_thread::sleep_for(std::chrono::microseconds(500));
+                host_sleep_ns(1000000);
                 if (options.seconds > 0 && host_seconds() >= options.seconds) state.time_up.store(true);
                 request_poll(cpu);
             }

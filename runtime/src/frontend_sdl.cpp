@@ -1,5 +1,7 @@
 // The window with SDL3 (see frontend.hpp). It is driven from the game host's poll hook, on the thread
-// the game runs on (its threads are coroutines on that one thread), so SDL sees one thread throughout.
+// the game runs on (its threads are coroutines on that one thread), so SDL sees one thread throughout;
+// only the graphics card's context (a hidden window of its own) is used by the thread that draws the
+// large 3D frames.
 
 #include "frontend.hpp"
 
@@ -10,6 +12,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +24,7 @@
 #include "camera_stick.hpp"
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
+#include "render3d_gl.hpp"
 #include "scene.hpp"
 #include "spu.hpp"
 #include "workers.hpp"
@@ -57,7 +61,7 @@ Rect middle43(const Rect& r) {
 
 // The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size, fullscreen, the
 // gamepad's buttons, the left stick, running with it, the right stick's way for the camera.
-enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowAnalog, kRowRun, kRowCamera, kRows };
+enum Row { kRowResolution, kRowRenderer, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowAnalog, kRowRun, kRowCamera, kRows };
 static_assert(kRows == kPanelRows);
 constexpr int kResolutionStops = kMaxRenderScale + 1;  // Auto, then 1x to 8x
 constexpr int kMapStops = (kMapSizeMax - kMapSizeMin) / kMapSizeStep + 1;
@@ -86,6 +90,7 @@ struct Window {
     bool analog = true;
     bool stick_run = true;
     bool camera_invert = false;
+    bool gpu = true;          // the setting: the large 3D frames on the graphics card
     bool fullscreen = false;  // asked for: F11, Escape, the panel
     Rect big, small, touch;
     float unit = 1;               // window pixels per DS pixel of the big picture (Dual: of both screens)
@@ -112,6 +117,7 @@ struct Window {
     // The drawing time of the large 3D frames over the last second, for the panel.
     HiresStats last_stats;
     double draw_ms = 0, wait_ms = 0;
+    bool drawn_by_gpu = false;  // over the last second, the large frames came from the graphics card
     bool closed = false;
     bool snapshot = false;  // F12
     SDL_AudioStream* audio = nullptr;
@@ -122,6 +128,81 @@ struct Window {
     uint64_t fps_frames = 0;
 };
 Window* win = nullptr;
+
+// ---- The graphics card ---------------------------------------------------------------------------------
+// An OpenGL 3.3 context of a hidden window, made on this thread and then used only by the thread that
+// draws the large 3D frames (gl_draw, set with gpu3d_set_hires_renderer): it is made current there on the
+// first frame and stays so until the window closes (gl_close).
+
+enum GlState { kGlNew, kGlWorking, kGlFailed };
+SDL_Window* gl_window = nullptr;
+SDL_GLContext gl_context = nullptr;
+std::atomic<int> gl_state{kGlNew};
+
+void* gl_proc(const char* name) { return reinterpret_cast<void*>(SDL_GL_GetProcAddress(name)); }
+
+bool gl_usable() { return gl_context && gl_state.load() != kGlFailed; }
+
+bool gl_draw(const RenderInput& in, int scale, uint32_t* out, bool wide) {
+    const int state = gl_state.load();
+    if (state == kGlFailed) return false;
+    if (state == kGlNew) {
+        std::string error;
+        if (!SDL_GL_MakeCurrent(gl_window, gl_context)) error = std::string("context: ") + SDL_GetError();
+        else gl3d_init(gl_proc, error);
+        if (!error.empty()) {
+            log("window: 3D on the graphics card not possible (" + error + "); the processor draws");
+            gl_state = kGlFailed;
+            return false;
+        }
+        log("window: 3D on the graphics card: " + gl3d_description());
+        gl_state = kGlWorking;
+    }
+    if (gl3d_render(in, scale, out, wide)) return true;
+    gl_state = kGlFailed;  // gl3d_render said why
+    return false;
+}
+
+// The context, for gl_draw; without one the processor draws.
+void gl_open(bool wanted) {
+    gl_state = kGlNew;
+    SDL_GL_ResetAttributes();
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    gl_window = SDL_CreateWindow("SM64DS-Recomp 3D", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    if (gl_window) gl_context = SDL_GL_CreateContext(gl_window);
+    if (!gl_context) {
+        log(std::string("window: no OpenGL 3.3 context (") + SDL_GetError() + "); the processor draws the 3D frames");
+        if (gl_window) SDL_DestroyWindow(gl_window);
+        gl_window = nullptr;
+        gl_state = kGlFailed;
+    } else {
+        SDL_GL_MakeCurrent(gl_window, nullptr);  // for the thread that draws
+    }
+    SDL_GL_ResetAttributes();
+    gpu3d_set_hires_renderer(wanted && gl_context ? gl_draw : nullptr);
+}
+
+void gl_close() {
+    gpu3d_set_hires_renderer(nullptr);
+    if (!gl_context) return;
+    gpu3d_on_hires_thread([] {
+        if (SDL_GL_GetCurrentContext() != gl_context) return;
+        const Gl3dStats st = gl3d_stats();
+        if (st.frames)
+            log("window: the graphics card drew " + std::to_string(st.frames) + " 3D frames (" + std::to_string(st.draws) +
+                " draw calls, " + std::to_string(st.texture_uploads) + " textures sent, " + std::to_string(st.atlas_resets) +
+                " times the texture space filled anew)");
+        gl3d_shutdown();
+        SDL_GL_MakeCurrent(gl_window, nullptr);
+    });
+    SDL_GL_DestroyContext(gl_context);
+    SDL_DestroyWindow(gl_window);
+    gl_context = nullptr;
+    gl_window = nullptr;
+    gl_state = kGlNew;
+}
 
 constexpr int kStableFrames = 10;  // engine A's screen must stay that long before widescreen follows it
 
@@ -238,6 +319,10 @@ void save_changed() {
         if (key == "resolution") {
             value = win->resolution == 0 ? "auto" : std::to_string(win->resolution);
             comment = "3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar.";
+        } else if (key == "renderer") {
+            value = win->gpu ? "gpu" : "cpu";
+            comment = "3D zeichnen: gpu = auf der Grafikkarte (schnell, auch in hoher Auflösung; ohne OpenGL 3.3 zeichnet der\n"
+                      "# Prozessor), cpu = mit dem Prozessor; im Spiel mit F10.";
         } else if (key == "layout") {
             value = win->layout == Layout::Single ? "single" : "dual";
             comment = "Bildaufteilung: single (ein großes Bild, das andere klein unten rechts) oder dual (beide übereinander); im Spiel mit F10.";
@@ -344,6 +429,15 @@ void set_cam_invert(bool on) {
     log(std::string("window: the right stick turns the camera ") + (on ? "inverted" : "the way it is pushed"));
 }
 
+void set_gpu(bool on) {
+    if (on == win->gpu) return;
+    win->gpu = on;
+    mark_changed("renderer");
+    gpu3d_set_hires_renderer(on && gl_context ? gl_draw : nullptr);
+    log(std::string("window: 3D drawn by the ") + (on ? "graphics card" : "processor") +
+        (on && !gl_usable() ? " (not usable: the processor draws)" : ""));
+}
+
 void set_stick_run(bool on) {
     if (on == win->stick_run) return;
     win->stick_run = on;
@@ -354,6 +448,7 @@ void set_stick_run(bool on) {
 int row_value(int row) {
     switch (row) {
         case kRowResolution: return win->resolution;
+        case kRowRenderer: return win->gpu && gl_usable() ? 0 : 1;
         case kRowLayout: return win->layout == Layout::Single ? 0 : 1;
         case kRowAspect: return win->widescreen ? 0 : 1;
         case kRowMap: return (win->map_size - kMapSizeMin) / kMapSizeStep;
@@ -372,6 +467,7 @@ void set_row_value(int row, int v) {
     v = std::clamp(v, 0, row_stops(row) - 1);
     switch (row) {
         case kRowResolution: set_resolution(v); break;
+        case kRowRenderer: set_gpu(v == 0); break;
         case kRowLayout: set_layout(v == 0 ? Layout::Single : Layout::Dual); break;
         case kRowAspect: set_widescreen(v == 0); break;
         case kRowMap: set_map_size(kMapSizeMin + v * kMapSizeStep); break;
@@ -388,6 +484,7 @@ void set_row_value(int row, int v) {
 // stick only when it has eight directions.
 bool row_active(int row) {
     if (row == kRowRun) return !win->analog;
+    if (row == kRowRenderer) return gl_usable();
     return win->layout == Layout::Single || (row != kRowAspect && row != kRowMap);
 }
 
@@ -447,11 +544,18 @@ std::string scale_text(int s) {
 }
 
 constexpr int kPanelChars = 46;  // the longest line
-const char* const kChoiceText[kRows][2] = {{"", ""},           {"Ein Bild + Karte", "Zwei Bilder"}, {"16:9 Breitbild", "4:3"},
-                                           {"", ""},           {"an", "aus"},                       {"wie DS (Lage)", "Xbox (A = A)"},
-                                           {"stufenlos", "8 Richtungen"},                           {"Stick ganz", "nur mit Y"},
+const char* const kChoiceText[kRows][2] = {{"", ""},
+                                           {"Grafikkarte", "Prozessor"},
+                                           {"Ein Bild + Karte", "Zwei Bilder"},
+                                           {"16:9 Breitbild", "4:3"},
+                                           {"", ""},
+                                           {"an", "aus"},
+                                           {"wie DS (Lage)", "Xbox (A = A)"},
+                                           {"stufenlos", "8 Richtungen"},
+                                           {"Stick ganz", "nur mit Y"},
                                            {"normal", "umgekehrt"}};
-const char* const kRowLabel[kRows] = {"", "Anordnung:", "Bildformat:", "", "Vollbild:", "Gamepad:", "Stick:", "Rennen:", "Kamera:"};
+const char* const kRowLabel[kRows] = {"",         "3D zeichnen:", "Anordnung:", "Bildformat:", "",
+                                      "Vollbild:", "Gamepad:",     "Stick:",     "Rennen:",     "Kamera:"};
 
 // Where the panel and its rows go: centered over (sx, sy, sw, sh), its text as large as fits.
 void panel_layout(float sx, float sy, float sw, float sh) {
@@ -461,7 +565,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     win->line = line;
     win->pad = pad;
     win->panel_w = kPanelChars * ch + 2 * pad;
-    win->panel_h = 21.0f * line + 2 * pad;
+    win->panel_h = 22.2f * line + 2 * pad;
     win->panel_x = sx + (sw - win->panel_w) / 2;
     win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
     const float x = win->panel_x, w = win->panel_w;
@@ -486,6 +590,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
         y += line * 1.2f;
     };
     slider_row(kRowResolution);
+    choice_row(kRowRenderer);
     choice_row(kRowLayout);
     choice_row(kRowAspect);
     slider_row(kRowMap);
@@ -566,6 +671,8 @@ void draw_panel() {
     char buf[96];
     if (win->scale <= 1) {
         std::snprintf(buf, sizeof buf, "3D in 1x: das Bild des DS, wie es ist");
+    } else if (win->draw_ms > 0 && win->drawn_by_gpu) {
+        std::snprintf(buf, sizeof buf, "3D zeichnen: %.1f ms pro Bild, Grafikkarte", win->draw_ms);
     } else if (win->draw_ms > 0) {
         std::snprintf(buf, sizeof buf, "3D zeichnen: %.1f ms pro Bild, %d Threads", win->draw_ms, worker_threads());
     } else {
@@ -921,6 +1028,7 @@ void show_frame() {
         const uint64_t frames = st.frames - win->last_stats.frames;
         win->draw_ms = frames ? (st.draw_ms - win->last_stats.draw_ms) / static_cast<double>(frames) : 0;
         win->wait_ms = win->fps_frames ? (st.wait_ms - win->last_stats.wait_ms) / static_cast<double>(win->fps_frames) : 0;
+        win->drawn_by_gpu = st.gpu_frames - win->last_stats.gpu_frames > frames / 2;
         win->last_stats = st;
         char title[128];
         std::snprintf(title, sizeof title, "SM64DS-Recomp - %.0f FPS - 3D %dx%s%s  (F10: Einstellungen%s)",
@@ -982,6 +1090,8 @@ bool frontend_open(const FrontendOptions& options) {
     win->stick_run = options.stick_run;
     win->camera_invert = options.camera_invert;
     set_camera_invert(options.camera_invert);
+    win->gpu = options.gpu;
+    gl_open(options.gpu);
     win->fps_start = std::chrono::steady_clock::now();
     win->resolution = std::clamp(options.resolution, 0, kMaxRenderScale);
     win->layout = options.layout;
@@ -997,7 +1107,8 @@ bool frontend_open(const FrontendOptions& options) {
         (name ? name : "?") + ", layout " + (single ? "single" : "dual") + (single ? (win->widescreen ? " 16:9" : " 4:3") : "") +
         (single ? ", small picture " + map_text(win->map_size) + " of the height" : "") + ", gamepad " +
         (win->pad_layout == PadLayout::Xbox ? "xbox" : "ds") + (win->analog ? ", stick analog" : ", stick 8 directions") +
-        (!win->analog && win->stick_run ? ", stick runs" : "") + (win->camera_invert ? ", camera inverted" : ""));
+        (!win->analog && win->stick_run ? ", stick runs" : "") + (win->camera_invert ? ", camera inverted" : "") +
+        (!win->gpu ? ", 3D by the processor" : gl_context ? ", 3D by the graphics card" : ", 3D by the processor (no OpenGL)"));
     if (options.volume > 0) open_audio(options.volume);
     show_frame();
     return true;
@@ -1110,6 +1221,8 @@ bool frontend_view(FrontendView& v) {
     v.analog = win->analog;
     v.stick_run = win->stick_run;
     v.camera_invert = win->camera_invert;
+    v.gpu = win->gpu;
+    v.gpu_usable = gl_usable();
     v.fullscreen = win->fullscreen;
     v.panel = win->panel;
     v.row = win->row;
@@ -1124,6 +1237,7 @@ void frontend_close() {
         if (win->audio_dropped) log("sound: " + std::to_string(win->audio_dropped) + " pieces of sound dropped");
     }
     save_changed();
+    gl_close();
     gpu3d_set_hires_scale(1);
     gpu3d_set_wide(false);
     for (auto& [id, p] : win->pads)

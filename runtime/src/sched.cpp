@@ -5,6 +5,17 @@
 #include <chrono>
 #include <thread>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+#endif
+
 #include "arm7.hpp"
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
@@ -34,13 +45,16 @@ uint64_t next_event_time() {
     return *std::min_element(sched.at.begin(), sched.at.end());
 }
 
-// Paced: lets the host clock catch up with emulated time (at most a frame ahead).
+// Paced: lets the host clock catch up with emulated time (at most a frame ahead). It sleeps once the game
+// is a millisecond ahead, all of it at once: a few longer sleeps rather than one every other scanline
+// (thousands a second), which cost the system more than they wait.
+constexpr uint64_t kPaceSlack = kClockHz / 1000;
 void pace() {
     if (sched.mode != ClockMode::Paced) return;
     const uint64_t host = host_cycles();
-    if (sched.now <= host + kLineCycles) return;
+    if (sched.now <= host + kPaceSlack) return;
     const uint64_t ahead = std::min<uint64_t>(sched.now - host, kFrameCycles);
-    std::this_thread::sleep_for(std::chrono::nanoseconds(ahead * 1000000000u / kClockHz));
+    host_sleep_ns(ahead * 1000000000u / kClockHz);
 }
 
 void run_event(recomp::Cpu& cpu, int e) {
@@ -58,6 +72,25 @@ void run_event(recomp::Cpu& cpu, int e) {
 }
 
 }  // namespace
+
+void host_sleep_ns(uint64_t ns) {
+#ifdef _WIN32
+    // One timer per thread (the game's and the ticker's), made on first use and kept.
+    thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (timer) {
+        LARGE_INTEGER due;
+        due.QuadPart = -std::max<LONGLONG>(1, static_cast<LONGLONG>(ns / 100));  // relative, in 100 ns
+        if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+            WaitForSingleObject(timer, INFINITE);
+            return;
+        }
+    }
+    // Windows before 10 (1803) has no high-resolution timer: whole milliseconds.
+    Sleep(static_cast<DWORD>(std::max<uint64_t>(1, (ns + 500000) / 1000000)));
+#else
+    std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
+#endif
+}
 
 void sched_reset(ClockMode mode) {
     sched = {};

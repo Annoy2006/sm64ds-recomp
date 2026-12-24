@@ -9,10 +9,12 @@
 #include "fixtures.hpp"
 #include "test.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 #include <random>
+#include <thread>
 #include <vector>
 
 using namespace recomp;
@@ -165,6 +167,109 @@ TEST(hires_pipeline) {
     frame(cpu);
     frame(cpu);
     CHECK_EQ(ds::hires_screen.scale, 0);
+}
+
+// Another renderer for the large frames (the graphics card's place): its frame is used when it says it
+// drew one, the processor draws when it says it could not, and gpu3d_on_hires_thread runs on the thread
+// that calls it.
+namespace other {
+int calls = 0;
+bool works = true;
+std::thread::id thread;
+bool draw(const ds::RenderInput&, int scale, uint32_t* out, bool wide) {
+    ++calls;
+    thread = std::this_thread::get_id();
+    if (!works) return false;
+    std::fill(out, out + static_cast<size_t>((wide ? ds::kWideWidth : 256) * scale) * 192 * scale, kAlpha31 | (0x3Fu << 8));
+    return true;
+}
+std::thread::id task_thread;
+void task() { task_thread = std::this_thread::get_id(); }
+}  // namespace other
+
+TEST(hires_other_renderer) {
+    Cpu cpu = fresh();
+    write32(cpu, 0x04000304, 0x820F);
+    identity_scene(cpu, 0, 0);
+    write32(cpu, 0x04000000, 0x00010108);
+    other::calls = 0;
+    other::works = true;
+    ds::gpu3d_set_hires_renderer(other::draw);
+    ds::gpu3d_set_hires_scale(2);
+    quad(cpu, kOpaqueBoth, 31, -0x800, -0x800, 0x800, 0x800);
+    gx(cpu, 0x50, {0});
+    for (int i = 0; i < 3; ++i) frame(cpu);
+    int scale = 0, width = 0;
+    const uint32_t* px = ds::gpu3d_hires_frame(scale, width);
+    CHECK_EQ(scale, 2);
+    CHECK(px != nullptr);
+    if (px) {
+        CHECK_EQ(px[0], kAlpha31 | (0x3Fu << 8));  // green everywhere: from the other renderer
+        CHECK_EQ(px[96 * 2 * 512 + 128 * 2], kAlpha31 | (0x3Fu << 8));
+    }
+    CHECK(other::calls >= 1);
+    CHECK(other::thread != std::this_thread::get_id());
+    ds::HiresStats st = ds::gpu3d_hires_stats();
+    CHECK(st.gpu_frames >= 1);
+    CHECK_EQ(st.gpu_frames, st.frames);
+    ds::gpu3d_on_hires_thread(other::task);
+    CHECK(other::task_thread == other::thread);
+
+    // The DS's own picture went without the 3D (the window shows the large frame); read, the small 3D
+    // frame is drawn then.
+    CHECK(ds::gpu3d_stats.native_skipped >= 1);
+    CHECK(ds::gpu3d_native_skipped());
+    CHECK(ds::screens.top[96 * 256 + 128] != 0xFFFB0000u);
+    const uint64_t late = ds::gpu3d_stats.native_late;
+    CHECK_EQ(ds::gpu3d_line(96)[128], kRed3d);
+    CHECK_EQ(ds::gpu3d_stats.native_late, late + 1);
+    CHECK(!ds::gpu3d_native_skipped());
+    // With display capture on, the 2D engine's picture has the 3D.
+    quad(cpu, kOpaqueBoth, 31, -0x800, -0x800, 0x800, 0x800);
+    gx(cpu, 0x50, {0});
+    for (int i = 0; i < 3; ++i) {
+        write32(cpu, 0x04000064, 0x80000000u);
+        frame(cpu);
+    }
+    CHECK_EQ(ds::screens.top[96 * 256 + 128], 0xFFFB0000u);
+    write32(cpu, 0x04000064, 0);
+    // Asked for (a screenshot): drawn as usual.
+    ds::gpu3d_want_native(4);
+    const uint64_t skipped = ds::gpu3d_stats.native_skipped;
+    for (int i = 0; i < 2; ++i) {
+        quad(cpu, kOpaqueBoth, 31, -0x800, -0x800, 0x800, 0x800);
+        gx(cpu, 0x50, {0});
+        frame(cpu);
+    }
+    CHECK_EQ(ds::gpu3d_stats.native_skipped, skipped);
+    CHECK_EQ(ds::screens.top[96 * 256 + 128], 0xFFFB0000u);
+
+    // It cannot: the processor's frame (red in the middle, transparent around it).
+    st = ds::gpu3d_hires_stats();
+    other::works = false;
+    const int before = other::calls;
+    quad(cpu, kOpaqueBoth, 31, -0x800, -0x800, 0x800, 0x800);
+    gx(cpu, 0x50, {0});
+    for (int i = 0; i < 3; ++i) frame(cpu);
+    px = ds::gpu3d_hires_frame(scale, width);
+    CHECK(other::calls > before);
+    CHECK(px != nullptr);
+    if (px) {
+        CHECK_EQ(px[0], 0u);
+        CHECK_EQ(px[96 * 2 * 512 + 128 * 2], kRed3d);
+    }
+    const ds::HiresStats st2 = ds::gpu3d_hires_stats();
+    CHECK(st2.frames > st.frames);
+    CHECK_EQ(st2.gpu_frames, st.gpu_frames);
+
+    // None: not called any more.
+    ds::gpu3d_set_hires_renderer(nullptr);
+    const int calls = other::calls;
+    quad(cpu, kOpaqueBoth, 31, -0x800, -0x800, 0x800, 0x800);
+    gx(cpu, 0x50, {0});
+    for (int i = 0; i < 3; ++i) frame(cpu);
+    CHECK_EQ(other::calls, calls);
+    ds::gpu3d_set_hires_scale(1);
 }
 
 // The composition at scale 1 with the shown 3D frame gives exactly engine A's picture, for random

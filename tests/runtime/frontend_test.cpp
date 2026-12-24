@@ -3,8 +3,10 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 #include <thread>
 
@@ -127,6 +129,23 @@ TEST(layout_settings) {
     CHECK(!ds::scene_wants_touch("dScDSMT_c"));
     ds::set_touch_scenes("");
     CHECK(ds::scene_wants_touch("dScDSMT_c"));
+}
+
+TEST(renderer_setting) {
+    bool gpu = false;
+    for (const char* g : {"gpu", " GPU ", "Grafikkarte", "opengl"}) {
+        gpu = false;
+        CHECK(ds::parse_renderer(g, gpu));
+        CHECK(gpu);
+    }
+    for (const char* c : {"cpu", "Prozessor", "software"}) {
+        gpu = true;
+        CHECK(ds::parse_renderer(c, gpu));
+        CHECK(!gpu);
+    }
+    gpu = true;
+    CHECK(!ds::parse_renderer("vulkan", gpu));
+    CHECK(gpu);
 }
 
 TEST(pad_settings) {
@@ -535,7 +554,8 @@ TEST(window_single_layout) {
     CHECK(!v.touch_big);
     CHECK(v.wide);
 
-    // The panel: Down to the layout (two screens and back), the aspect (4:3), the small picture (35%).
+    // The panel: Down past the renderer to the layout (two screens and back), the aspect (4:3), the small
+    // picture (35%).
     push_key(SDL_SCANCODE_F10, true);
     push_key(SDL_SCANCODE_F10, false);
     CHECK(update());
@@ -543,11 +563,13 @@ TEST(window_single_layout) {
     CHECK_EQ(v.row, 0);
     push_key(SDL_SCANCODE_DOWN, true);
     push_key(SDL_SCANCODE_DOWN, false);
+    push_key(SDL_SCANCODE_DOWN, true);
+    push_key(SDL_SCANCODE_DOWN, false);
     push_key(SDL_SCANCODE_RIGHT, true);
     push_key(SDL_SCANCODE_RIGHT, false);
     CHECK(update());
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 1);
+    CHECK_EQ(v.row, 2);
     CHECK(v.layout == ds::Layout::Dual);
     CHECK(!v.wide);
     CHECK_EQ(v.big[2], 256.0f);  // 684x384 holds both screens at 1x
@@ -561,12 +583,12 @@ TEST(window_single_layout) {
     CHECK(update());
     CHECK(ds::frontend_view(v));
     CHECK(v.layout == ds::Layout::Single);
-    CHECK_EQ(v.row, 2);
+    CHECK_EQ(v.row, 3);
     CHECK_EQ(v.big[0], 86.0f);  // 4:3: 512x384 in the middle
     CHECK_EQ(v.big[2], 512.0f);
     CHECK(!v.wide);
     // The small picture's slider with the mouse: its right end, 50%.
-    const float* map_row = v.rows[3];
+    const float* map_row = v.rows[4];
     CHECK(map_row[2] > 0);
     push_key(SDL_SCANCODE_DOWN, true);
     push_key(SDL_SCANCODE_DOWN, false);
@@ -574,7 +596,7 @@ TEST(window_single_layout) {
     push_key(SDL_SCANCODE_RIGHT, false);
     CHECK(update());
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 3);
+    CHECK_EQ(v.row, 4);
     CHECK_EQ(v.map_size, 35);
     CHECK(std::abs(v.small[3] - 384.0f * 0.35f) < 0.01f);
     push_key(SDL_SCANCODE_ESCAPE, true);
@@ -659,6 +681,117 @@ bool ds_held(int button) {
 }
 
 }  // namespace
+
+namespace {
+void gx3(recomp::Cpu& cpu, uint8_t cmd, std::initializer_list<uint32_t> params = {}) {
+    const uint32_t port = 0x04000400 + cmd * 4u;
+    if (params.size() == 0) write32(cpu, port, 0);
+    for (uint32_t p : params) write32(cpu, port, p);
+}
+
+// The upper screen: a blue backdrop and a red 3D square in its middle (128x96 pixels).
+void red_square(recomp::Cpu& cpu) {
+    write32(cpu, 0x04000304, 0x820F);
+    write32(cpu, 0x04000060, 0);
+    write32(cpu, 0x04000350, 0);
+    write16(cpu, 0x04000354, 0x7FFF);
+    write16(cpu, 0x05000000, 0x7C00);
+    write32(cpu, 0x04000000, 0x00010108);
+    gx3(cpu, 0x10, {0});
+    gx3(cpu, 0x15);
+    gx3(cpu, 0x10, {2});
+    gx3(cpu, 0x15);
+    gx3(cpu, 0x60, {0xBFFF0000});
+    auto v = [](int32_t x, int32_t y) { return (static_cast<uint32_t>(x) & 0xFFFF) | (static_cast<uint32_t>(y) << 16); };
+    gx3(cpu, 0x29, {(31u << 16) | 0xC0});
+    gx3(cpu, 0x40, {1});
+    gx3(cpu, 0x20, {31});
+    gx3(cpu, 0x23, {v(-0x800, -0x800), 0});
+    gx3(cpu, 0x23, {v(0x800, -0x800), 0});
+    gx3(cpu, 0x23, {v(0x800, 0x800), 0});
+    gx3(cpu, 0x23, {v(-0x800, 0x800), 0});
+    gx3(cpu, 0x41);
+    gx3(cpu, 0x50, {0});
+}
+}  // namespace
+
+// The large 3D frames on the graphics card when SDL has OpenGL (SDL's offscreen driver on EGL), else by
+// the processor: the same picture either way; the setting in the panel; the window closed and opened
+// again sets the graphics card up anew.
+TEST(window_graphics_card) {
+    recomp::Cpu cpu = fresh();
+    const auto file = std::filesystem::temp_directory_path() / "sm64ds_gpu_settings.txt";
+    std::filesystem::remove(file);
+    ds::FrontendOptions options;
+    options.scale = 1;
+    options.layout = ds::Layout::Dual;
+    options.resolution = 2;
+    options.volume = 0;
+    options.settings_file = file;
+    for (int round = 0; round < 2; ++round) {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");  // SDL_Quit forgot it
+        if (!ds::frontend_open(options)) {
+            CHECK(false);
+            return;
+        }
+        ds::FrontendView v;
+        CHECK(ds::frontend_view(v));
+        CHECK(v.gpu);
+        std::printf("    graphics card usable: %s\n", v.gpu_usable ? "yes" : "no");
+        CHECK(update());  // the resolution: 2x
+        const ds::HiresStats before = ds::gpu3d_hires_stats();
+        for (int i = 0; i < 4; ++i) {
+            red_square(cpu);
+            ds::advance(cpu, ds::kFrameCycles);
+            CHECK(update());
+        }
+        const ds::HiresStats st = ds::gpu3d_hires_stats();
+        CHECK(st.frames > before.frames);
+        if (v.gpu_usable) CHECK(st.gpu_frames > before.gpu_frames);
+        else CHECK_EQ(st.gpu_frames, before.gpu_frames);
+        CHECK_EQ(ds::hires_screen.scale, 2);
+        if (ds::hires_screen.pixels.size() == static_cast<size_t>(512 * 384)) {
+            const auto at = [](int x, int y) { return ds::hires_screen.pixels[static_cast<size_t>(y) * 512 + x]; };
+            CHECK_EQ(at(256, 192), 0xFFFB0000u);  // the 3D square
+            CHECK_EQ(at(128, 96), 0xFFFB0000u);   // its corner
+            CHECK_EQ(at(127, 96), 0xFF0000FBu);   // the backdrop next to it
+            CHECK_EQ(at(0, 0), 0xFF0000FBu);
+        }
+        if (round == 0) {
+            // The panel: the second row; right is the processor (only where the graphics card can be used).
+            push_key(SDL_SCANCODE_F10, true);
+            push_key(SDL_SCANCODE_F10, false);
+            push_key(SDL_SCANCODE_DOWN, true);
+            push_key(SDL_SCANCODE_DOWN, false);
+            push_key(SDL_SCANCODE_RIGHT, true);
+            push_key(SDL_SCANCODE_RIGHT, false);
+            CHECK(update());
+            CHECK(ds::frontend_view(v));
+            CHECK_EQ(v.row, 1);
+            CHECK(v.gpu == !v.gpu_usable);
+            push_key(SDL_SCANCODE_F10, true);
+            push_key(SDL_SCANCODE_F10, false);
+            CHECK(update());
+            const ds::HiresStats st2 = ds::gpu3d_hires_stats();
+            for (int i = 0; i < 3; ++i) {
+                red_square(cpu);
+                ds::advance(cpu, ds::kFrameCycles);
+                CHECK(update());
+            }
+            const ds::HiresStats st3 = ds::gpu3d_hires_stats();
+            CHECK(st3.frames > st2.frames);
+            CHECK_EQ(st3.gpu_frames, st2.gpu_frames);  // the processor draws now
+            std::ifstream in(file, std::ios::binary);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            CHECK_EQ(ss.str().find("\nrenderer=cpu\n") != std::string::npos, v.gpu_usable);
+        }
+        ds::frontend_close();
+        options.gpu = true;  // the second time: the graphics card again
+    }
+    std::filesystem::remove(file);
+    ds::apply_input({});
+}
 
 TEST(window_gamepad) {
     fresh();
@@ -755,9 +888,9 @@ TEST(window_gamepad) {
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     CHECK(ds::frontend_view(v));
     CHECK(v.panel);
-    for (int i = 0; i < 5; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);  // to the gamepad's row
+    for (int i = 0; i < 6; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);  // to the gamepad's row
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 5);
+    CHECK_EQ(v.row, 6);
     pad.button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
     CHECK(update());
     CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // not to the game
@@ -777,7 +910,7 @@ TEST(window_gamepad) {
         CHECK(update());
     }
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 7);
+    CHECK_EQ(v.row, 8);
     CHECK(!v.analog);
     CHECK(!ds::analog_enabled());
     CHECK(!v.stick_run);
@@ -787,7 +920,7 @@ TEST(window_gamepad) {
     pad.press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     pad.press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 8);
+    CHECK_EQ(v.row, 9);
     CHECK(v.camera_invert);
     CHECK(ds::camera_invert());
     CHECK(ds::camera_stick() == 0);  // the panel has the gamepad
@@ -838,11 +971,11 @@ TEST(window_gamepad) {
     // fullscreen; left is "an".
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 8);
+    CHECK_EQ(v.row, 9);
     for (int i = 0; i < 4; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
     pad.press(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 4);
+    CHECK_EQ(v.row, 5);
     CHECK(v.fullscreen);
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);  // closes too
     CHECK(ds::frontend_view(v));

@@ -174,9 +174,19 @@ bool render_input_valid = false;  // false: the 3D engine was off, nothing to dr
 
 // The high-resolution frames: one thread that draws the job it is given (with the worker threads) while
 // the game runs on. Only the game's thread starts jobs and reads the result, after waiting for it.
+std::atomic<HiresRenderer> hires_renderer{nullptr};
+std::atomic<bool> other_works{true};  // the other renderer drew the last large frame given to it
+
+// The DS's own frame (`frame`, gpu3d_line) while the graphics card draws the large one: what the window
+// shows then is the large frame, so the small one is drawn only when something reads it (gpu3d_line:
+// display capture, a screenshot); the 2D engine leaves it out of its own picture (gpu3d_line_for_2d).
+bool native_stale = false;  // `frame` is not drawn yet for the list being shown
+int native_wanted = 0;      // frames for which it is drawn anyway (gpu3d_want_native)
+
 struct Hires {
     std::mutex mutex;
     std::condition_variable wake, done;
+    void (*task)() = nullptr;    // gpu3d_on_hires_thread
     std::atomic<int> wanted{1};  // set by the window
     bool busy = false;           // a job is being drawn
     int job_scale = 0;
@@ -191,17 +201,33 @@ struct Hires {
         for (;;) {
             int s;
             bool empty, w;
+            void (*t)() = nullptr;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                wake.wait(lock, [&] { return busy; });
+                wake.wait(lock, [&] { return busy || task; });
+                t = busy ? nullptr : task;
                 s = job_scale;
                 w = job_wide;
                 empty = job_empty;
             }
+            if (t) {
+                t();
+                std::lock_guard<std::mutex> lock(mutex);
+                task = nullptr;
+                done.notify_all();
+                continue;
+            }
             const auto t0 = std::chrono::steady_clock::now();
             pixels.resize(static_cast<size_t>((w ? kWideWidth : 256) * s) * 192 * s);
-            if (empty) std::fill(pixels.begin(), pixels.end(), 0u);
-            else render3d(render_input, s, pixels.data(), w);
+            bool other = false;
+            if (empty) {
+                std::fill(pixels.begin(), pixels.end(), 0u);
+            } else {
+                const HiresRenderer r = hires_renderer.load();
+                other = r && r(render_input, s, pixels.data(), w);
+                if (r) other_works = other;
+                if (!other) render3d(render_input, s, pixels.data(), w);
+            }
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lock(mutex);
             scale = s;
@@ -210,6 +236,7 @@ struct Hires {
             hires_stats.scale = s;
             hires_stats.width = w ? kWideWidth : 256;
             ++hires_stats.frames;
+            if (other) ++hires_stats.gpu_frames;
             hires_stats.draw_ms += ms;
             hires_stats.max_ms = std::max(hires_stats.max_ms, ms);
             done.notify_all();
@@ -222,6 +249,23 @@ struct Hires {
         done.wait(lock, [&] { return !busy; });
         hires_stats.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         ++hires_stats.waits;
+    }
+    void idle() {  // as wait, not counted as the game waiting
+        std::unique_lock<std::mutex> lock(mutex);
+        done.wait(lock, [&] { return !busy; });
+    }
+    // Runs `t` on the thread, between frames.
+    void call(void (*t)()) {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!started) {  // no thread yet: nothing was ever made current there
+            lock.unlock();
+            t();
+            return;
+        }
+        done.wait(lock, [&] { return !busy && !task; });
+        task = t;
+        wake.notify_all();
+        done.wait(lock, [&] { return task == nullptr; });
     }
     void start(int s, bool w, bool empty) {
         wait();
@@ -786,6 +830,9 @@ void gpu3d_reset() {
     hires.scale = 0;
     render_input_valid = false;
     render_input.has_wide = false;
+    native_stale = false;
+    native_wanted = 0;
+    other_works = true;
     std::lock_guard<std::mutex> lock(hires.mutex);
     hires_stats = HiresStats{};
 }
@@ -869,6 +916,7 @@ void gpu3d_check_irq(recomp::Cpu& cpu) {
 }
 
 void gpu3d_vblank(recomp::Cpu& cpu) {
+    if (native_wanted > 0) --native_wanted;
     if (geo.swap_pending) {
         render_list.polygons.clear();
         for (const Polygon3D& p : geo.list)
@@ -933,9 +981,16 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
         render_key = key;
         hires.wait();  // it reads render_input
         render_input_valid = io::reg32(0x304) & 4;
+        native_stale = false;
         if (render_input_valid) {
             render3d_input(render_list, render_input);
-            render3d(render_input, 1, frame.data());
+            // With the graphics card drawing the large frame, the small one waits until it is read.
+            if (active && native_wanted == 0 && hires_renderer.load() && other_works.load()) {
+                native_stale = true;
+                ++gpu3d_stats.native_skipped;
+            } else {
+                render3d(render_input, 1, frame.data());
+            }
             ++gpu3d_stats.frames_rendered;
         } else {
             std::fill(frame.begin(), frame.end(), 0u);
@@ -957,11 +1012,34 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
     gpu3d_check_irq(cpu);
 }
 
-const uint32_t* gpu3d_line(int y) { return &frame[static_cast<size_t>(std::clamp(y, 0, 191)) * 256]; }
+const uint32_t* gpu3d_line(int y) {
+    if (native_stale) {  // drawn now, as it would have been at the VBlank
+        native_stale = false;
+        hires.idle();  // not at the same time as a large frame (the renderer's buffers, the worker threads)
+        render3d(render_input, 1, frame.data());
+        ++gpu3d_stats.native_late;
+    }
+    return &frame[static_cast<size_t>(std::clamp(y, 0, 191)) * 256];
+}
+
+const uint32_t* gpu3d_line_for_2d(int y) {
+    if (native_stale && native_wanted == 0 && !(io::reg32(0x64) & 0x80000000u)) return nullptr;  // capture reads the picture
+    return gpu3d_line(y);
+}
+
+void gpu3d_want_native(int frames) { native_wanted = std::max(native_wanted, frames); }
+bool gpu3d_native_skipped() { return native_stale; }
 
 const RenderList& gpu3d_render_list() { return render_list; }
 
 void gpu3d_set_hires_scale(int scale) { hires.wanted = std::clamp(scale, 1, kMaxRenderScale); }
+
+void gpu3d_set_hires_renderer(HiresRenderer renderer) {
+    hires_renderer = renderer;
+    hires.idle();  // a frame started before was perhaps given the old one
+}
+
+void gpu3d_on_hires_thread(void (*task)()) { hires.call(task); }
 int gpu3d_hires_scale() { return hires.wanted.load(); }
 
 HiresStats gpu3d_hires_stats() {

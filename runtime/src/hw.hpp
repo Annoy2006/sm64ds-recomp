@@ -51,6 +51,10 @@ void timing_read(recomp::Cpu& cpu);
 // Waits (moving time on) until an enabled interrupt is requested (IE & IF), whether or not IME and CPSR
 // let it through. Returns false if nothing can ever wake it (no events pending and IE & IF stays 0).
 bool wait_for_interrupt(recomp::Cpu& cpu);
+// Sleeps `ns` nanoseconds of host time, also shorter than a millisecond on Windows (a high-resolution
+// waitable timer; std::this_thread::sleep_for rounds up to whole milliseconds of the system's timer
+// there, which can be 15.6 ms).
+void host_sleep_ns(uint64_t ns);
 
 // ---- Interrupts and CPU modes ----------------------------------------------------------------------------
 enum Irq : uint32_t {

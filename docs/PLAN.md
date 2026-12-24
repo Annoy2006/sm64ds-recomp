@@ -87,7 +87,9 @@
 - [ ] Kantenglättung (Anti-Aliasing), genaue Kantenregeln der Hardware, 1-Punkt-Polygone in der Tiefe.
 - [x] Höhere Auflösung: 3D in 1x bis 8x, in Bändern auf allen Kernen und neben dem Spiel; 2D-Mischung je
       3D-Pixel; Regler im Fenster (F10) mit Auto, gespeichert in `game_settings.txt` (0.12).
-- [ ] GPU-Renderer (nur falls die CPU für 8x nicht reicht).
+- [x] GPU-Renderer (OpenGL 3.3) für die großen Bilder, mit dem Software-Renderer als Rückfall; dazu
+      Textur-Cache und schlankere Pixelschleife in Software, das kleine Bild nur bei Bedarf, genaue und
+      seltenere Pausen beim Warten (0.18).
 - **Meilenstein:** Mario läuft durch das Schloss.
 
 ### 5. ARM7 (HLE)

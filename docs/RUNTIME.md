@@ -23,6 +23,8 @@ NitroSDK-Spiel erprobt hat.
 | `src/gpu2d.*` | 2D-Engines A und B, zeilenweise; Display-Capture; die fertigen Bildschirme |
 | `src/gpu3d.*` | 3D-Geometrie-Engine: Befehls-FIFO, Matrizen, Licht, Polygonliste |
 | `src/render3d.cpp` | 3D-Renderer in Software: Rasterung, Texturen, Tiefe, Transparenz, Nebel, Kanten |
+| `src/render3d_tex.hpp` | Texturen beider Renderer: Lesen aller Formate, Cache der entschlüsselten Texturen |
+| `src/render3d_gl.*` | 3D-Renderer auf der Grafikkarte (OpenGL 3.3) für die großen Bilder |
 | `src/vram_reader.hpp` | Lesen aus einer VRAM-Ansicht (Kacheln, Texturen, Paletten) |
 | `src/png.*` | Bildschirmfotos (PNG) und Textbild für den Bericht |
 | `src/snd_driver.*` | Nachbau des Sound-Treibers des ARM7: Befehle, Sequenzen, Instrumente, Hüllkurven |
@@ -57,7 +59,11 @@ läuft nicht von selbst, sondern rückt vor, wenn der Code die Runtime erreicht:
 
 Im Modus `Virtual` (Tests) ist das vollständig deterministisch. Im Modus `Paced` (Spiel) wird die
 emulierte Zeit zusätzlich an die Uhr des Rechners gebunden: Waits schlafen, bis die Uhr aufgeholt hat,
-und Poll-Punkte holen die Zeit der Uhr nach, sodass das Spiel mit 60 Bildern pro Sekunde läuft.
+und Poll-Punkte holen die Zeit der Uhr nach, sodass das Spiel mit 60 Bildern pro Sekunde läuft. Geschlafen
+wird erst, wenn das Spiel eine Millisekunde voraus ist, dann alles auf einmal (vorher schlief es fast jede
+zweite Zeile ein paar Mikrosekunden: tausende Pausen pro Sekunde; im Leerlauf kostet es jetzt etwa ein
+Viertel). `host_sleep_ns` nimmt unter Windows einen hochauflösenden Waitable Timer, denn
+`std::this_thread::sleep_for` rundet dort auf ganze Millisekunden des System-Timers (bis 15,6 ms).
 Ereignisse sind der Zeilenbeginn (VCOUNT, VBlank in Zeile 192, VCount-Treffer), der HBlank und die
 Timer-Überläufe; Timerstände werden beim Lesen aus der Zeit berechnet.
 
@@ -211,6 +217,34 @@ in Zeilenbänder geteilt, die `workers.cpp` auf alle Kerne verteilt (Kerne − 2
 `RECOMP_RENDER_THREADS=N` legt es fest). Die Polygone werden dafür einmal vorbereitet; Schablone (Stencil),
 Kanten und Nebel arbeiten je Band. Die Hintergrund-Bitmap wird vergrößert gelesen. 1500 Dreiecke: 4x
 etwa 13 ms auf 4 Kernen (1x: 1,5 ms).
+
+**Textur-Cache** (0.18, `render3d_tex.hpp`): Beide Renderer entschlüsseln eine Textur einmal in 32-Bit-Texel
+(Farbe mit 6 Bit je Kanal, Alpha) und behalten sie, solange sich ihre Bytes, ihre Indexdaten (Format 5) und
+ihre Palette nicht ändern; das prüft je Bild ein `memcmp` gegen die gemerkte Kopie. Unbenutzte fallen nach
+120 Bildern heraus. Die Pixelschleife des Software-Renderers rechnet mit vorberechneten Schritten und
+einer Multiplikation statt einer Division je Spanne, W nur, wenn es gebraucht wird; das Bild ist Bit für
+Bit dasselbe (ein Vergleich gegen den alten Renderer mit Zufallsszenen in 1x bis 3x).
+
+**Auf der Grafikkarte** (0.18, `render3d_gl.cpp`): Für die großen Bilder gibt es einen zweiten Renderer
+in OpenGL 3.3 core, ohne Header oder Bibliotheken des Systems (Funktionen über `SDL_GL_GetProcAddress`).
+Er bekommt denselben `RenderInput` und liefert das Bild im selben Format zurück (`glReadPixels`), damit
+die 2D-Mischung wie bisher arbeitet. Puffer: Farbe RGBA8, Polygon-ID und Nebel-Bit als R8UI, Tiefe als
+32-Bit-Float mit 8 Bit Schablone (Tiefe = z/2^24, also genau). Die Schablone hält die ID des
+transparenten Polygons, das zuletzt ein Pixel traf (Bits 0-5), ob dort Alpha ist (Bit 6) und die
+Schattenmaske (Bit 7): damit mischt ein transparentes Polygon nicht zweimal über sich, und Schatten
+fallen nur, wo die Maske liegt und die undurchsichtige ID eine andere ist. Der Tiefentest „gleich“
+vergleicht im Shader mit einer Kopie des Tiefenpuffers (±255 bzw. ±512 wie die Hardware). Texturen
+kommen aus dem Cache in einen Atlas (4096², Regale nach Höhe); Wiederholen, Spiegeln und Klemmen
+rechnet der Shader. Ein letzter Durchgang macht Kanten und Nebel aus ID-, Tiefen- und Nebelpuffer.
+Vierecke werden zwei Dreiecke, Linien echte Linien; das ist der einzige sichtbare Unterschied (ein
+Test vergleicht 25 Szenen in 1x, 2x, 3x und breit mit dem Software-Renderer, `render3d_gl_test`).
+
+Das Fenster legt dafür ein verstecktes Fenster mit OpenGL-Kontext an; der Thread der großen Bilder
+macht ihn beim ersten Bild zu seinem (`gpu3d_set_hires_renderer`) und behält ihn. Geht etwas schief
+(kein OpenGL 3.3, ein Fehler), zeichnet der Prozessor, ab dann für immer. Solange die Grafikkarte das
+große Bild zeichnet, wird das kleine (`gpu3d_line`) erst gezeichnet, wenn es jemand liest (Display-
+Capture, F12); die 2D-Engine lässt es aus ihrem eigenen Bild weg (`gpu3d_line_for_2d`), denn das
+Fenster zeigt das große, und die Mischung je Pixel hängt nicht vom 3D-Pixel ab.
 
 Die 2D-Engine A merkt sich dabei je Pixel, wie sie 3D und 2D gemischt hat (`Mix`: Bild ohne 3D, zweite
 Ebene, Art der Mischung, Gewichte; je Zeile Helligkeit und Verschiebung von BG0). `gpu2d_compose_hires`
@@ -431,7 +465,7 @@ das in seinen letzten 15 s mit 4x und 16:9.
 ## Spiel-Host
 
 `game.cpp` (`run_game`) verbindet alles: ROM laden, Runtime zurücksetzen, Module des übersetzten Codes
-registrieren, Firmware-Start, Einsprung. Ein Ticker-Thread fordert im Paced-Modus alle 0,5 ms einen Poll an,
+registrieren, Firmware-Start, Einsprung. Ein Ticker-Thread fordert im Paced-Modus jede Millisekunde einen Poll an,
 damit Interrupts auch in langen Schleifen rechtzeitig ankommen. Zeit- und Bildlimit (`--seconds`,
 `--frames`) beenden den Lauf geordnet. Am Ende steht ein Bericht: Bilder, Interrupts je Quelle, Threads,
 ARM7-Nachrichten je Kanal, Kartenzugriffe, 3D-Befehle und Polygone, Register und die zuletzt betretenen Funktionen. Dafür setzt der
@@ -517,8 +551,9 @@ neben das Spiel kopiert.
 ## Noch offen
 
 - **Grafik:** Kantenglättung (Anti-Aliasing) und die genauen Kantenregeln der 3D-Hardware; im 2D Mosaik
-  und Main-Memory-Display. Die höhere Auflösung zeichnet in Software auf der CPU; ein GPU-Renderer wäre
-  schneller, ist aber nicht nötig, solange 4x bis 8x in 16 ms passen.
+  und Main-Memory-Display. Auf der Grafikkarte: Vierecke als zwei Dreiecke (nur sichtbar, wenn ihre
+  Attribute nicht in einer Ebene liegen), Kanten auch dort, wo sich Polygone verschiedener IDs schneiden;
+  die 2D-Mischung des großen Bildes läuft noch auf dem Prozessor.
 - **Ton:** Capture im Modus „addieren“, das Mikrofon; die Befehlsnummern von 2004 am echten Spiel bestätigen;
   Feinheiten, die erst beim Hören auffallen.
 - **Das echte Spiel:** was der Testlauf mit dem ROM zeigt (unbekannte Anfragen, fehlende Register,

@@ -33,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.17";
+constexpr const char* kVersion = "0.18";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -599,7 +599,7 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
                                                {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""},
                                                {"pad", "ds"},        {"analog", "1"},     {"stick_run", "1"},
-                                               {"camera_invert", "0"}};
+                                               {"camera_invert", "0"}, {"renderer", "gpu"}};
     {
         std::istringstream in(read_text(file));
         for (std::string l; std::getline(in, l);) {
@@ -626,6 +626,9 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "volume=" << kept["volume"] << "\n"
       << "# 3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar.\n"
       << "resolution=" << kept["resolution"] << "\n"
+      << "# 3D zeichnen: gpu = auf der Grafikkarte (schnell, auch in hoher Auflösung; ohne OpenGL 3.3 zeichnet der\n"
+      << "# Prozessor), cpu = mit dem Prozessor; im Spiel mit F10.\n"
+      << "renderer=" << kept["renderer"] << "\n"
       << "# Bildaufteilung: single (ein großes Bild, das andere klein unten rechts) oder dual (beide übereinander); im Spiel mit F10.\n"
       << "layout=" << kept["layout"] << "\n"
       << "# Format des großen Bildes: 16:9 (Breitbild, das 3D zeigt seitlich mehr) oder 4:3; im Spiel mit F10.\n"
@@ -797,11 +800,11 @@ int main(int argc, char** argv) {
                 report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
                 report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem Bild des");
                 report.line("        Touchscreens (groß oder klein) = Touchscreen.");
-                report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto,");
-                report.line("        Anordnung (ein Bild + Karte oder zwei Bilder übereinander), Bildformat 16:9 oder 4:3, Größe");
-                report.line("        des kleinen Bildes, Vollbild, Gamepad-Tasten, Stick (stufenlos oder 8 Richtungen), Rennen");
-                report.line("        mit dem Stick, Kamera (normal oder umgekehrt). Pfeile hoch/runter wählen die Zeile,");
-                report.line("        links/rechts ändern; bleibt gespeichert.");
+                report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto, 3D");
+                report.line("        zeichnen (Grafikkarte oder Prozessor), Anordnung (ein Bild + Karte oder zwei Bilder");
+                report.line("        übereinander), Bildformat 16:9 oder 4:3, Größe des kleinen Bildes, Vollbild, Gamepad-");
+                report.line("        Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit dem Stick, Kamera (normal oder");
+                report.line("        umgekehrt). Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
                 report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                 report.line("        Fehlersuche, wenn das Spiel hängt.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter");
@@ -814,8 +817,8 @@ int main(int argc, char** argv) {
                 report.line("        weg (weit, nah, Marios Augen). Linken Stick drücken = Einstellungen (dort: Steuerkreuz");
                 report.line("        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen.");
                 report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
-                report.line("        Lautstärke in Prozent, resolution=, layout=, aspect=, map_size=, touch_scenes=, fullscreen=,");
-                report.line("        pad=, analog=, stick_run=, camera_invert=).");
+                report.line("        Lautstärke in Prozent, resolution=, renderer=, layout=, aspect=, map_size=, touch_scenes=,");
+                report.line("        fullscreen=, pad=, analog=, stick_run=, camera_invert=).");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }

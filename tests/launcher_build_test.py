@@ -138,7 +138,8 @@ def main():
     if f"rom={rom}" not in settings or "log=" not in settings or "volume=100" not in settings \
             or "resolution=auto" not in settings or "layout=single\n" not in settings or "aspect=16:9\n" not in settings \
             or "map_size=30\n" not in settings or "touch_scenes=\n" not in settings or "pad=ds\n" not in settings \
-            or "stick_run=1\n" not in settings or "fullscreen=0\n" not in settings or "analog=1\n" not in settings:
+            or "stick_run=1\n" not in settings or "fullscreen=0\n" not in settings or "analog=1\n" not in settings \
+            or "renderer=gpu\n" not in settings:
         sys.exit(f"game_settings.txt is incomplete:\n{settings}")
     # The player's choices (here: 3D at 3x, volume 70, 4:3, the small picture at 40%, the Xbox buttons, the
     # stick in eight directions, no running with it) stay when the launcher writes the file again.
@@ -158,7 +159,7 @@ def main():
         if p.returncode != 0 or "window: " not in log or "end: time limit reached (2 s)" not in log \
                 or "sound: 32728 Hz stereo to the default device, volume 70%" not in log \
                 or "window: 3D resolution 3x (768x576)" not in log or "3D high resolution: 3x, 1 frames drawn" not in log \
-                or "layout single 4:3, small picture 40% of the height, gamepad xbox, stick 8 directions\n" not in log \
+                or "layout single 4:3, small picture 40% of the height, gamepad xbox, stick 8 directions, 3D by the " not in log \
                 or "SM64DS-Recomp läuft" not in p.stdout:
             print(p.stdout, p.stderr, log)
             sys.exit(f"the game did not run by itself in a window (exit {p.returncode})")

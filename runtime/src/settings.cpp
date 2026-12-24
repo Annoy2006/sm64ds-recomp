@@ -63,6 +63,14 @@ bool parse_pad(const std::string& text, PadLayout& pad) {
     return true;
 }
 
+bool parse_renderer(const std::string& text, bool& gpu) {
+    const std::string t = lower_trimmed(text);
+    if (t == "gpu" || t == "grafikkarte" || t == "opengl") gpu = true;
+    else if (t == "cpu" || t == "prozessor" || t == "software") gpu = false;
+    else return false;
+    return true;
+}
+
 bool parse_on_off(const std::string& text, bool& on) {
     const std::string t = lower_trimmed(text);
     if (t == "1" || t == "on" || t == "an" || t == "ja" || t == "yes" || t == "true") on = true;

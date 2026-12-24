@@ -16,9 +16,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstring>
+#include <unordered_map>
 
 #include "gpu3d.hpp"
+#include "render3d_tex.hpp"
 #include "io.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -31,6 +35,8 @@ namespace {
 constexpr int kW = 256, kH = 192;
 constexpr uint8_t kNoId = 0xFF;
 enum PixelFlag : uint8_t { kFog = 1, kEdge = 2, kStencil = 4 };
+using namespace tex3d;
+
 
 // The buffers of one frame size.
 struct Buffers {
@@ -40,6 +46,7 @@ struct Buffers {
     std::vector<uint8_t> opaque_id;  // polygon ID of the opaque pixel (or of the rear plane)
     std::vector<uint8_t> trans_id;   // polygon ID of the translucent pixel on top, kNoId if none
     std::vector<uint8_t> flags;
+    TexCache textures;
 
     void resize(int s, bool wide) {
         offset = (wide ? kWideMargin : 0) * s;
@@ -53,118 +60,6 @@ struct Buffers {
         opaque_id.assign(n, 0);
         trans_id.assign(n, 0);
         flags.assign(n, 0);
-    }
-};
-
-// A VRAM view taken by render3d_input, read as the hardware reads it (ViewReader's wrapping).
-struct Flat {
-    const uint8_t* data = nullptr;
-    uint32_t size = 1, mask = 0;
-
-    Flat() = default;
-    explicit Flat(const std::vector<uint8_t>& v) : data(v.data()), size(static_cast<uint32_t>(v.size())) {
-        mask = (size & (size - 1)) ? 0 : size - 1;
-    }
-    uint32_t wrap(uint32_t off) const { return mask ? off & mask : off % size; }
-    uint8_t read8(uint32_t off) const { return data[wrap(off)]; }
-    uint16_t read16(uint32_t off) const {
-        off = wrap(off) & ~1u;
-        return static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
-    }
-    uint32_t read32(uint32_t off) const { return read16(off & ~3u) | (static_cast<uint32_t>(read16((off & ~3u) + 2)) << 16); }
-};
-
-uint32_t expand6(uint32_t c5) { return c5 ? c5 * 2 + 1 : 0; }
-
-uint32_t rgb6(uint16_t c) { return expand6(c & 31) | (expand6((c >> 5) & 31) << 8) | (expand6((c >> 10) & 31) << 16); }
-
-uint32_t expand_depth(uint32_t d15) { return d15 * 0x200 + ((d15 + 1) / 0x8000) * 0x1FF; }
-
-uint16_t mix5(uint16_t a, uint16_t b, int wa, int wb) {  // per channel (a * wa + b * wb) / (wa + wb)
-    uint16_t r = 0;
-    for (int s = 0; s < 15; s += 5)
-        r |= static_cast<uint16_t>(((((a >> s) & 31) * wa + ((b >> s) & 31) * wb) / (wa + wb)) << s);
-    return r;
-}
-
-struct Texture {
-    Flat tex_reader, pal_reader;
-    uint32_t format = 0, addr = 0, pal = 0;
-    int w = 8, h = 8;
-    bool rep_s = false, rep_t = false, flip_s = false, flip_t = false, color0 = false;
-
-    static int wrap(int c, int size, bool rep, bool flip) {
-        if (!rep) return std::clamp(c, 0, size - 1);
-        if (flip) {
-            const int m = c & (2 * size - 1);
-            return m >= size ? 2 * size - 1 - m : m;
-        }
-        return c & (size - 1);
-    }
-
-    uint16_t pal16(uint32_t off) const { return pal_reader.read16(off) & 0x7FFF; }
-
-    // The texel at (s, t) in texels: color and alpha (0-31).
-    uint16_t fetch(int s, int t, int& alpha) const {
-        s = wrap(s, w, rep_s, flip_s);
-        t = wrap(t, h, rep_t, flip_t);
-        const uint32_t i = static_cast<uint32_t>(t * w + s);
-        alpha = 31;
-        switch (format) {
-            case 1: {  // A3I5
-                const uint8_t b = tex_reader.read8(addr + i);
-                const int a = b >> 5;
-                alpha = (a << 2) + (a >> 1);
-                return pal16(pal * 16 + (b & 31) * 2u);
-            }
-            case 2: {  // 4 colors
-                const uint32_t b = (tex_reader.read8(addr + i / 4) >> ((i & 3) * 2)) & 3;
-                if (b == 0 && color0) alpha = 0;
-                return pal16(pal * 8 + b * 2);
-            }
-            case 3: {  // 16 colors
-                const uint32_t b = (tex_reader.read8(addr + i / 2) >> ((i & 1) * 4)) & 15;
-                if (b == 0 && color0) alpha = 0;
-                return pal16(pal * 16 + b * 2);
-            }
-            case 4: {  // 256 colors
-                const uint32_t b = tex_reader.read8(addr + i);
-                if (b == 0 && color0) alpha = 0;
-                return pal16(pal * 16 + b * 2);
-            }
-            case 5: {  // 4x4 texel blocks with a palette index per block
-                const uint32_t block = addr + (static_cast<uint32_t>((t >> 2) * (w >> 2) + (s >> 2)) * 4);
-                const uint32_t bits = tex_reader.read32(block);
-                const uint32_t texel = (bits >> ((((t & 3) * 4) + (s & 3)) * 2)) & 3;
-                const uint32_t index_addr = 0x20000 + ((block & 0x1FFFF) >> 1) + (block >= 0x40000 ? 0x10000 : 0);
-                const uint16_t info = tex_reader.read16(index_addr);
-                const uint32_t base = pal * 16 + (info & 0x3FFFu) * 4;
-                const int mode = info >> 14;
-                switch (texel) {
-                    case 0: return pal16(base);
-                    case 1: return pal16(base + 2);
-                    case 2:
-                        if (mode == 1) return mix5(pal16(base), pal16(base + 2), 1, 1);
-                        if (mode == 3) return mix5(pal16(base), pal16(base + 2), 5, 3);
-                        return pal16(base + 4);
-                    default:
-                        if (mode == 2) return pal16(base + 6);
-                        if (mode == 3) return mix5(pal16(base), pal16(base + 2), 3, 5);
-                        alpha = 0;
-                        return 0;
-                }
-            }
-            case 6: {  // A5I3
-                const uint8_t b = tex_reader.read8(addr + i);
-                alpha = b >> 3;
-                return pal16(pal * 16 + (b & 7) * 2u);
-            }
-            default: {  // direct color
-                const uint16_t c = tex_reader.read16(addr + i * 2);
-                alpha = (c & 0x8000) ? 31 : 0;
-                return c & 0x7FFF;
-            }
-        }
     }
 };
 
@@ -192,8 +87,8 @@ struct Shader {
         }
         uint32_t r = vr, g = vg, b = vb, a = static_cast<uint32_t>(alpha);
         if (textured) {
-            int ta = 31;
-            const uint32_t tc = rgb6(tex.fetch(s, t, ta));
+            const uint32_t tc = tex.sample(s, t);
+            const int ta = static_cast<int>(tc >> 24);
             const uint32_t tr = tc & 63, tg = (tc >> 8) & 63, tb = (tc >> 16) & 63;
             if (mode & 1) {  // decal (also shadow polygons)
                 if (ta == 31) {
@@ -311,7 +206,13 @@ void plot(Buffers& buf, Context& ctx, const Prepared& poly, const Shader& sh, in
     buf.flags[idx] = static_cast<uint8_t>((buf.flags[idx] & ~kFog) | (buf.flags[idx] & fog));
 }
 
-bool depth_pass(uint32_t z, uint32_t old, bool equal, bool wbuffer) {
+// (int)std::floor(v) for v in int's range.
+inline int ifloor(double v) {
+    const int i = static_cast<int>(v);
+    return i - (v < static_cast<double>(i) ? 1 : 0);
+}
+
+inline bool depth_pass(uint32_t z, uint32_t old, bool equal, bool wbuffer) {
     if (equal) return (z > old ? z - old : old - z) <= (wbuffer ? 0xFFu : 0x200u);
     return z < old;
 }
@@ -328,20 +229,9 @@ Prepared prepare(const RenderInput& in, const Polygon3D& poly, int scale, Buffer
     sh.alpha = static_cast<int>((poly.attr >> 16) & 31);
     sh.wireframe = sh.alpha == 0;
     sh.id = static_cast<uint8_t>((poly.attr >> 24) & 63);
-    const uint32_t tp = poly.texparam;
-    sh.tex.tex_reader = Flat(in.texture);
-    sh.tex.pal_reader = Flat(in.palette);
-    sh.tex.format = (tp >> 26) & 7;
+    sh.tex = Texture::of(in.texture, in.palette, poly.texparam, poly.pltt);
     sh.textured = (in.disp3dcnt & 1) && sh.tex.format != 0;
-    sh.tex.addr = (tp & 0xFFFF) << 3;
-    sh.tex.w = 8 << ((tp >> 20) & 7);
-    sh.tex.h = 8 << ((tp >> 23) & 7);
-    sh.tex.rep_s = tp & (1u << 16);
-    sh.tex.rep_t = tp & (1u << 17);
-    sh.tex.flip_s = tp & (1u << 18);
-    sh.tex.flip_t = tp & (1u << 19);
-    sh.tex.color0 = tp & (1u << 29);
-    sh.tex.pal = poly.pltt;
+    if (sh.textured) sh.tex.texels = buf.textures.get(sh.tex);
     p.mask = sh.mode == 3 && sh.id == 0;
     if (p.n < 2) return p;
     int ytop = 1 << 30, ybot = -(1 << 30);
@@ -379,8 +269,10 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
         ctx.stencil_dirty = false;
     }
     if (sh.mode == 3 && !mask) ctx.stencil_dirty = true;
-    const bool equal = poly.equal;
+    const bool equal = poly.equal, wbuffer = ctx.wbuffer, wireframe = sh.wireframe, textured = sh.textured;
     const int W = buf.w;
+    uint32_t* const depth = buf.depth.data();
+    uint8_t* const flags = buf.flags.data();
 
     const int y0 = poly.y0, y1 = poly.y1;
     for (int y = std::max(y0, band_y0); y <= std::min(y1, band_y1); ++y) {
@@ -413,28 +305,43 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
         const int first = xs, last = xe;
         xs = std::max(xs, 0);
         xe = std::min(xe, W - 1);
-        const double span = right.x - left.x;
+        // Each attribute at a pixel: left + (right - left) * u, u the pixel center's part of the span.
+        const double span = right.x - left.x, lx = left.x;
+        const double dz = right.z - left.z, diw = right.iw - left.iw, dr = right.r - left.r, dg = right.g - left.g,
+                     db = right.b - left.b, ds = right.s - left.s, dt = right.t - left.t;
         const bool edge_row = y == y0 || y == y1;
+        uint32_t* const depth_row = depth + static_cast<size_t>(y) * W;
+        uint8_t* const flags_row = flags + static_cast<size_t>(y) * W;
+        const double du = span > 0 ? 1.0 / span : 0.0;
         for (int x = xs; x <= xe; ++x) {
             const bool edge = edge_row || x == first || x == last;
-            if (sh.wireframe && !edge) continue;
-            const double u = span > 0 ? std::clamp((x + 0.5 - left.x) / span, 0.0, 1.0) : 0.0;
-            const Attrs p = lerp(left, right, u);
-            const double w = 1.0 / p.iw;
-            const uint32_t z = ctx.wbuffer ? static_cast<uint32_t>(std::clamp(w, 0.0, 16777215.0))
-                                           : static_cast<uint32_t>(std::clamp(p.z, 0.0, 16777215.0));
-            const int idx = y * W + x;
-            const bool pass = depth_pass(z, buf.depth[idx], equal, ctx.wbuffer);
+            if (wireframe && !edge) continue;
+            const double u = std::clamp((x + 0.5 - lx) * du, 0.0, 1.0);
+            // The depth first: W only for the W-buffer before the test, else only where it passed.
+            double w = 0;
+            uint32_t z;
+            if (wbuffer) {
+                w = 1.0 / (left.iw + diw * u);
+                z = static_cast<uint32_t>(std::clamp(w, 0.0, 16777215.0));
+            } else {
+                z = static_cast<uint32_t>(std::clamp(left.z + dz * u, 0.0, 16777215.0));
+            }
+            const bool pass = depth_pass(z, depth_row[x], equal, wbuffer);
             if (mask) {  // shadow mask: marks the stencil where it is hidden
-                if (!pass) buf.flags[idx] |= kStencil;
+                if (!pass) flags_row[x] |= kStencil;
                 continue;
             }
             if (!pass) continue;
-            const uint32_t r = static_cast<uint32_t>(std::clamp(p.r * w, 0.0, 511.0)) >> 3;
-            const uint32_t g = static_cast<uint32_t>(std::clamp(p.g * w, 0.0, 511.0)) >> 3;
-            const uint32_t b = static_cast<uint32_t>(std::clamp(p.b * w, 0.0, 511.0)) >> 3;
-            const int s = static_cast<int>(std::floor(p.s * w)) >> 4, t = static_cast<int>(std::floor(p.t * w)) >> 4;
-            plot(buf, ctx, poly, sh, idx, sh.shade(r, g, b, s, t), z, edge);
+            if (!wbuffer) w = 1.0 / (left.iw + diw * u);
+            const uint32_t r = static_cast<uint32_t>(std::clamp((left.r + dr * u) * w, 0.0, 511.0)) >> 3;
+            const uint32_t g = static_cast<uint32_t>(std::clamp((left.g + dg * u) * w, 0.0, 511.0)) >> 3;
+            const uint32_t b = static_cast<uint32_t>(std::clamp((left.b + db * u) * w, 0.0, 511.0)) >> 3;
+            int s = 0, t = 0;
+            if (textured) {
+                s = ifloor((left.s + ds * u) * w) >> 4;
+                t = ifloor((left.t + dt * u) * w) >> 4;
+            }
+            plot(buf, ctx, poly, sh, y * W + x, sh.shade(r, g, b, s, t), z, edge);
         }
     }
 }
@@ -583,6 +490,7 @@ void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide) {
     wide = wide && in.has_wide;
     Buffers& buf = scale == 1 && !wide ? native_buf : hires_buf;
     buf.resize(scale, wide);
+    buf.textures.next_frame();
     Context base;
     base.disp3dcnt = in.disp3dcnt;
     base.wbuffer = in.wbuffer;

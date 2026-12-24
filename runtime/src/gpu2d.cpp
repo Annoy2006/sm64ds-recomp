@@ -472,8 +472,13 @@ private:
     // The 3D frame as BG0, scrolled horizontally by BG0HOFS (-256..255).
     void layer_3d(int line) {
         auto& dst = bg_line_[0];
-        const uint32_t* src = gpu3d_line(line);
+        const uint32_t* src = gpu3d_line_for_2d(line);
         const int hofs = static_cast<int>(static_cast<int16_t>(r16(0x10) << 7) >> 7);
+        if (!src) {  // the window shows the large frame: the 3D is mixed in there (compose), not here
+            std::fill(dst.begin(), dst.end(), static_cast<uint16_t>(0));
+            std::fill(std::begin(alpha_3d_), std::end(alpha_3d_), static_cast<uint8_t>(0));
+            return;
+        }
         for (int x = 0; x < kScreenWidth; ++x) {
             const int sx = x + hofs;
             const uint32_t c = (sx >= 0 && sx < kScreenWidth) ? src[sx] : 0;

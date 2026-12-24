@@ -85,6 +85,8 @@ struct Gpu3dStats {
     bool overflow = false;                // the polygon or vertex RAM ran full
     uint64_t wide_lists = 0;     // swaps with a widescreen list (gpu3d_set_wide)
     uint64_t widened_lists = 0;  // of them, those with a perspective view over the screen, made wider
+    uint64_t native_skipped = 0;  // frames whose small frame waited (the graphics card drew the large one)
+    uint64_t native_late = 0;     // of them, drawn later because something read them
 };
 extern Gpu3dStats gpu3d_stats;
 
@@ -102,8 +104,16 @@ void gpu3d_check_irq(recomp::Cpu& cpu);
 void gpu3d_vblank(recomp::Cpu& cpu);
 
 // The rendered frame: per pixel 0 (nothing drawn: transparent) or bits 0-5 red, 8-13 green, 16-21 blue
-// (6 bits each), 24-28 alpha (1-31).
+// (6 bits each), 24-28 alpha (1-31). While the graphics card draws the large frame (gpu3d_set_hires_renderer)
+// this one is drawn only when first read here.
 const uint32_t* gpu3d_line(int y);
+// For the 2D engine's own picture: nullptr while that frame waits and nothing needs it (the window shows
+// the large frame; no display capture on, no gpu3d_want_native), else gpu3d_line(y).
+const uint32_t* gpu3d_line_for_2d(int y);
+// The small frame drawn as usual for the next `frames` frames (a screenshot of the DS's picture).
+void gpu3d_want_native(int frames);
+// The frame being shown waits (is not drawn) yet.
+bool gpu3d_native_skipped();
 
 // The renderer (render3d.cpp): draws `list` with the 3D registers as they are now (DISP3DCNT, clear
 // color and depth, fog, edge and toon tables) into `out` (256x192, format of gpu3d_line).
@@ -127,10 +137,21 @@ bool gpu3d_hires_active();
 // scale 0) if there is none: off, or not drawn yet since it was turned on or changed.
 const uint32_t* gpu3d_hires_frame(int& scale, int& width);
 
+// Another renderer for the large frames (the graphics card: render3d_gl.hpp, set by the window), called
+// like render3d(input, scale, out, wide) on the thread that draws them; when it returns false the
+// processor draws that frame (render3d). nullptr: always the processor.
+using HiresRenderer = bool (*)(const RenderInput& input, int scale, uint32_t* out, bool wide);
+// Takes effect from the next large frame on: when it returns, the old one is no longer being called.
+void gpu3d_set_hires_renderer(HiresRenderer renderer);
+// Runs `task` on the thread that draws the large frames (where the graphics card's context is current)
+// once it is not drawing, and waits for it.
+void gpu3d_on_hires_thread(void (*task)());
+
 struct HiresStats {
     int width = 256;  // of the last frame at 1x: 256 or kWideWidth
     int scale = 0;         // of the last frame drawn
     uint64_t frames = 0;   // drawn at a higher resolution
+    uint64_t gpu_frames = 0;  // of them by the other renderer (the graphics card)
     double draw_ms = 0;    // time spent drawing them, in all
     double max_ms = 0;     // the longest one
     double wait_ms = 0;    // time the game waited for one to be finished, in all

@@ -32,7 +32,30 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.17: Der rechte Stick nach oben und unten zoomt.
+Neu in 0.18: Schneller, auch auf schwächeren Geräten in HD.
+  - Das große 3D-Bild (2x bis 8x, also HD und mehr) zeichnet jetzt die Grafikkarte (OpenGL 3.3,
+    das können praktisch alle Grafikchips seit etwa 2010, auch die eingebauten von Intel und AMD
+    und der ROG Ally). Bisher musste der Prozessor jedes Pixel selbst rechnen; bei 4x sind das
+    16-mal so viele wie beim DS.
+  - Kann die Grafikkarte es nicht (zu alt, Treiberfehler), zeichnet wie bisher der Prozessor,
+    ganz von selbst. In F10 gibt es dafür die neue Zeile "3D zeichnen": "Grafikkarte" oder
+    "Prozessor" (in game_settings.txt: renderer=gpu oder cpu). Ist sie grau, ist die
+    Grafikkarte nicht nutzbar; das Protokoll sagt warum.
+  - Während die Grafikkarte zeichnet, rechnet der Prozessor das kleine DS-Bild nicht mehr
+    nebenher mit, sondern nur, wenn es gebraucht wird (Bildschirmfoto mit F12).
+  - Zeichnet doch der Prozessor, ist er schneller als in 0.17: Texturen werden nur noch neu
+    entschlüsselt, wenn sie sich ändern, und die innere Schleife rechnet weniger. Bei großen
+    Bildern ist das bis zu einem Drittel schneller, bei gleichem Bild.
+  - Wartet das Spiel auf das nächste Bild, macht es wenige genaue Pausen statt Tausender kurzer.
+    Im Leerlauf braucht es so etwa ein Viertel der Rechenzeit, das heißt weniger Wärme und
+    längerer Akku auf Handhelds. Unter Windows nimmt es dafür einen hochauflösenden Timer: Pausen
+    unter einer Millisekunde werden nicht mehr auf bis zu 15 ms aufgerundet.
+  - Laptops mit zwei Grafikchips nehmen für das Spiel den stärkeren.
+  - F10 zeigt die Zeit pro 3D-Bild und wer zeichnet ("Grafikkarte" oder die Zahl der Threads).
+    Das Protokoll nennt die Grafikkarte ("window: 3D on the graphics card: ...") und am Ende,
+    wie viele Bilder sie gezeichnet hat.
+
+In 0.17: Der rechte Stick nach oben und unten zoomt.
   - Nach oben gestoßen kommt die Kamera näher, nach unten geht sie weiter weg. Jeder Stoß ist
     ein Schritt; für den nächsten lässt du den Stick kurz los.
   - Die Stufen sind die des Spiels: weit weg, nah und der Blick aus Marios Augen. Nach oben geht
@@ -172,10 +195,10 @@ Tastatur (nach Lage der Tasten):
   Enter               Start
   Rücktaste           Select
   Tab                 großes und kleines Bild tauschen (bis zur nächsten Szene)
-  F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung, 16:9 oder 4:3,
-                      Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Stick (stufenlos oder
-                      8 Richtungen), Rennen mit dem Stick, Kamera (normal oder
-                      umgekehrt).
+  F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), 3D zeichnen (Grafikkarte
+                      oder Prozessor), Anordnung, 16:9 oder 4:3, Größe des kleinen Bildes,
+                      Vollbild, Gamepad-Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit
+                      dem Stick, Kamera (normal oder umgekehrt).
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
   F11                 Vollbild an/aus (Esc: Vollbild aus)

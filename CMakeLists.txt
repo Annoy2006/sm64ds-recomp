@@ -44,6 +44,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/png.cpp
   runtime/src/pxi.cpp
   runtime/src/render3d.cpp
+  runtime/src/render3d_gl.cpp
   runtime/src/rom.cpp
   runtime/src/rom_files.cpp
   runtime/src/snd_driver.cpp
@@ -79,6 +80,16 @@ add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp t
   tests/runtime/zoom_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
+
+# The graphics card's 3D renderer against the processor's, in an OpenGL context without a window (EGL;
+# Mesa's llvmpipe where there is no graphics card). Only where EGL is installed.
+find_path(EGL_INCLUDE_DIR EGL/egl.h)
+find_library(EGL_LIBRARY EGL)
+if(EGL_INCLUDE_DIR AND EGL_LIBRARY)
+  add_executable(render3d_gl_test tests/runtime/render3d_gl_test.cpp)
+  target_include_directories(render3d_gl_test PRIVATE runtime/src ${EGL_INCLUDE_DIR})
+  target_link_libraries(render3d_gl_test PRIVATE recomp_runtime ${EGL_LIBRARY})
+endif()
 
 # The recompiler: a library (also linked into the launcher) and a command-line tool.
 add_library(recomp_lib STATIC

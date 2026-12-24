@@ -5,11 +5,11 @@
 //        [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]
 //        [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]
 //        [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]
-//        [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0] [--camera-invert 0|1]
+//        [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0] [--camera-invert 0|1] [--renderer gpu|cpu]
 //
 // Without arguments it reads them from game_settings.txt next to it (one "name=value" per line, UTF-8:
 // rom, extract, save, screenshots, scale, fullscreen, volume, resolution, layout, aspect, map_size, touch_scenes, pad, analog,
-// stick_run, camera_invert, seconds, log), shows the window and writes the log to `log`. What is chosen in the window (F10) is
+// stick_run, camera_invert, renderer, seconds, log), shows the window and writes the log to `log`. What is chosen in the window (F10) is
 // saved back into the file.
 // The launcher writes that file, so the game can be started by itself.
 
@@ -28,6 +28,13 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+
+// Laptops with two graphics chips: the strong one for the 3D frames (NVIDIA Optimus, AMD PowerXpress
+// read these from the program; elsewhere they mean nothing).
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
 #endif
 
 #include "crash.hpp"
@@ -47,7 +54,7 @@ int usage() {
                  "            [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]\n"
                  "            [--resolution-at SECONDS] [--input FRAME+FRAMES=WHAT,...]\n"
                  "            [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]\n"
-                 "            [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0] [--camera-invert 0|1]\n"
+                 "            [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0] [--camera-invert 0|1] [--renderer gpu|cpu]\n"
                  "  --layout: single (one big picture, the other small at the bottom right; default) or dual (both screens)\n"
                  "  --aspect: the big picture 16:9 (the 3D wider; default) or 4:3; --map-size: the small one, 15-50%% of the height\n"
                  "  --touch-scenes: the scenes (class names, NAME* for a prefix) in which the touchscreen is big\n"
@@ -55,6 +62,7 @@ int usage() {
                  "  --analog: 1 (default): the left stick stepless in the courses (the game's touch stick); 0: 8 directions\n"
                  "  --stick-run: with --analog 0, 1 (default): the left stick all the way out also holds Y (run); 0: not\n"
                  "  --camera-invert: 0 (default): the right stick pushed right turns the view right; 1: left\n"
+                 "  --renderer: the window's large 3D frames on the graphics card (gpu; default, OpenGL 3.3) or the processor (cpu)\n"
                  "  --wide: without a window, draw the 3D frame 16:9 as well from --resolution-at on (last-hires.png)\n"
                  "  --volume: sound in the window, 0 for none (default 100); --wav: record the sound into FILE\n"
                  "  --resolution: the 3D frame at 1-8 times the DS's resolution, auto: as large as the window shows it\n"
@@ -112,7 +120,7 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
             out.push_back(utf8_path(value));
         } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
                    key == "aspect" || key == "map_size" || key == "touch_scenes" || key == "pad" || key == "analog" ||
-                   key == "stick_run" || key == "camera_invert") {
+                   key == "stick_run" || key == "camera_invert" || key == "renderer") {
             std::string option = "--" + key;
             for (char& c : option)
                 if (c == '_') c = '-';
@@ -210,7 +218,7 @@ int main(int argc, char** argv) {
             resolution_given = true;
         }
         else if (a == "--layout" || a == "--aspect" || a == "--map-size" || a == "--pad" || a == "--analog" ||
-                 a == "--stick-run" || a == "--camera-invert") {
+                 a == "--stick-run" || a == "--camera-invert" || a == "--renderer") {
             // A mistyped setting from game_settings.txt keeps the default rather than stopping the game.
             bool ok = true;
             if (a == "--layout") ok = ds::parse_layout(v, options.frontend.layout);
@@ -219,6 +227,7 @@ int main(int argc, char** argv) {
             else if (a == "--analog") ok = ds::parse_on_off(v, options.frontend.analog);
             else if (a == "--stick-run") ok = ds::parse_on_off(v, options.frontend.stick_run);
             else if (a == "--camera-invert") ok = ds::parse_on_off(v, options.frontend.camera_invert);
+            else if (a == "--renderer") ok = ds::parse_renderer(v, options.frontend.gpu);
             else if (const int m = ds::parse_map_size(v); m > 0) options.frontend.map_size = m;
             else ok = false;
             if (!ok) {
