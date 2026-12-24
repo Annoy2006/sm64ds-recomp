@@ -186,8 +186,11 @@ std::string Emitter::emit_function() {
 
     out_ += "// " + func_.name + " (" + (func_.thumb ? "thumb" : "arm") + ", " + hex32(func_.addr) + ", size " +
             hex32(func_.size) + ")\n";
+    // With an after hook the game's code is its own function; the entry calls it, then the runtime.
+    const bool after = !func_.after_fn.empty();
+    if (after) referenced_.insert(func_.after_fn);
     if (extra.empty()) {
-        out_ += "void " + cname + "(recomp::Cpu& cpu) {\n";
+        out_ += (after ? "static void " + cname + "_game" : "void " + cname) + "(recomp::Cpu& cpu) {\n";
     } else {
         out_ += "static void " + cname + "_body(recomp::Cpu& cpu, uint32_t entry) {\n";
     }
@@ -226,8 +229,11 @@ std::string Emitter::emit_function() {
     }
     if (fall) branch(prev, *fall | mode_bit);
     out_ += "}\n";
-    if (!extra.empty()) {
-        out_ += "void " + cname + "(recomp::Cpu& cpu) { " + cname + "_body(cpu, " + hex32(func_.addr) + "); }\n";
+    if (extra.empty() && after) {
+        out_ += "void " + cname + "(recomp::Cpu& cpu) { " + cname + "_game(cpu); " + func_.after_fn + "(cpu); }\n";
+    } else if (!extra.empty()) {
+        out_ += "void " + cname + "(recomp::Cpu& cpu) { " + cname + "_body(cpu, " + hex32(func_.addr) + ");" +
+                (after ? " " + func_.after_fn + "(cpu);" : "") + " }\n";
         for (uint32_t e : extra)
             out_ += "void " + entry_cname(module_.name, e) + "(recomp::Cpu& cpu) { " + cname + "_body(cpu, " +
                     hex32(e) + "); }\n";

@@ -32,7 +32,22 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.14: Gamepad-Steuerung nach Xbox-Beschriftung, z. B. für den ROG Ally, und Bedienung ganz
+Neu in 0.15: Der linke Stick steuert Mario stufenlos, in jede Richtung und mit jeder Stärke.
+  - Leicht gedrückt geht Mario langsam, etwas mehr schneller, ganz gedrückt rennt er; Y ist dafür
+    nicht mehr nötig. Die Richtung ist genau die des Sticks, nicht mehr eine von acht.
+  - Dafür nutzt das Programm den Touch-Stick, den das Spiel selbst hat (Mario mit dem Stift auf dem
+    Touchscreen steuern): Der Stick wird zu diesem Touch-Stick, nur genauer. Was das Spiel dort
+    sperrt (Zwischensequenzen, Gespräche), bleibt gesperrt. Auf der Karte erscheint dabei kein
+    Touch-Kreis.
+  - In Menüs, Gesprächen und im Pausenmenü wirkt der Stick weiter wie das Steuerkreuz.
+  - Wer die Karte mit Maus oder Touchscreen berührt, steuert damit, solange er sie berührt.
+  - In F10 gibt es die Zeile "Stick": "stufenlos" oder "8 Richtungen" (wie in 0.14, dann gilt
+    auch wieder die Zeile "Rennen"). In game_settings.txt: analog=1 oder 0.
+  - Das Programm prüft beim ersten Level, ob dein ROM die erwarteten Adressen hat (die EU-Version,
+    zu der die Decomp-Konfiguration passt). Wenn nicht, bleibt der Stick ein Steuerkreuz; das
+    Protokoll sagt es ("analog: ...").
+
+In 0.14: Gamepad-Steuerung nach Xbox-Beschriftung, z. B. für den ROG Ally, und Bedienung ganz
 ohne Tastatur.
   - In F10 gibt es die Zeile "Gamepad": "wie DS (Lage)" (wie bisher: rechts A, unten B, oben X,
     links Y) oder "Xbox (A = A)": die Tasten nach ihrer Beschriftung, also A unten = A (springen),
@@ -127,7 +142,8 @@ Tastatur (nach Lage der Tasten):
   Rücktaste           Select
   Tab                 großes und kleines Bild tauschen (bis zur nächsten Szene)
   F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung, 16:9 oder 4:3,
-                      Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Rennen mit dem Stick.
+                      Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Stick (stufenlos oder
+                      8 Richtungen), Rennen mit dem Stick.
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
   F11                 Vollbild an/aus (Esc: Vollbild aus)
@@ -137,8 +153,10 @@ Maus: linke Taste auf dem Bild des Touchscreens (klein unten rechts oder groß) 
 Gamepad (XInput wie Xbox-Pads und der ROG Ally, PlayStation, Switch und andere, die SDL kennt):
   die vier Tasten rechts nach ihrer Lage wie beim DS (rechts A, unten B, oben X, links Y) oder,
   in F10 unter "Gamepad" umgestellt, nach ihrer Beschriftung (A = A, B = B, X = X, Y = Y).
-  Schultertasten und Trigger = L/R, Start/Menü = Start, Back/Ansicht = Select, Steuerkreuz und
-  linker Stick = Steuerkreuz (Stick ganz gedrückt: rennen, drückt Y dazu).
+  Schultertasten und Trigger = L/R, Start/Menü = Start, Back/Ansicht = Select, Steuerkreuz =
+  Steuerkreuz. Linker Stick: in den Leveln stufenlos (leicht = gehen, ganz = rennen), in Menüs wie
+  das Steuerkreuz; in F10 unter "Stick" auf 8 Richtungen umstellbar (dann ganz gedrückt: rennen,
+  drückt Y dazu).
   Linken Stick drücken = Einstellungen (Steuerkreuz wählt, A oder B schließt), rechten Stick
   drücken = Bilder tauschen.
 Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu

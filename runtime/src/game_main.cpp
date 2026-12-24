@@ -5,12 +5,12 @@
 //        [--virtual] [--status N] [--dump ADDR COUNT] [--screenshots DIR] [--shot-every FRAMES]
 //        [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]
 //        [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]
-//        [--pad ds|xbox] [--stick-run 1|0]
+//        [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0]
 //
 // Without arguments it reads them from game_settings.txt next to it (one "name=value" per line, UTF-8:
-// rom, extract, save, screenshots, scale, fullscreen, volume, resolution, layout, aspect, map_size, touch_scenes, pad, stick_run,
-// seconds, log), shows the window and writes the log to `log`. What is chosen in the window (F10) is saved
-// back into the file.
+// rom, extract, save, screenshots, scale, fullscreen, volume, resolution, layout, aspect, map_size, touch_scenes, pad, analog,
+// stick_run, seconds, log), shows the window and writes the log to `log`. What is chosen in the window (F10) is
+// saved back into the file.
 // The launcher writes that file, so the game can be started by itself.
 
 #include <cstdio>
@@ -47,12 +47,13 @@ int usage() {
                  "            [--window] [--scale N] [--fullscreen] [--volume PERCENT] [--wav FILE] [--resolution N|auto]\n"
                  "            [--resolution-at SECONDS] [--input FRAME+FRAMES=WHAT,...]\n"
                  "            [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]\n"
-                 "            [--pad ds|xbox] [--stick-run 1|0]\n"
+                 "            [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0]\n"
                  "  --layout: single (one big picture, the other small at the bottom right; default) or dual (both screens)\n"
                  "  --aspect: the big picture 16:9 (the 3D wider; default) or 4:3; --map-size: the small one, 15-50%% of the height\n"
                  "  --touch-scenes: the scenes (class names, NAME* for a prefix) in which the touchscreen is big\n"
                  "  --pad: the gamepad's buttons by their place as on the DS (ds; default) or by their letters (xbox)\n"
-                 "  --stick-run: 1 (default): the left stick all the way out also holds Y (run); 0: not\n"
+                 "  --analog: 1 (default): the left stick stepless in the courses (the game's touch stick); 0: 8 directions\n"
+                 "  --stick-run: with --analog 0, 1 (default): the left stick all the way out also holds Y (run); 0: not\n"
                  "  --wide: without a window, draw the 3D frame 16:9 as well from --resolution-at on (last-hires.png)\n"
                  "  --volume: sound in the window, 0 for none (default 100); --wav: record the sound into FILE\n"
                  "  --resolution: the 3D frame at 1-8 times the DS's resolution, auto: as large as the window shows it\n"
@@ -109,7 +110,8 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
             out.emplace_back("--" + key);
             out.push_back(utf8_path(value));
         } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
-                   key == "aspect" || key == "map_size" || key == "touch_scenes" || key == "pad" || key == "stick_run") {
+                   key == "aspect" || key == "map_size" || key == "touch_scenes" || key == "pad" || key == "analog" ||
+                   key == "stick_run") {
             std::string option = "--" + key;
             for (char& c : option)
                 if (c == '_') c = '-';
@@ -206,12 +208,14 @@ int main(int argc, char** argv) {
             }
             resolution_given = true;
         }
-        else if (a == "--layout" || a == "--aspect" || a == "--map-size" || a == "--pad" || a == "--stick-run") {
+        else if (a == "--layout" || a == "--aspect" || a == "--map-size" || a == "--pad" || a == "--analog" ||
+                 a == "--stick-run") {
             // A mistyped setting from game_settings.txt keeps the default rather than stopping the game.
             bool ok = true;
             if (a == "--layout") ok = ds::parse_layout(v, options.frontend.layout);
             else if (a == "--aspect") ok = ds::parse_aspect(v, options.frontend.widescreen);
             else if (a == "--pad") ok = ds::parse_pad(v, options.frontend.pad);
+            else if (a == "--analog") ok = ds::parse_on_off(v, options.frontend.analog);
             else if (a == "--stick-run") ok = ds::parse_on_off(v, options.frontend.stick_run);
             else if (const int m = ds::parse_map_size(v); m > 0) options.frontend.map_size = m;
             else ok = false;

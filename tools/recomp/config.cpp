@@ -270,10 +270,15 @@ std::vector<Override> read_overrides(const fs::path& path) {
         const std::string where = path_text(path) + ":" + std::to_string(line_no);
         if (!(tokens >> eq >> replacement) || eq != "=" || colon == std::string::npos)
             throw std::runtime_error(where + ": expected module:function = name");
-        const bool hook = replacement == "hook";
-        if (hook && !(tokens >> replacement)) throw std::runtime_error(where + ": expected module:function = hook name");
+        Override::Kind kind = Override::Kind::Replace;
+        if (replacement == "hook" || replacement == "after") {
+            kind = replacement == "hook" ? Override::Kind::Hook : Override::Kind::After;
+            if (!(tokens >> replacement))
+                throw std::runtime_error(where + ": expected module:function = " + (kind == Override::Kind::Hook ? "hook" : "after") +
+                                         " name");
+        }
         if (tokens >> extra) throw std::runtime_error(where + ": unexpected " + extra);
-        out.push_back({target.substr(0, colon), target.substr(colon + 1), replacement, hook});
+        out.push_back({target.substr(0, colon), target.substr(colon + 1), replacement, kind});
     }
     return out;
 }
@@ -287,7 +292,9 @@ std::vector<std::string> apply_overrides(Program& program, const std::vector<Ove
             for (auto& [addr, f] : m.functions) {
                 const bool by_addr = o.function.rfind("0x", 0) == 0 && std::stoul(o.function, nullptr, 16) == addr;
                 if (by_addr || f.name == o.function) {
-                    (o.hook ? f.hook_fn : f.override_fn) = o.replacement;
+                    (o.kind == Override::Kind::Hook ? f.hook_fn : o.kind == Override::Kind::After ? f.after_fn
+                                                                                                    : f.override_fn) =
+                        o.replacement;
                     found = true;
                 }
             }

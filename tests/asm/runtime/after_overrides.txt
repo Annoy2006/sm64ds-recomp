@@ -1,0 +1,5 @@
+# After hooks (= after): the runtime function runs when the game's function returns. The scene hook
+# serves as the runtime function here: it records the object in r0 as the scene.
+main:_ZN8dScene_c14BeforeBehaviorEv = after hle_scene_hook
+main:_ZN11dScMgBase_c14BeforeBehaviorEv = hook hle_scene_hook
+main:_ZN11dScMgBase_c14BeforeBehaviorEv = after hle_scene_hook

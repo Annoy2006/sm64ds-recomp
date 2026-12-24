@@ -12,3 +12,11 @@ main:_ZN8dScene_c14BeforeBehaviorEv = hook hle_scene_hook
 ov004:_ZN11dScMgBase_c14BeforeBehaviorEv = hook hle_scene_hook
 ov006:_ZN14dScMgD3DBase_c14BeforeBehaviorEv = hook hle_scene_hook
 ov006:_ZN19dScMgSingle3DBase_c14BeforeBehaviorEv = hook hle_scene_hook
+
+# The left stick as the game's analog input (runtime/src/analog.hpp): around dScStage_c::CheckInput
+# (0x0202c2ac) it becomes the touch stick, around the map's Behavior (ov002, 0x020fa690) the map sees no
+# touch and draws no touch circle.
+main:_ZN5Stage10CheckInputEv = hook hle_input_before
+main:_ZN5Stage10CheckInputEv = after hle_input_after
+ov002:_ZN7Minimap8BehaviorEv = hook hle_map_before
+ov002:_ZN7Minimap8BehaviorEv = after hle_map_after

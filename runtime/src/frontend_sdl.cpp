@@ -17,6 +17,7 @@
 #include <map>
 #include <string>
 
+#include "analog.hpp"
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
 #include "scene.hpp"
@@ -54,7 +55,7 @@ Rect middle43(const Rect& r) {
 
 // The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size, fullscreen, the
 // gamepad's buttons, running with the stick.
-enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowRun, kRows };
+enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowAnalog, kRowRun, kRows };
 static_assert(kRows == kPanelRows);
 constexpr int kResolutionStops = kMaxRenderScale + 1;  // Auto, then 1x to 8x
 constexpr int kMapStops = (kMapSizeMax - kMapSizeMin) / kMapSizeStep + 1;
@@ -80,6 +81,7 @@ struct Window {
     bool widescreen = true;
     int map_size = 30;
     PadLayout pad_layout = PadLayout::Ds;
+    bool analog = true;
     bool stick_run = true;
     bool fullscreen = false;  // asked for: F11, Escape, the panel
     Rect big, small, touch;
@@ -249,10 +251,14 @@ void save_changed() {
             value = win->pad_layout == PadLayout::Xbox ? "xbox" : "ds";
             comment = "Gamepad-Tasten: ds (nach Lage wie beim DS: rechts A, unten B, oben X, links Y) oder xbox\n"
                       "# (nach Beschriftung: A unten = A, B rechts = B, X links = X, Y oben = Y); im Spiel mit F10.";
+        } else if (key == "analog") {
+            value = win->analog ? "1" : "0";
+            comment = "Linker Stick: 1 = stufenlos (Richtung und Stärke, in den Leveln wie der Touch-Stick des Spiels),\n"
+                      "# 0 = acht Richtungen wie das Steuerkreuz; im Spiel mit F10.";
         } else if (key == "stick_run") {
             value = win->stick_run ? "1" : "0";
-            comment = "1: linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und Minispielen); 0: rennen\n"
-                      "# nur mit Y; im Spiel mit F10.";
+            comment = "Bei analog=0: 1 = linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und\n"
+                      "# Minispielen); 0 = rennen nur mit Y; im Spiel mit F10.";
         } else {
             continue;
         }
@@ -315,6 +321,14 @@ void set_pad(PadLayout pad) {
     log(std::string("window: gamepad buttons ") + (pad == PadLayout::Xbox ? "by their letters (xbox)" : "by their place (ds)"));
 }
 
+void set_analog(bool on) {
+    set_analog_enabled(on);
+    if (on == win->analog) return;
+    win->analog = on;
+    mark_changed("analog");
+    log(std::string("window: the left stick ") + (on ? "stepless (analog)" : "in eight directions"));
+}
+
 void set_stick_run(bool on) {
     if (on == win->stick_run) return;
     win->stick_run = on;
@@ -330,6 +344,7 @@ int row_value(int row) {
         case kRowMap: return (win->map_size - kMapSizeMin) / kMapSizeStep;
         case kRowFullscreen: return win->fullscreen ? 0 : 1;
         case kRowPad: return win->pad_layout == PadLayout::Ds ? 0 : 1;
+        case kRowAnalog: return win->analog ? 0 : 1;
         case kRowRun: return win->stick_run ? 0 : 1;
         default: return 0;
     }
@@ -346,13 +361,18 @@ void set_row_value(int row, int v) {
         case kRowMap: set_map_size(kMapSizeMin + v * kMapSizeStep); break;
         case kRowFullscreen: set_fullscreen(v == 0, true); break;
         case kRowPad: set_pad(v == 0 ? PadLayout::Ds : PadLayout::Xbox); break;
+        case kRowAnalog: set_analog(v == 0); break;
         case kRowRun: set_stick_run(v == 0); break;
         default: break;
     }
 }
 
-// The rows of the small picture and the aspect mean something in the Single layout only.
-bool row_active(int row) { return win->layout == Layout::Single || (row != kRowAspect && row != kRowMap); }
+// The rows of the small picture and the aspect mean something in the Single layout only, running with the
+// stick only when it has eight directions.
+bool row_active(int row) {
+    if (row == kRowRun) return !win->analog;
+    return win->layout == Layout::Single || (row != kRowAspect && row != kRowMap);
+}
 
 void set_panel(bool open) {
     if (open == win->panel) return;
@@ -412,8 +432,8 @@ std::string scale_text(int s) {
 constexpr int kPanelChars = 46;  // the longest line
 const char* const kChoiceText[kRows][2] = {{"", ""},           {"Ein Bild + Karte", "Zwei Bilder"}, {"16:9 Breitbild", "4:3"},
                                            {"", ""},           {"an", "aus"},                       {"wie DS (Lage)", "Xbox (A = A)"},
-                                           {"Stick ganz", "nur mit Y"}};
-const char* const kRowLabel[kRows] = {"", "Anordnung:", "Bildformat:", "", "Vollbild:", "Gamepad:", "Rennen:"};
+                                           {"stufenlos", "8 Richtungen"},                           {"Stick ganz", "nur mit Y"}};
+const char* const kRowLabel[kRows] = {"", "Anordnung:", "Bildformat:", "", "Vollbild:", "Gamepad:", "Stick:", "Rennen:"};
 
 // Where the panel and its rows go: centered over (sx, sy, sw, sh), its text as large as fits.
 void panel_layout(float sx, float sy, float sw, float sh) {
@@ -423,7 +443,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     win->line = line;
     win->pad = pad;
     win->panel_w = kPanelChars * ch + 2 * pad;
-    win->panel_h = 18.6f * line + 2 * pad;
+    win->panel_h = 19.8f * line + 2 * pad;
     win->panel_x = sx + (sw - win->panel_w) / 2;
     win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
     const float x = win->panel_x, w = win->panel_w;
@@ -453,6 +473,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     slider_row(kRowMap);
     choice_row(kRowFullscreen);
     choice_row(kRowPad);
+    choice_row(kRowAnalog);
     choice_row(kRowRun);
 }
 
@@ -788,32 +809,44 @@ void handle(SDL_Event& e) {
 }
 
 // The left stick as the D-pad: eight directions of 45 degrees each, from a third of the way out; (almost)
-// all the way out it also holds Y, the DS's run button, if that is on and the scene is no menu or minigame.
-void stick_to_dpad(const Pad& p, InputState& s) {
+// all the way out it also holds Y, the DS's run button, if that is on, the scene is no menu or minigame
+// and the game does not take the stick as its analog input (analog.hpp). The stick itself goes along
+// (the one pushed furthest, if there are several gamepads), and the directions only it holds.
+void stick_to_dpad(const Pad& p, InputState& s, const std::array<bool, kButtonCount>& others) {
     constexpr double kDead = 0.33, kRun = 0.87;
     const double x = p.axis_x / 32767.0, y = -p.axis_y / 32767.0;  // y up
     const double out = std::hypot(x, y);
+    if (out > std::hypot(s.stick_x, s.stick_y)) {
+        s.stick_x = static_cast<float>(std::clamp(x, -1.0, 1.0));
+        s.stick_y = static_cast<float>(std::clamp(-y, -1.0, 1.0));
+    }
     if (out < kDead) return;
     const int sector = (static_cast<int>(std::lround(std::atan2(y, x) / (std::acos(-1.0) / 4))) + 8) % 8;  // 0 right, counterclockwise
     static constexpr bool kRight8[8] = {true, true, false, false, false, false, false, true};
     static constexpr bool kUp8[8] = {false, true, true, true, false, false, false, false};
     static constexpr bool kLeft8[8] = {false, false, false, true, true, true, false, false};
     static constexpr bool kDown8[8] = {false, false, false, false, false, true, true, true};
-    s.held[kRight] = s.held[kRight] || kRight8[sector];
-    s.held[kUp] = s.held[kUp] || kUp8[sector];
-    s.held[kLeft] = s.held[kLeft] || kLeft8[sector];
-    s.held[kDown] = s.held[kDown] || kDown8[sector];
-    if (win->stick_run && out >= kRun && !scene_wants_touch(current_scene().name)) s.held[kButtonY] = true;
+    const bool dir[4] = {kRight8[sector], kLeft8[sector], kUp8[sector], kDown8[sector]};  // as stick_dpad
+    for (int i = 0; i < 4; ++i) {
+        if (!dir[i]) continue;
+        s.held[kRight + i] = true;
+        if (!others[kRight + i]) s.stick_dpad[i] = true;
+    }
+    if (win->stick_run && out >= kRun && !scene_wants_touch(current_scene().name) && !analog_live())
+        s.held[kButtonY] = true;
 }
 
 InputState gather() {
     InputState s;
     s.held = win->keys;
     constexpr int kTrigger = 8192;  // a quarter of the way
+    std::array<bool, kButtonCount> others = win->keys;  // what is held besides the sticks
+    for (const auto& [id, p] : win->pads)
+        for (int b = 0; b < kButtonCount; ++b) others[b] = others[b] || p.held[b];
     for (const auto& [id, p] : win->pads) {
         if (win->panel) break;  // the panel has the gamepad
         for (int b = 0; b < kButtonCount; ++b) s.held[b] = s.held[b] || p.held[b];
-        stick_to_dpad(p, s);
+        stick_to_dpad(p, s, others);
         if (p.trigger_l >= kTrigger) s.held[kButtonL] = true;
         if (p.trigger_r >= kTrigger) s.held[kButtonR] = true;
     }
@@ -917,6 +950,8 @@ bool frontend_open(const FrontendOptions& options) {
     win->fullscreen = options.fullscreen;
     if (options.fullscreen) SDL_SetWindowFullscreen(win->window, true);
     win->pad_layout = options.pad;
+    win->analog = options.analog;
+    set_analog_enabled(options.analog);
     win->stick_run = options.stick_run;
     win->fps_start = std::chrono::steady_clock::now();
     win->resolution = std::clamp(options.resolution, 0, kMaxRenderScale);
@@ -932,7 +967,8 @@ bool frontend_open(const FrontendOptions& options) {
     log(std::string("window: ") + std::to_string(base_w * scale) + "x" + std::to_string(base_h * scale) + ", renderer " +
         (name ? name : "?") + ", layout " + (single ? "single" : "dual") + (single ? (win->widescreen ? " 16:9" : " 4:3") : "") +
         (single ? ", small picture " + map_text(win->map_size) + " of the height" : "") + ", gamepad " +
-        (win->pad_layout == PadLayout::Xbox ? "xbox" : "ds") + (win->stick_run ? ", stick runs" : ""));
+        (win->pad_layout == PadLayout::Xbox ? "xbox" : "ds") + (win->analog ? ", stick analog" : ", stick 8 directions") +
+        (!win->analog && win->stick_run ? ", stick runs" : ""));
     if (options.volume > 0) open_audio(options.volume);
     show_frame();
     return true;
@@ -1042,6 +1078,7 @@ bool frontend_view(FrontendView& v) {
     v.layout = win->layout;
     v.map_size = win->map_size;
     v.pad = win->pad_layout;
+    v.analog = win->analog;
     v.stick_run = win->stick_run;
     v.fullscreen = win->fullscreen;
     v.panel = win->panel;

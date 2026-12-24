@@ -297,12 +297,14 @@ eingebauter 8x8-Schrift, darum ohne Umlaute) mit sieben Zeilen: 3D-Auflösung (A
 Bildformat, Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Rennen mit dem Stick; Pfeile hoch/runter wählen, links/rechts oder die Maus ändern, dazu
 die Zeichenzeit je Bild und die Threads. Solange es offen ist, gehen die Pfeiltasten nicht ans Spiel. Auto
 ist die Stufe, die der Höhe des großen Bildes am nächsten liegt. Beim Schließen schreibt es die geänderten
-Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `stick_run=`) in
+Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `analog=`, `stick_run=`) in
 `game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben).
 
 **Szenen** (`scene.cpp`, 0.13): Der Recompiler kennt eine zweite Art Eintrag in `config/overrides.txt`,
 `modul:funktion = hook name`: die Runtime-Funktion läuft am Anfang der Spielfunktion, danach deren eigener
-Code, unverändert. `hle_scene_hook` hängt an `dScene_c::BeforeBehavior` (und den Varianten der Minispiele),
+Code, unverändert. Seit 0.15 auch `modul:funktion = after name`: der Code des Spiels läuft, danach die
+Runtime-Funktion, bevor der Aufrufer weitermacht (der Einsprung ruft `f_..._game`, dann sie; nur beim
+Aufruf der Funktion selbst, nicht ihrer zusätzlichen Einsprünge). Eine Funktion kann beides haben. `hle_scene_hook` hängt an `dScene_c::BeforeBehavior` (und den Varianten der Minispiele),
 die jede Szene jedes Bild aufruft; in r0 steht die Szene. Ihr erstes Wort zeigt auf ihre vtable. Aus den
 vtable-Symbolen des Decomp-Projekts (`_ZTV...`) schreibt der Recompiler je Modul eine Klassentabelle
 (`ClassEntry`, Adresse der vtable + 8 → Name), `recomp::class_at` findet darin den Namen, bei Overlays
@@ -319,8 +321,10 @@ Belegung (Tasten nach Lage): Pfeiltasten = Steuerkreuz, D/S/W/A = A/B/X/Y, Q/E =
 Rücktaste oder rechte Umschalttaste = Select, Tab = Bilder tauschen. Gamepads (0.14): die vier Tasten nach
 Lage wie beim DS (`pad=ds`) oder nach Beschriftung wie bei Xbox-Pads und dem ROG Ally (`pad=xbox`: A unten
 = A, B rechts = B, X links = X, Y oben = Y); Schultertasten und Trigger = L/R. Der linke Stick gibt acht
-Richtungen zu je 45 Grad ab einem Drittel des Wegs; ab 87 % hält er zusätzlich Y, die Renn-Taste des DS
-(`stick_run=1`), außer in den Szenen mit großem Touchscreen. Die Stick-Tasten gehören dem Fenster, weil
+Richtungen zu je 45 Grad ab einem Drittel des Wegs (für Menüs, Gespräche und das Pausenmenü); mit
+`analog=0` hält er ab 87 % zusätzlich Y, die Renn-Taste des DS (`stick_run=1`), außer in den Szenen mit
+großem Touchscreen. Mit `analog=1` (Voreinstellung, 0.15) steuert er Mario in den Leveln stufenlos, siehe
+„Analogstick“. Die Stick-Tasten gehören dem Fenster, weil
 ein Handheld keine Tastatur hat: L3 öffnet und schließt das Einstellungsfeld, R3 tauscht die Bilder. Im
 Feld wählen Steuerkreuz und Stick (ein Schritt je Auslenkung), A, B, Start oder Back schließen es; solange
 es offen ist, bekommt das Spiel nichts vom Gamepad. Das Feld hat dafür auch eine Zeile Vollbild
@@ -328,13 +332,38 @@ es offen ist, bekommt das Spiel nichts vom Gamepad. Das Feld hat dafür auch ein
 Maustaste auf dem Bild des Touchscreens = Touch (single: dort gedrückt, beim Ziehen über den Rand an der
 nächsten Kante; dual: über dem unteren Bild).
 
+### Analogstick
+
+Das Spiel kennt zwei Arten, Mario zu steuern (`dScStage_c::CheckInput`, 0x0202c2ac; ihr Eingabesatz je
+Spieler bei 0x0209f498, 0x18 Bytes): das Steuerkreuz, acht Richtungen in voller Stärke, Rennen mit Y; und
+den Touchscreen als Stick, bei dem der Abstand des Stifts von der Stelle, an der er aufgesetzt wurde, die
+Stärke gibt (0 bis 0x1000, in Pixeln eines Kreises von 36) und seine Richtung den Winkel. Dann steht im
+Eingabesatz `touching` = 1, und Marios Tempo folgt der Stärke (`daPly_c::ScaleByStickMag` und andere, laut
+dem Decomp von tangosdev). Die Hooks in `runtime/src/analog.cpp` (`config/overrides.txt`, mit `= after`
+für die Rückkehr einer Funktion) machen den linken Stick zu diesem Touch-Stick:
+
+- vor `CheckInput`: der Stift wird dort aufgesetzt, wohin der Stick zeigt (`gTouchInfo`, 0x020a0de8), die
+  Mitte des Touch-Sticks auf (128, 96) gesetzt, und die Steuerkreuz-Bits, die nur der Stick drückt, sind
+  in den Tastenwörtern (0x020a0e58) ausgeblendet. So nimmt das Spiel seinen eigenen Touch-Weg, mit
+  seinen eigenen Sperren (Zwischensequenzen, Skripte, die Wartezeit nach einem Gespräch, der
+  Steuerungsmodus);
+- nach `CheckInput`: Stift und Tastenwörter sind wieder, wie sie waren; hat das Spiel den Touch-Stick
+  genommen, setzt der Hook Stärke, Vektor und Winkel noch einmal aus dem Stick, in voller Genauigkeit;
+- um `Minimap::Behavior` (ov002, 0x020fa690): die Karte sieht keine Berührung und zeichnet keinen
+  Touch-Kreis.
+
+Ein echter Stift (Maus, Touchscreen) geht vor. Vor dem ersten Einsatz prüfen die Hooks, ob der
+Literal-Pool von `CheckInput` die drei Adressen enthält; sonst bleibt der Stick ein Steuerkreuz (Protokoll:
+„analog: …“). Totzone 12 %, volle Stärke ab 90 % des Wegs. In Menüs läuft `CheckInput` nicht, dort wirkt
+der Stick als Steuerkreuz.
+
 Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10=touch:128:136,630+5=A"`
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
 Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
 und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
-`touch_scenes`, `pad` und `stick_run`), öffnet das Fenster und schreibt sein
+`touch_scenes`, `pad`, `analog` und `stick_run`), öffnet das Fenster und schreibt sein
 Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut

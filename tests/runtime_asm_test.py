@@ -48,9 +48,16 @@ PROGRAMS = {  # name: (overrides, [(description, check)])
         ("r0 as the game's code left it", lambda v: v == 0),
         ("end marker", lambda v: v == 0x600DF00D),
     ]),
+    "after": ("after_overrides.txt", [
+        ("the game's code ran each time", lambda v: v == 3),
+        ("F1's result as its code left it", lambda v: v == 0),
+        ("F2's result as its code left it", lambda v: v == 0),
+        ("F1's result, called through a register", lambda v: v == 0),
+        ("end marker", lambda v: v == 0x600DF00D),
+    ]),
 }
 # The scenes the runtime saw (asm_host's "scenes" line), for the programs that have scene hooks.
-SCENES = {"scenes": "scenes SceneA_c,SceneB_c::sub_c"}
+SCENES = {"scenes": "scenes SceneA_c,SceneB_c::sub_c", "after": "scenes SceneB_c,SceneA_c,SceneC_c,SceneB_c"}
 
 
 def run_program(name, overrides, expected):

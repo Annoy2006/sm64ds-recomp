@@ -45,6 +45,9 @@ struct Function {
     std::string override_fn;
     // Name of a runtime function that runs at the start of this one, before the game's code (a hook).
     std::string hook_fn;
+    // Name of a runtime function that runs when this one returns, after the game's code (an after hook). Only
+    // for calls of the function itself, not of its extra entries.
+    std::string after_fn;
 
     uint32_t end() const { return addr + size; }
     bool contains(uint32_t a) const { return a >= addr && a < end(); }

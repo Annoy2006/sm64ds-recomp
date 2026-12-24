@@ -53,10 +53,13 @@ std::vector<uint8_t> read_file(const std::filesystem::path& path);
 
 // config/overrides.txt: "module:symbol = runtime_function" or "module:0x02000000 = runtime_function" (the
 // runtime replaces the function), "module:symbol = hook runtime_function" (the runtime function runs at
-// the function's start, then the game's own code).
+// the function's start, then the game's own code), "module:symbol = after runtime_function" (the game's own
+// code runs, then the runtime function, before the caller goes on).
 struct Override {
+    enum class Kind { Replace, Hook, After };
     std::string module, function, replacement;
-    bool hook = false;
+    Kind kind = Kind::Replace;
+    bool observes() const { return kind != Kind::Replace; }
 };
 std::vector<Override> read_overrides(const std::filesystem::path& path);
 // Marks the functions; returns messages for overrides whose function was not found.

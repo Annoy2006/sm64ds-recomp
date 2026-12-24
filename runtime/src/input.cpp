@@ -1,5 +1,6 @@
 #include <algorithm>
 
+#include "analog.hpp"
 #include "arm7.hpp"
 #include "frontend.hpp"
 #include "gpu2d.hpp"
@@ -21,6 +22,12 @@ void apply_input(const InputState& s) {
     arm7_input.touching = s.touching;
     arm7_input.touch_x = std::clamp(s.touch_x, 0, kScreenWidth - 1);
     arm7_input.touch_y = std::clamp(s.touch_y, 0, kScreenHeight - 1);
+    StickInput st;
+    st.x = std::clamp(s.stick_x, -1.0f, 1.0f);
+    st.y = std::clamp(s.stick_y, -1.0f, 1.0f);
+    for (int i = 0; i < 4; ++i)
+        if (s.stick_dpad[i] && held[kRight + i]) st.dpad_keys |= static_cast<uint16_t>(1u << (kRight + i));
+    set_stick(st);
 }
 
 }  // namespace ds

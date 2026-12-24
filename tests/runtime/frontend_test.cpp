@@ -8,6 +8,7 @@
 #include <sstream>
 #include <thread>
 
+#include "analog.hpp"
 #include "arm7.hpp"
 #include "fixtures.hpp"
 #include "frontend.hpp"
@@ -701,6 +702,10 @@ TEST(window_gamepad) {
     CHECK(update());
     CHECK(ds_held(ds::kRight));
     CHECK(!ds_held(ds::kButtonY));
+    // The stick itself goes to the analog hooks, with the D-pad direction only it holds.
+    CHECK(std::fabs(ds::stick().x - 16000.0f / 32767) < 1e-4f);
+    CHECK(ds::stick().y == 0);
+    CHECK_EQ(ds::stick().dpad_keys, 0x0010u);
     pad.stick(32767, 0);
     CHECK(update());
     CHECK(ds_held(ds::kRight));
@@ -742,17 +747,21 @@ TEST(window_gamepad) {
     CHECK(update());
     CHECK(ds::frontend_view(v));
     CHECK(v.pad == ds::PadLayout::Xbox);
-    // The stick down a row (to running), then right: off.
-    pad.stick(0, 30000);
-    CHECK(update());
-    pad.stick(0, 0);
-    CHECK(update());
-    pad.stick(30000, 0);
-    CHECK(update());
-    pad.stick(0, 0);
-    CHECK(update());
+    // The stick down a row (the stick), right: eight directions; down again (running), right: off.
+    for (int i = 0; i < 2; ++i) {
+        pad.stick(0, 30000);
+        CHECK(update());
+        pad.stick(0, 0);
+        CHECK(update());
+        pad.stick(30000, 0);
+        CHECK(update());
+        pad.stick(0, 0);
+        CHECK(update());
+    }
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 6);
+    CHECK_EQ(v.row, 7);
+    CHECK(!v.analog);
+    CHECK(!ds::analog_enabled());
     CHECK(!v.stick_run);
     CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
     // B (right, either way) closes; the settings are saved.
@@ -767,6 +776,7 @@ TEST(window_gamepad) {
         const std::string text = ss.str();
         CHECK(text.find("\npad=xbox\n") != std::string::npos);
         CHECK(text.find("\nstick_run=0\n") != std::string::npos);
+        CHECK(text.find("\nanalog=0\n") != std::string::npos);
         CHECK(text.find("# (nach Beschriftung") != std::string::npos);
     }
 
@@ -795,13 +805,12 @@ TEST(window_gamepad) {
     pad.stick(0, 0);
     CHECK(update());
 
-    // Fullscreen from the panel, with the gamepad: it opens on the row chosen last (running), two up is
+    // Fullscreen from the panel, with the gamepad: it opens on the row chosen last (running), three up is
     // fullscreen; left is "an".
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 6);
-    pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
-    pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK_EQ(v.row, 7);
+    for (int i = 0; i < 3; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
     pad.press(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     CHECK(ds::frontend_view(v));
     CHECK_EQ(v.row, 4);
