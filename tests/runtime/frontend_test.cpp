@@ -127,6 +127,38 @@ TEST(layout_settings) {
     CHECK(ds::scene_wants_touch("dScDSMT_c"));
 }
 
+TEST(pad_settings) {
+    ds::PadLayout pad = ds::PadLayout::Ds;
+    CHECK(ds::parse_pad(" XBox ", pad));
+    CHECK(pad == ds::PadLayout::Xbox);
+    CHECK(ds::parse_pad("ds", pad));
+    CHECK(pad == ds::PadLayout::Ds);
+    CHECK(!ds::parse_pad("switch", pad));
+    CHECK(pad == ds::PadLayout::Ds);
+    bool on = false;
+    for (const char* yes : {"1", "on", "An", "ja", "yes", "TRUE"}) {
+        on = false;
+        CHECK(ds::parse_on_off(yes, on));
+        CHECK(on);
+    }
+    for (const char* no : {"0", "off", "aus", "Nein", "no", "false"}) {
+        on = true;
+        CHECK(ds::parse_on_off(no, on));
+        CHECK(!on);
+    }
+    CHECK(!ds::parse_on_off("2", on));
+    // A comment of two lines: each one a "# " line.
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_comment_test.txt";
+    std::filesystem::remove(file);
+    CHECK(ds::save_setting(file, "pad", "xbox", "first line\n# second line"));
+    std::ifstream in(file, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    CHECK(ss.str() == "# first line\n# second line\npad=xbox\n");
+    in.close();
+    std::filesystem::remove(file);
+}
+
 #ifdef RECOMP_HAVE_SDL3
 
 namespace {
@@ -561,6 +593,236 @@ TEST(window_single_layout) {
     CHECK(!ds::gpu3d_wide());
     ds::set_touch_scenes("");
     ds::scene_reset();
+    std::filesystem::remove(file);
+    ds::apply_input({});
+}
+
+// A gamepad as on a ROG Ally (SDL's virtual one): its buttons by place (ds) or by letters (xbox), the stick in
+// eight directions and running all the way out, the sticks' buttons for the panel and the swap, the panel
+// worked with the gamepad alone, the settings saved.
+namespace {
+
+// The events SDL sends for a gamepad (the SDL3 used for the tests has no virtual joysticks): it comes in, its
+// buttons, its left stick.
+struct VirtualPad {
+    static constexpr SDL_JoystickID kId = 4711;
+    SDL_JoystickID id = kId;
+    bool ok = true;
+    VirtualPad() {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_ADDED;
+        e.gdevice.which = kId;
+        SDL_PushEvent(&e);
+    }
+    ~VirtualPad() {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_REMOVED;
+        e.gdevice.which = kId;
+        SDL_PushEvent(&e);
+        ds::frontend_update();
+    }
+    void button(SDL_GamepadButton b, bool down) {
+        SDL_Event e{};
+        e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+        e.gbutton.which = kId;
+        e.gbutton.button = static_cast<Uint8>(b);
+        e.gbutton.down = down;
+        SDL_PushEvent(&e);
+    }
+    void press(SDL_GamepadButton b) {  // down, a frame, up
+        button(b, true);
+        update();
+        button(b, false);
+        update();
+    }
+    void axis(SDL_GamepadAxis a, int value) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        e.gaxis.which = kId;
+        e.gaxis.axis = static_cast<Uint8>(a);
+        e.gaxis.value = static_cast<Sint16>(value);
+        SDL_PushEvent(&e);
+    }
+    void stick(int x, int y) {
+        axis(SDL_GAMEPAD_AXIS_LEFTX, x);
+        axis(SDL_GAMEPAD_AXIS_LEFTY, y);
+    }
+};
+
+// What the DS sees: its pressed buttons (KEYINPUT active low, X and Y from the ARM7).
+bool ds_held(int button) {
+    if (button == ds::kButtonX) return ds::arm7_input.button_x;
+    if (button == ds::kButtonY) return ds::arm7_input.button_y;
+    return !(ds::keypad.keyinput & (1u << button));
+}
+
+}  // namespace
+
+TEST(window_gamepad) {
+    fresh();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_pad_test.txt";
+    std::ofstream(file, std::ios::binary) << "scale=1\n";
+    ds::FrontendOptions options;
+    options.scale = 1;
+    options.settings_file = file;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    {
+    VirtualPad pad;
+    CHECK(update());  // the gamepad comes in
+
+    // ds: by place. Bottom is B, right is A, top is X, left is Y.
+    pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    pad.button(SDL_GAMEPAD_BUTTON_NORTH, true);
+    CHECK(update());
+    CHECK(ds_held(ds::kButtonB));
+    CHECK(!ds_held(ds::kButtonA));
+    CHECK(ds_held(ds::kButtonX));
+    CHECK(!ds_held(ds::kButtonY));
+    pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    pad.button(SDL_GAMEPAD_BUTTON_NORTH, false);
+    pad.button(SDL_GAMEPAD_BUTTON_EAST, true);
+    pad.button(SDL_GAMEPAD_BUTTON_WEST, true);
+    CHECK(update());
+    CHECK(ds_held(ds::kButtonA));
+    CHECK(ds_held(ds::kButtonY));
+    pad.button(SDL_GAMEPAD_BUTTON_EAST, false);
+    pad.button(SDL_GAMEPAD_BUTTON_WEST, false);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
+
+    // The stick: half way right is Right alone (walking), all the way also Y (running); up-right both
+    // directions; a little nothing.
+    pad.stick(16000, 0);
+    CHECK(update());
+    CHECK(ds_held(ds::kRight));
+    CHECK(!ds_held(ds::kButtonY));
+    pad.stick(32767, 0);
+    CHECK(update());
+    CHECK(ds_held(ds::kRight));
+    CHECK(ds_held(ds::kButtonY));
+    pad.stick(23170, -23170);
+    CHECK(update());
+    CHECK(ds_held(ds::kRight));
+    CHECK(ds_held(ds::kUp));
+    CHECK(!ds_held(ds::kLeft) && !ds_held(ds::kDown));
+    pad.stick(32767, -9000);  // 15 degrees up: still right only
+    CHECK(update());
+    CHECK(ds_held(ds::kRight));
+    CHECK(!ds_held(ds::kUp));
+    pad.stick(6000, 4000);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
+    CHECK(!ds_held(ds::kButtonY));
+    // In a menu or minigame (here: every scene) the stick does not run.
+    ds::set_touch_scenes("*");
+    pad.stick(-32767, 0);
+    CHECK(update());
+    CHECK(ds_held(ds::kLeft));
+    CHECK(!ds_held(ds::kButtonY));
+    ds::set_touch_scenes("");
+    pad.stick(0, 0);
+    CHECK(update());
+
+    // The left stick's button opens the panel; the D-pad there chooses, the game gets nothing.
+    pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    CHECK(ds::frontend_view(v));
+    CHECK(v.panel);
+    for (int i = 0; i < 5; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);  // to the gamepad's row
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 5);
+    pad.button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // not to the game
+    pad.button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.pad == ds::PadLayout::Xbox);
+    // The stick down a row (to running), then right: off.
+    pad.stick(0, 30000);
+    CHECK(update());
+    pad.stick(0, 0);
+    CHECK(update());
+    pad.stick(30000, 0);
+    CHECK(update());
+    pad.stick(0, 0);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 6);
+    CHECK(!v.stick_run);
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
+    // B (right, either way) closes; the settings are saved.
+    pad.press(SDL_GAMEPAD_BUTTON_EAST);
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // the B that closed it did not reach the game
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        CHECK(text.find("\npad=xbox\n") != std::string::npos);
+        CHECK(text.find("\nstick_run=0\n") != std::string::npos);
+        CHECK(text.find("# (nach Beschriftung") != std::string::npos);
+    }
+
+    // xbox: by the letters. Bottom is A, right is B, left is X, top is Y.
+    pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    pad.button(SDL_GAMEPAD_BUTTON_WEST, true);
+    CHECK(update());
+    CHECK(ds_held(ds::kButtonA));
+    CHECK(!ds_held(ds::kButtonB));
+    CHECK(ds_held(ds::kButtonX));
+    CHECK(!ds_held(ds::kButtonY));
+    pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    pad.button(SDL_GAMEPAD_BUTTON_WEST, false);
+    pad.button(SDL_GAMEPAD_BUTTON_EAST, true);
+    pad.button(SDL_GAMEPAD_BUTTON_NORTH, true);
+    CHECK(update());
+    CHECK(ds_held(ds::kButtonB));
+    CHECK(ds_held(ds::kButtonY));
+    pad.button(SDL_GAMEPAD_BUTTON_EAST, false);
+    pad.button(SDL_GAMEPAD_BUTTON_NORTH, false);
+    // Running with the stick is off now.
+    pad.stick(32767, 0);
+    CHECK(update());
+    CHECK(ds_held(ds::kRight));
+    CHECK(!ds_held(ds::kButtonY));
+    pad.stick(0, 0);
+    CHECK(update());
+
+    // Fullscreen from the panel, with the gamepad: it opens on the row chosen last (running), two up is
+    // fullscreen; left is "an".
+    pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 6);
+    pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    pad.press(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 4);
+    CHECK(v.fullscreen);
+    pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);  // closes too
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    // The right stick's button swaps the pictures.
+    CHECK(!v.touch_big);
+    pad.press(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    CHECK(ds::frontend_view(v));
+    CHECK(v.touch_big);
+    pad.press(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    }
+    ds::frontend_close();
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        CHECK(ss.str().find("\nfullscreen=1\n") != std::string::npos);
+    }
     std::filesystem::remove(file);
     ds::apply_input({});
 }

@@ -293,12 +293,12 @@ Maus. Zwei Anordnungen:
 Jedes Bild kommt aus der Textur der beiden DS-Bilder oder, für den Bildschirm der Engine A, aus dem großen
 Bild (ganz, wenn es breit ist und das Ziel breiter als 4:3; sonst dessen 4:3-Mitte): weich verkleinert, wenn
 es größer ist als im Fenster, sonst mit scharfen Pixeln. F10 öffnet das Einstellungsfeld (Text mit SDLs
-eingebauter 8x8-Schrift, darum ohne Umlaute) mit vier Zeilen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung,
-Bildformat, Größe des kleinen Bildes; Pfeile hoch/runter wählen, links/rechts oder die Maus ändern, dazu
+eingebauter 8x8-Schrift, darum ohne Umlaute) mit sieben Zeilen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung,
+Bildformat, Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Rennen mit dem Stick; Pfeile hoch/runter wählen, links/rechts oder die Maus ändern, dazu
 die Zeichenzeit je Bild und die Threads. Solange es offen ist, gehen die Pfeiltasten nicht ans Spiel. Auto
 ist die Stufe, die der Höhe des großen Bildes am nächsten liegt. Beim Schließen schreibt es die geänderten
-Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`) in `game_settings.txt` (`save_setting` in
-`settings.cpp`, andere Zeilen bleiben).
+Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `stick_run=`) in
+`game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben).
 
 **Szenen** (`scene.cpp`, 0.13): Der Recompiler kennt eine zweite Art Eintrag in `config/overrides.txt`,
 `modul:funktion = hook name`: die Runtime-Funktion läuft am Anfang der Spielfunktion, danach deren eigener
@@ -316,8 +316,15 @@ KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchs
 Rechts (bzw. Oben und Unten) zugleich gelten als keines von beiden.
 
 Belegung (Tasten nach Lage): Pfeiltasten = Steuerkreuz, D/S/W/A = A/B/X/Y, Q/E = L/R, Enter = Start,
-Rücktaste oder rechte Umschalttaste = Select, Tab = Bilder tauschen. Gamepads nach Lage der Tasten wie beim
-DS, Schultertasten und Trigger = L/R, linker Stick = Steuerkreuz, rechter Stick gedrückt = tauschen. Linke
+Rücktaste oder rechte Umschalttaste = Select, Tab = Bilder tauschen. Gamepads (0.14): die vier Tasten nach
+Lage wie beim DS (`pad=ds`) oder nach Beschriftung wie bei Xbox-Pads und dem ROG Ally (`pad=xbox`: A unten
+= A, B rechts = B, X links = X, Y oben = Y); Schultertasten und Trigger = L/R. Der linke Stick gibt acht
+Richtungen zu je 45 Grad ab einem Drittel des Wegs; ab 87 % hält er zusätzlich Y, die Renn-Taste des DS
+(`stick_run=1`), außer in den Szenen mit großem Touchscreen. Die Stick-Tasten gehören dem Fenster, weil
+ein Handheld keine Tastatur hat: L3 öffnet und schließt das Einstellungsfeld, R3 tauscht die Bilder. Im
+Feld wählen Steuerkreuz und Stick (ein Schritt je Auslenkung), A, B, Start oder Back schließen es; solange
+es offen ist, bekommt das Spiel nichts vom Gamepad. Das Feld hat dafür auch eine Zeile Vollbild
+(`fullscreen=`, F11 schaltet nur bis zum Ende um). Linke
 Maustaste auf dem Bild des Touchscreens = Touch (single: dort gedrückt, beim Ziehen über den Rand an der
 nächsten Kante; dual: über dem unteren Bild).
 
@@ -326,8 +333,8 @@ Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
 Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
-und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size` und
-`touch_scenes`), öffnet das Fenster und schreibt sein
+und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
+`touch_scenes`, `pad` und `stick_run`), öffnet das Fenster und schreibt sein
 Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut

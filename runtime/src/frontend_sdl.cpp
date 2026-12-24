@@ -33,7 +33,9 @@ struct Pad {
     SDL_Gamepad* handle = nullptr;
     std::array<bool, kButtonCount> held{};
     int16_t axis_x = 0, axis_y = 0, trigger_l = 0, trigger_r = 0;
+    int nav = -1;  // the left stick's direction for the panel (kNavUp..kNavRight), -1 in the middle
 };
+enum Nav { kNavUp, kNavDown, kNavLeft, kNavRight };
 
 using Clock = std::chrono::steady_clock;
 
@@ -50,8 +52,10 @@ Rect middle43(const Rect& r) {
     return {r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h};
 }
 
-// The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size.
-enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRows };
+// The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size, fullscreen, the
+// gamepad's buttons, running with the stick.
+enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowRun, kRows };
+static_assert(kRows == kPanelRows);
 constexpr int kResolutionStops = kMaxRenderScale + 1;  // Auto, then 1x to 8x
 constexpr int kMapStops = (kMapSizeMax - kMapSizeMin) / kMapSizeStep + 1;
 
@@ -75,6 +79,9 @@ struct Window {
     Layout layout = Layout::Single;
     bool widescreen = true;
     int map_size = 30;
+    PadLayout pad_layout = PadLayout::Ds;
+    bool stick_run = true;
+    bool fullscreen = false;  // asked for: F11, Escape, the panel
     Rect big, small, touch;
     float unit = 1;               // window pixels per DS pixel of the big picture (Dual: of both screens)
     bool touch_big = false;       // Single: the touchscreen is the big picture
@@ -134,11 +141,12 @@ int key_button(SDL_Scancode k) {
 }
 
 int pad_button(int b) {
+    const bool xbox = win->pad_layout == PadLayout::Xbox;
     switch (b) {
-        case SDL_GAMEPAD_BUTTON_EAST: return kButtonA;  // by position, as on the DS
-        case SDL_GAMEPAD_BUTTON_SOUTH: return kButtonB;
-        case SDL_GAMEPAD_BUTTON_NORTH: return kButtonX;
-        case SDL_GAMEPAD_BUTTON_WEST: return kButtonY;
+        case SDL_GAMEPAD_BUTTON_EAST: return xbox ? kButtonB : kButtonA;  // Ds: by place, as on the DS
+        case SDL_GAMEPAD_BUTTON_SOUTH: return xbox ? kButtonA : kButtonB;  // Xbox: by the letters
+        case SDL_GAMEPAD_BUTTON_NORTH: return xbox ? kButtonY : kButtonX;
+        case SDL_GAMEPAD_BUTTON_WEST: return xbox ? kButtonX : kButtonY;
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return kButtonL;
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return kButtonR;
         case SDL_GAMEPAD_BUTTON_START: return kStart;
@@ -234,6 +242,17 @@ void save_changed() {
         } else if (key == "map_size") {
             value = std::to_string(win->map_size);
             comment = "Höhe des kleinen Bildes in Prozent der Fensterhöhe (15 bis 50); im Spiel mit F10.";
+        } else if (key == "fullscreen") {
+            value = win->fullscreen ? "1" : "0";
+            comment = "Vollbild: 1 = an, 0 = aus; im Spiel mit F10 (F11 schaltet nur bis zum Ende um).";
+        } else if (key == "pad") {
+            value = win->pad_layout == PadLayout::Xbox ? "xbox" : "ds";
+            comment = "Gamepad-Tasten: ds (nach Lage wie beim DS: rechts A, unten B, oben X, links Y) oder xbox\n"
+                      "# (nach Beschriftung: A unten = A, B rechts = B, X links = X, Y oben = Y); im Spiel mit F10.";
+        } else if (key == "stick_run") {
+            value = win->stick_run ? "1" : "0";
+            comment = "1: linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und Minispielen); 0: rennen\n"
+                      "# nur mit Y; im Spiel mit F10.";
         } else {
             continue;
         }
@@ -279,12 +298,39 @@ void set_map_size(int v) {
     layout();
 }
 
+// `save`: from the panel (kept in the settings); F11 and Escape change it for this time only.
+void set_fullscreen(bool on, bool save) {
+    if (on != win->fullscreen) log(std::string("window: fullscreen ") + (on ? "on" : "off"));
+    win->fullscreen = on;
+    SDL_SetWindowFullscreen(win->window, on);
+    if (save) mark_changed("fullscreen");
+    win->redraw = true;
+}
+
+void set_pad(PadLayout pad) {
+    if (pad == win->pad_layout) return;
+    win->pad_layout = pad;
+    mark_changed("pad");
+    for (auto& [id, p] : win->pads) p.held.fill(false);
+    log(std::string("window: gamepad buttons ") + (pad == PadLayout::Xbox ? "by their letters (xbox)" : "by their place (ds)"));
+}
+
+void set_stick_run(bool on) {
+    if (on == win->stick_run) return;
+    win->stick_run = on;
+    mark_changed("stick_run");
+    log(std::string("window: running with the stick ") + (on ? "on" : "off"));
+}
+
 int row_value(int row) {
     switch (row) {
         case kRowResolution: return win->resolution;
         case kRowLayout: return win->layout == Layout::Single ? 0 : 1;
         case kRowAspect: return win->widescreen ? 0 : 1;
         case kRowMap: return (win->map_size - kMapSizeMin) / kMapSizeStep;
+        case kRowFullscreen: return win->fullscreen ? 0 : 1;
+        case kRowPad: return win->pad_layout == PadLayout::Ds ? 0 : 1;
+        case kRowRun: return win->stick_run ? 0 : 1;
         default: return 0;
     }
 }
@@ -298,6 +344,9 @@ void set_row_value(int row, int v) {
         case kRowLayout: set_layout(v == 0 ? Layout::Single : Layout::Dual); break;
         case kRowAspect: set_widescreen(v == 0); break;
         case kRowMap: set_map_size(kMapSizeMin + v * kMapSizeStep); break;
+        case kRowFullscreen: set_fullscreen(v == 0, true); break;
+        case kRowPad: set_pad(v == 0 ? PadLayout::Ds : PadLayout::Xbox); break;
+        case kRowRun: set_stick_run(v == 0); break;
         default: break;
     }
 }
@@ -311,8 +360,20 @@ void set_panel(bool open) {
     win->redraw = true;
     win->dragging = -1;
     win->keys.fill(false);  // what was held goes to the game no more (or again after closing)
+    for (auto& [id, p] : win->pads) p.held.fill(false);
     if (!open) save_changed();
 }
+
+// The panel by keys or gamepad: another row (Up/Down), another value (Left/Right).
+void panel_nav(int nav) {
+    if (nav == kNavUp) win->row = (win->row + kRows - 1) % kRows;
+    if (nav == kNavDown) win->row = (win->row + 1) % kRows;
+    if ((nav == kNavLeft || nav == kNavRight) && row_active(win->row))
+        set_row_value(win->row, row_value(win->row) + (nav == kNavLeft ? -1 : 1));
+    win->redraw = true;
+}
+
+bool is_choice_row(int row) { return row != kRowResolution && row != kRowMap; }
 
 bool on_slider(int row, float x, float y) {
     const Slider& s = win->sliders[row];
@@ -349,7 +410,10 @@ std::string scale_text(int s) {
 }
 
 constexpr int kPanelChars = 46;  // the longest line
-const char* const kChoiceText[kRows][2] = {{"", ""}, {"Ein Bild + Karte", "Zwei Bilder"}, {"16:9 Breitbild", "4:3"}, {"", ""}};
+const char* const kChoiceText[kRows][2] = {{"", ""},           {"Ein Bild + Karte", "Zwei Bilder"}, {"16:9 Breitbild", "4:3"},
+                                           {"", ""},           {"an", "aus"},                       {"wie DS (Lage)", "Xbox (A = A)"},
+                                           {"Stick ganz", "nur mit Y"}};
+const char* const kRowLabel[kRows] = {"", "Anordnung:", "Bildformat:", "", "Vollbild:", "Gamepad:", "Rennen:"};
 
 // Where the panel and its rows go: centered over (sx, sy, sw, sh), its text as large as fits.
 void panel_layout(float sx, float sy, float sw, float sh) {
@@ -359,7 +423,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     win->line = line;
     win->pad = pad;
     win->panel_w = kPanelChars * ch + 2 * pad;
-    win->panel_h = 15.6f * line + 2 * pad;
+    win->panel_h = 18.6f * line + 2 * pad;
     win->panel_x = sx + (sw - win->panel_w) / 2;
     win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
     const float x = win->panel_x, w = win->panel_w;
@@ -387,6 +451,9 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     choice_row(kRowLayout);
     choice_row(kRowAspect);
     slider_row(kRowMap);
+    choice_row(kRowFullscreen);
+    choice_row(kRowPad);
+    choice_row(kRowRun);
 }
 
 void draw_slider(int row, const std::string* names, int stops, bool active) {
@@ -416,7 +483,8 @@ void draw_panel() {
     fill(x, y, w, h, {16, 20, 32, 230});
     fill(x, y, w, size, {120, 160, 255, 255});
     text(x + pad, y + pad, "Einstellungen", size, {255, 255, 255, 255});
-    text(x + w - pad - 15 * 8 * size, y + pad, "F10: schliessen", size, dim);
+    const std::string close = "F10 / L3: schliessen";
+    text(x + w - pad - close.size() * 8 * size, y + pad, close, size, dim);
     const Rect& sel = win->rows[win->row];
     fill(sel.x + size, sel.y, size * 2, sel.h, {120, 170, 255, 255});
     fill(sel.x + size * 3, sel.y, sel.w - size * 4, sel.h, {40, 50, 80, 160});
@@ -427,11 +495,11 @@ void draw_panel() {
     const std::string now = win->resolution == 0 ? "Auto = " + scale_text(win->scale) : scale_text(win->resolution);
     text(x + pad, win->rows[kRowResolution].y + line * 0.25f, "3D-Aufloesung: " + now, size);
     draw_slider(kRowResolution, names, kResolutionStops, true);
-    // Layout and aspect.
-    const char* const labels[kRows] = {"", "Anordnung:", "Bildformat:", ""};
-    for (int row : {kRowLayout, kRowAspect}) {
+    // The choices: layout, aspect, fullscreen, the gamepad's buttons, running with the stick.
+    for (int row = 0; row < kRows; ++row) {
+        if (!is_choice_row(row)) continue;
         const bool active = row_active(row);
-        text(x + pad, win->rows[row].y + line * 0.25f, labels[row], size, active ? SDL_Color{235, 235, 235, 255} : off);
+        text(x + pad, win->rows[row].y + line * 0.25f, kRowLabel[row], size, active ? SDL_Color{235, 235, 235, 255} : off);
         for (int i = 0; i < 2; ++i) {
             const Rect& c = win->choices[row][i];
             const bool chosen = row_value(row) == i;
@@ -447,10 +515,12 @@ void draw_panel() {
          row_active(kRowMap) ? SDL_Color{235, 235, 235, 255} : off);
     draw_slider(kRowMap, map_names, kMapStops, row_active(kRowMap));
 
-    float ty = win->rows[kRowMap].y + win->rows[kRowMap].h + line * 0.4f;
-    text(x + pad, ty, "Pfeile hoch/runter: Zeile, links/rechts: aendern", size, dim);
+    float ty = win->rows[kRowRun].y + win->rows[kRowRun].h + line * 0.4f;
+    text(x + pad, ty, "Tastatur: Pfeile waehlen und aendern, F10 zu", size, dim);
     ty += line;
-    text(x + pad, ty, win->layout == Layout::Single ? "Tab: grosses und kleines Bild tauschen" : "Maus auf dem unteren Bild: Touchscreen",
+    text(x + pad, ty, "Gamepad: Steuerkreuz, A oder B schliesst", size, dim);
+    ty += line;
+    text(x + pad, ty, win->layout == Layout::Single ? "Tab / R3: grosses und kleines Bild tauschen" : "Maus auf dem unteren Bild: Touchscreen",
          size, dim);
     ty += line;
     char buf[96];
@@ -496,7 +566,10 @@ void draw_screen(int which, const Rect& r) {
 
 void draw_hint() {
     const float size = std::max(1.0f, std::floor(win->unit / 2));
-    const std::string hint = win->layout == Layout::Single ? "F10: Einstellungen   Tab: Bilder tauschen" : "F10: Einstellungen";
+    // With a gamepad (a handheld like the ROG Ally has no keyboard): its buttons.
+    const bool pad = !win->pads.empty();
+    const std::string hint = win->layout == Layout::Single ? (pad ? "L3: Einstellungen   R3: Bilder tauschen" : "F10: Einstellungen   Tab: Bilder tauschen")
+                                                           : (pad ? "L3: Einstellungen" : "F10: Einstellungen");
     const float w = (hint.size() + 2) * 8 * size, h = 8 * size * 2;
     const Rect m = middle43(win->big);
     SDL_SetRenderDrawBlendMode(win->renderer, SDL_BLENDMODE_BLEND);
@@ -579,10 +652,10 @@ void handle(SDL_Event& e) {
                 break;
             }
             if (win->panel) {  // the panel takes the arrow keys, Enter and Escape
-                if (down && k == SDL_SCANCODE_UP) win->row = (win->row + kRows - 1) % kRows;
-                if (down && k == SDL_SCANCODE_DOWN) win->row = (win->row + 1) % kRows;
-                if (down && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT) && row_active(win->row))
-                    set_row_value(win->row, row_value(win->row) + (k == SDL_SCANCODE_LEFT ? -1 : 1));
+                if (down && k == SDL_SCANCODE_UP) panel_nav(kNavUp);
+                if (down && k == SDL_SCANCODE_DOWN) panel_nav(kNavDown);
+                if (down && k == SDL_SCANCODE_LEFT) panel_nav(kNavLeft);
+                if (down && k == SDL_SCANCODE_RIGHT) panel_nav(kNavRight);
                 if (down && (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)) set_panel(false);
                 if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN ||
                     k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) {
@@ -591,16 +664,15 @@ void handle(SDL_Event& e) {
                 }
             }
             if (down && k == SDL_SCANCODE_F11 && !e.key.repeat) {
-                const bool full = SDL_GetWindowFlags(win->window) & SDL_WINDOW_FULLSCREEN;
-                SDL_SetWindowFullscreen(win->window, !full);
+                set_fullscreen(!win->fullscreen, false);
             } else if (down && k == SDL_SCANCODE_F12 && !e.key.repeat) {
                 win->snapshot = true;
             } else if (down && k == SDL_SCANCODE_M && !e.key.repeat) {
                 win->muted = !win->muted;
                 if (win->audio) SDL_SetAudioStreamGain(win->audio, win->muted ? 0.0f : win->gain);
                 log(win->muted ? "sound: off (M)" : "sound: on (M)");
-            } else if (down && k == SDL_SCANCODE_ESCAPE) {
-                SDL_SetWindowFullscreen(win->window, false);
+            } else if (down && k == SDL_SCANCODE_ESCAPE && win->fullscreen) {
+                set_fullscreen(false, false);
             }
             const int b = key_button(k);
             if (b >= 0) win->keys[b] = down;
@@ -624,7 +696,7 @@ void handle(SDL_Event& e) {
                         win->dragging = row;
                         slide_to(row, x);
                     }
-                    for (int i = 0; i < 2 && (row == kRowLayout || row == kRowAspect); ++i)
+                    for (int i = 0; i < 2 && is_choice_row(row); ++i)
                         if (win->choices[row][i].contains(x, y)) {
                             win->row = row;
                             set_row_value(row, i);
@@ -663,12 +735,31 @@ void handle(SDL_Event& e) {
         }
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
-                if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) swap_pictures();
+            // The sticks' buttons are the window's (no DS button is left over for them): the left one opens and
+            // closes the panel, the right one swaps the pictures. A handheld without a keyboard needs them.
+            const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            const int gb = e.gbutton.button;
+            if (gb == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
+                if (down) set_panel(!win->panel);
                 break;
             }
-            const int b = pad_button(e.gbutton.button);
-            if (b >= 0) win->pads[e.gbutton.which].held[b] = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            if (gb == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
+                if (down) swap_pictures();
+                break;
+            }
+            if (win->panel) {  // the panel takes the gamepad: D-pad to choose, A or B (either place) to close
+                if (!down) break;
+                if (gb == SDL_GAMEPAD_BUTTON_DPAD_UP) panel_nav(kNavUp);
+                else if (gb == SDL_GAMEPAD_BUTTON_DPAD_DOWN) panel_nav(kNavDown);
+                else if (gb == SDL_GAMEPAD_BUTTON_DPAD_LEFT) panel_nav(kNavLeft);
+                else if (gb == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) panel_nav(kNavRight);
+                else if (gb == SDL_GAMEPAD_BUTTON_SOUTH || gb == SDL_GAMEPAD_BUTTON_EAST || gb == SDL_GAMEPAD_BUTTON_START ||
+                         gb == SDL_GAMEPAD_BUTTON_BACK)
+                    set_panel(false);
+                break;
+            }
+            const int b = pad_button(gb);
+            if (b >= 0) win->pads[e.gbutton.which].held[b] = down;
             break;
         }
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -680,22 +771,49 @@ void handle(SDL_Event& e) {
                 case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: p.trigger_r = e.gaxis.value; break;
                 default: break;
             }
+            // The left stick in the panel: one step each time it is pushed out of the middle.
+            constexpr int kOut = 22000, kBack = 12000;
+            const int ax = std::abs(p.axis_x), ay = std::abs(p.axis_y);
+            int nav = p.nav;
+            if (std::max(ax, ay) < kBack) nav = -1;
+            else if (std::max(ax, ay) >= kOut) nav = ay >= ax ? (p.axis_y < 0 ? kNavUp : kNavDown) : (p.axis_x < 0 ? kNavLeft : kNavRight);
+            if (nav != p.nav) {
+                p.nav = nav;
+                if (nav >= 0 && win->panel) panel_nav(nav);
+            }
             break;
         }
         default: break;
     }
 }
 
+// The left stick as the D-pad: eight directions of 45 degrees each, from a third of the way out; (almost)
+// all the way out it also holds Y, the DS's run button, if that is on and the scene is no menu or minigame.
+void stick_to_dpad(const Pad& p, InputState& s) {
+    constexpr double kDead = 0.33, kRun = 0.87;
+    const double x = p.axis_x / 32767.0, y = -p.axis_y / 32767.0;  // y up
+    const double out = std::hypot(x, y);
+    if (out < kDead) return;
+    const int sector = (static_cast<int>(std::lround(std::atan2(y, x) / (std::acos(-1.0) / 4))) + 8) % 8;  // 0 right, counterclockwise
+    static constexpr bool kRight8[8] = {true, true, false, false, false, false, false, true};
+    static constexpr bool kUp8[8] = {false, true, true, true, false, false, false, false};
+    static constexpr bool kLeft8[8] = {false, false, false, true, true, true, false, false};
+    static constexpr bool kDown8[8] = {false, false, false, false, false, true, true, true};
+    s.held[kRight] = s.held[kRight] || kRight8[sector];
+    s.held[kUp] = s.held[kUp] || kUp8[sector];
+    s.held[kLeft] = s.held[kLeft] || kLeft8[sector];
+    s.held[kDown] = s.held[kDown] || kDown8[sector];
+    if (win->stick_run && out >= kRun && !scene_wants_touch(current_scene().name)) s.held[kButtonY] = true;
+}
+
 InputState gather() {
     InputState s;
     s.held = win->keys;
-    constexpr int kStick = 16384, kTrigger = 8192;  // half way; a trigger a quarter
+    constexpr int kTrigger = 8192;  // a quarter of the way
     for (const auto& [id, p] : win->pads) {
+        if (win->panel) break;  // the panel has the gamepad
         for (int b = 0; b < kButtonCount; ++b) s.held[b] = s.held[b] || p.held[b];
-        if (p.axis_x <= -kStick) s.held[kLeft] = true;
-        if (p.axis_x >= kStick) s.held[kRight] = true;
-        if (p.axis_y <= -kStick) s.held[kUp] = true;
-        if (p.axis_y >= kStick) s.held[kDown] = true;
+        stick_to_dpad(p, s);
         if (p.trigger_l >= kTrigger) s.held[kButtonL] = true;
         if (p.trigger_r >= kTrigger) s.held[kButtonR] = true;
     }
@@ -796,7 +914,10 @@ bool frontend_open(const FrontendOptions& options) {
 #else
     SDL_SetTextureScaleMode(win->texture, SDL_SCALEMODE_NEAREST);
 #endif
+    win->fullscreen = options.fullscreen;
     if (options.fullscreen) SDL_SetWindowFullscreen(win->window, true);
+    win->pad_layout = options.pad;
+    win->stick_run = options.stick_run;
     win->fps_start = std::chrono::steady_clock::now();
     win->resolution = std::clamp(options.resolution, 0, kMaxRenderScale);
     win->layout = options.layout;
@@ -810,7 +931,8 @@ bool frontend_open(const FrontendOptions& options) {
     const char* name = SDL_GetRendererName(win->renderer);
     log(std::string("window: ") + std::to_string(base_w * scale) + "x" + std::to_string(base_h * scale) + ", renderer " +
         (name ? name : "?") + ", layout " + (single ? "single" : "dual") + (single ? (win->widescreen ? " 16:9" : " 4:3") : "") +
-        (single ? ", small picture " + map_text(win->map_size) + " of the height" : ""));
+        (single ? ", small picture " + map_text(win->map_size) + " of the height" : "") + ", gamepad " +
+        (win->pad_layout == PadLayout::Xbox ? "xbox" : "ds") + (win->stick_run ? ", stick runs" : ""));
     if (options.volume > 0) open_audio(options.volume);
     show_frame();
     return true;
@@ -919,6 +1041,10 @@ bool frontend_view(FrontendView& v) {
     v.wide = win->wide;
     v.layout = win->layout;
     v.map_size = win->map_size;
+    v.pad = win->pad_layout;
+    v.stick_run = win->stick_run;
+    v.fullscreen = win->fullscreen;
+    v.panel = win->panel;
     v.row = win->row;
     for (int row = 0; row < kRows; ++row) put(v.rows[row], win->panel ? win->rows[row] : Rect{});
     return true;

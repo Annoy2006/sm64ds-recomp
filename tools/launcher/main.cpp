@@ -33,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.13.1";
+constexpr const char* kVersion = "0.14";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -597,7 +597,8 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     const fs::path file = game_exe.parent_path() / "game_settings.txt";
     // What the player chose stays (in the file or with F10 in the window); the paths are written anew.
     std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
-                                               {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""}};
+                                               {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""},
+                                               {"pad", "ds"},        {"stick_run", "1"}};
     {
         std::istringstream in(read_text(file));
         for (std::string l; std::getline(in, l);) {
@@ -618,6 +619,7 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "# Fenstergröße beim Start: 1, 2, 3 ... (mal 342 x 192 bei single und 16:9, 256 x 192 bei 4:3,\n"
       << "# 256 x 384 bei dual), 0 = passend zum Bildschirm.\n"
       << "scale=" << kept["scale"] << "\n"
+      << "# Vollbild: 1 = an, 0 = aus; im Spiel mit F10 (F11 schaltet nur bis zum Ende um).\n"
       << "fullscreen=" << kept["fullscreen"] << "\n"
       << "# Lautstärke in Prozent (0 = ohne Ton, bis 400); im Spiel schaltet M den Ton aus und an.\n"
       << "volume=" << kept["volume"] << "\n"
@@ -631,7 +633,13 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "map_size=" << kept["map_size"] << "\n"
       << "# Szenen, in denen der Touchscreen groß ist (Klassennamen aus dem Decomp, mit Komma getrennt, * am Ende\n"
       << "# für alle, die so anfangen). Leer = Voreinstellung: dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c\n"
-      << "touch_scenes=" << kept["touch_scenes"] << "\n";
+      << "touch_scenes=" << kept["touch_scenes"] << "\n"
+      << "# Gamepad-Tasten: ds (nach Lage wie beim DS: rechts A, unten B, oben X, links Y) oder xbox\n"
+      << "# (nach Beschriftung: A unten = A, B rechts = B, X links = X, Y oben = Y); im Spiel mit F10.\n"
+      << "pad=" << kept["pad"] << "\n"
+      << "# 1: linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und Minispielen); 0: rennen\n"
+      << "# nur mit Y; im Spiel mit F10.\n"
+      << "stick_run=" << kept["stick_run"] << "\n";
     if (!f) throw Failure("Konnte " + rc::path_text(file) + " nicht schreiben.");
 #ifdef _WIN32
     if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
@@ -784,13 +792,18 @@ int main(int argc, char** argv) {
                 report.line("        Touchscreens (groß oder klein) = Touchscreen.");
                 report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto,");
                 report.line("        Anordnung (ein Bild + Karte oder zwei Bilder übereinander), Bildformat 16:9 oder 4:3, Größe");
-                report.line("        des kleinen Bildes. Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
+                report.line("        des kleinen Bildes, Vollbild, Gamepad-Tasten, Rennen mit dem Stick. Pfeile hoch/runter wählen");
+                report.line("        die Zeile, links/rechts ändern; bleibt gespeichert.");
                 report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                 report.line("        Fehlersuche, wenn das Spiel hängt.");
-                report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y), Schultertasten L/R,");
-                report.line("        linker Stick oder Steuerkreuz = Steuerkreuz, rechten Stick drücken = Bilder tauschen.");
+                report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter");
+                report.line("        \"Gamepad\" umgestellt, nach Beschriftung wie auf Xbox-Pads und dem ROG Ally (A = A, B = B,");
+                report.line("        X = X, Y = Y). Schultertasten und Trigger = L/R, Steuerkreuz oder linker Stick = Steuerkreuz;");
+                report.line("        den Stick ganz gedrückt rennt Mario (drückt Y dazu). Linken Stick drücken = Einstellungen");
+                report.line("        (dort: Steuerkreuz wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen.");
                 report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
-                report.line("        Lautstärke in Prozent, resolution=, layout=, aspect=, map_size=, touch_scenes=).");
+                report.line("        Lautstärke in Prozent, resolution=, layout=, aspect=, map_size=, touch_scenes=, fullscreen=,");
+                report.line("        pad=, stick_run=).");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }

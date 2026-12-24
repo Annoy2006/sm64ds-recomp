@@ -38,6 +38,9 @@ struct InputState {
 void apply_input(const InputState& s);
 
 enum class Layout : uint8_t { Single, Dual };
+// The gamepad's four buttons: Ds by their place as on the DS (right A, bottom B, top X, left Y), Xbox by
+// their letters (A at the bottom is A, B right is B, X left is X, Y top is Y).
+enum class PadLayout : uint8_t { Ds, Xbox };
 
 struct FrontendOptions {
     // Window size: Single in multiples of 342x192 (16:9) or 256x192 (4:3), Dual of 256x384; 0: as large
@@ -49,7 +52,12 @@ struct FrontendOptions {
     Layout layout = Layout::Single;
     bool widescreen = true;  // Single: the big picture 16:9; false: 4:3
     int map_size = 30;       // Single: the small picture's height, percent of the window's (kMapSizeMin-Max)
-    // Settings changed in the window are saved there (resolution=, layout=, aspect=, map_size=); empty: not saved.
+    PadLayout pad = PadLayout::Ds;
+    // The left stick tilted (almost) all the way also holds Y, the DS's run button; not in the scenes where
+    // the touchscreen is big (menus, minigames).
+    bool stick_run = true;
+    // Settings changed in the window are saved there (resolution=, layout=, aspect=, map_size=, fullscreen=,
+    // pad=, stick_run=); empty: not saved.
     std::filesystem::path settings_file;
 };
 inline constexpr int kMapSizeMin = 15, kMapSizeMax = 50, kMapSizeStep = 5;
@@ -62,6 +70,10 @@ bool parse_layout(const std::string& text, Layout& layout);
 bool parse_aspect(const std::string& text, bool& widescreen);
 // kMapSizeMin to kMapSizeMax ("30" or "30%"), rounded to kMapSizeStep; -1 if not a number in that range.
 int parse_map_size(const std::string& text);
+// "ds" / "xbox"; false if neither.
+bool parse_pad(const std::string& text, PadLayout& pad);
+// "1", "on", "an", "ja", "yes", "true" / "0", "off", "aus", "nein", "no", "false"; false if none of them.
+bool parse_on_off(const std::string& text, bool& on);
 // Sets `key=value` in a settings file of "key=value" lines: the line of `key` is replaced (the first one)
 // or added at the end, with `comment` above it if it is new. False if the file could not be written.
 bool save_setting(const std::filesystem::path& file, const std::string& key, const std::string& value, const std::string& comment = "");
@@ -83,6 +95,7 @@ std::vector<uint32_t> frontend_capture(int& width, int& height);
 // panel is open, and the resolution set (0 Auto, 1-8); false without a window or with the panel closed.
 bool frontend_slider(float& x0, float& x1, float& y, int& resolution);
 // For tests: where the window shows what (pixels of the window).
+inline constexpr int kPanelRows = 7;
 struct FrontendView {
     float big[4]{}, small[4]{};  // x, y, width, height: the big picture and the small one (Dual: upper, lower screen)
     float touch[4]{};            // the touchscreen's picture (4:3)
@@ -90,8 +103,13 @@ struct FrontendView {
     bool wide = false;           // the 3D frame is drawn 16:9 for the big picture
     Layout layout = Layout::Single;
     int map_size = 0;
+    PadLayout pad = PadLayout::Ds;
+    bool stick_run = false;
+    bool fullscreen = false;     // asked for (F11, the panel or the setting)
+    bool panel = false;          // the settings panel is open
     int row = 0;                 // the panel's chosen row
-    float rows[4][4]{};          // the panel's rows (resolution, layout, aspect, map size) while it is open
+    // The panel's rows while it is open: resolution, layout, aspect, map size, fullscreen, pad, stick run.
+    float rows[kPanelRows][4]{};
 };
 bool frontend_view(FrontendView& view);
 

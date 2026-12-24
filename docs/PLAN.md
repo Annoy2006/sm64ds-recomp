@@ -104,7 +104,10 @@
       Menüs und Minispielen, Tab tauscht (0.13).
 - [ ] Breitbild: Pop-in an den Rändern (das Spiel plant nur für 4:3), Anzeigen an den Rand rücken.
 - [ ] 60 FPS.
-- [ ] Gamepad mit Analogstick, freie Kamera.
+- [x] Gamepad nach Xbox-Beschriftung (ROG Ally), Stick in acht Richtungen mit Rennen, Bedienung des
+      Fensters ohne Tastatur (L3, R3, Feld mit dem Gamepad) (0.14).
+- [ ] Echter Analogstick (360 Grad, stufenlos) über einen Hook an der Eingabe des Spiels
+      (`Stage::CheckInput`), Kamera mit dem rechten Stick.
 - [x] Hooks: Spielfunktionen ersetzen (`= name`) oder am Anfang beobachten (`= hook name`) (0.13).
 - [ ] Hooks mit eigenem Code nach der Spielfunktion; bequeme Mod-Schnittstelle.
 

@@ -55,6 +55,22 @@ int parse_map_size(const std::string& text) {
     return kMapSizeMin + (v - kMapSizeMin + kMapSizeStep / 2) / kMapSizeStep * kMapSizeStep;
 }
 
+bool parse_pad(const std::string& text, PadLayout& pad) {
+    const std::string t = lower_trimmed(text);
+    if (t == "ds") pad = PadLayout::Ds;
+    else if (t == "xbox") pad = PadLayout::Xbox;
+    else return false;
+    return true;
+}
+
+bool parse_on_off(const std::string& text, bool& on) {
+    const std::string t = lower_trimmed(text);
+    if (t == "1" || t == "on" || t == "an" || t == "ja" || t == "yes" || t == "true") on = true;
+    else if (t == "0" || t == "off" || t == "aus" || t == "nein" || t == "no" || t == "false") on = false;
+    else return false;
+    return true;
+}
+
 bool save_setting(const std::filesystem::path& file, const std::string& key, const std::string& value, const std::string& comment) {
     std::vector<std::string> lines;
     bool crlf = false;
@@ -75,7 +91,14 @@ bool save_setting(const std::filesystem::path& file, const std::string& key, con
             found = true;
         }
     if (!found) {
-        if (!comment.empty()) lines.push_back("# " + comment);
+        // A comment of several lines (split at '\n'): each one a "# " line.
+        for (size_t at = 0; !comment.empty() && at <= comment.size();) {
+            const size_t end = std::min(comment.find('\n', at), comment.size());
+            std::string part = comment.substr(at, end - at);
+            if (part.rfind("# ", 0) == 0) part.erase(0, 2);
+            lines.push_back("# " + part);
+            at = end + 1;
+        }
         lines.push_back(key + "=" + value);
     }
     // Into a new file first, so that a failed write leaves the old one.
