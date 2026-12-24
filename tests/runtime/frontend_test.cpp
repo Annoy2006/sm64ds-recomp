@@ -734,16 +734,22 @@ TEST(window_gamepad) {
     pad.stick(0, 0);
     CHECK(update());
 
-    // The right stick goes to the camera hooks: its x, right positive; the one pushed further counts.
+    // The right stick goes to the camera hooks: its x, right positive, and its y, up positive (SDL's is
+    // down positive).
     pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, -20000);
-    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, 30000);  // up and down: nothing (yet)
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, 30000);  // pulled down
     CHECK(update());
     CHECK(std::fabs(ds::camera_stick() + 20000.0f / 32767) < 1e-4f);
+    CHECK(std::fabs(ds::camera_stick_y() + 30000.0f / 32767) < 1e-4f);
     CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // no buttons from it
     pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, 0);
-    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, 0);
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, -25000);  // pushed up
     CHECK(update());
     CHECK(ds::camera_stick() == 0);
+    CHECK(std::fabs(ds::camera_stick_y() - 25000.0f / 32767) < 1e-4f);
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, 0);
+    CHECK(update());
+    CHECK(ds::camera_stick_y() == 0);
 
     // The left stick's button opens the panel; the D-pad there chooses, the game gets nothing.
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);

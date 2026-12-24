@@ -75,7 +75,8 @@ add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp t
   tests/runtime/hw_test.cpp tests/runtime/bios_test.cpp tests/runtime/gpu2d_test.cpp tests/runtime/gpu3d_test.cpp
   tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp
   tests/runtime/hires_test.cpp tests/runtime/wide_test.cpp tests/runtime/analog_test.cpp
-  tests/runtime/camera_test.cpp)
+  tests/runtime/camera_test.cpp
+  tests/runtime/zoom_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

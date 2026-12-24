@@ -25,3 +25,5 @@ ov002:_ZN7Minimap8BehaviorEv = after hle_map_after
 # it is pushed.
 main:func_02009e70 = hook hle_camera_before
 main:func_02009e70 = after hle_camera_after
+ov002:func_ov002_020ca940 = hook hle_zoom_before
+ov002:func_ov002_020ca940 = after hle_zoom_after

@@ -30,6 +30,7 @@ void apply_input(const InputState& s) {
         if (s.stick_dpad[i] && held[kRight + i]) st.dpad_keys |= static_cast<uint16_t>(1u << (kRight + i));
     set_stick(st);
     set_camera_stick(s.camera_x);
+    set_camera_stick_y(s.camera_y);
 }
 
 }  // namespace ds

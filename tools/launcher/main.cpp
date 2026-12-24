@@ -33,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.16";
+constexpr const char* kVersion = "0.17";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -297,7 +297,7 @@ void recompile(Report& report, const fs::path& config, const fs::path& rom_confi
         r.line("Von der Runtime ersetzte Funktionen: " + std::to_string(replaced_found) + " von " + std::to_string(replaced));
         if (hooks)
             r.line("Von der Runtime beobachtete:       " + std::to_string(hooks_found) + " von " + std::to_string(hooks) +
-                   " (Szenenwechsel für die Bildaufteilung, Analogstick, Kamera)");
+                   " (Szenenwechsel für die Bildaufteilung, Analogstick, Kamera, Zoom)");
         for (const std::string& m : missing) r.line("  nicht gefunden: " + m);
     }
     const std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
@@ -810,8 +810,9 @@ int main(int argc, char** argv) {
                 report.line("        steuert Mario in den Leveln stufenlos (leicht gedrückt geht er, ganz gedrückt rennt er), in");
                 report.line("        Menüs wirkt er wie das Steuerkreuz; in F10 unter \"Stick\" auf 8 Richtungen umstellbar.");
                 report.line("        Der rechte Stick dreht die Kamera, je weiter gedrückt, desto schneller (in F10 unter");
-                report.line("        \"Kamera\" umkehrbar). Linken Stick drücken = Einstellungen (dort: Steuerkreuz wählt, A");
-                report.line("        oder B schließt), rechten Stick drücken = Bilder tauschen.");
+                report.line("        \"Kamera\" umkehrbar); nach oben holt er sie näher heran, nach unten schiebt er sie weiter");
+                report.line("        weg (weit, nah, Marios Augen). Linken Stick drücken = Einstellungen (dort: Steuerkreuz");
+                report.line("        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen.");
                 report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
                 report.line("        Lautstärke in Prozent, resolution=, layout=, aspect=, map_size=, touch_scenes=, fullscreen=,");
                 report.line("        pad=, analog=, stick_run=, camera_invert=).");

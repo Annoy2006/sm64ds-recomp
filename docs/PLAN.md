@@ -110,7 +110,8 @@
       (`Stage::CheckInput`) und der Karte; Recompiler: Hooks nach dem Spielcode (`= after`) (0.15).
 - [x] Kamera mit dem rechten Stick, stufenlos schnell, über die Dreh-Bits des Spiels und einen Hook um
       `dCamera_c::UpdateDefaultCamera` (0.16).
-- [ ] Rechter Stick hoch und runter (z. B. Ansicht von nah und fern).
+- [x] Rechter Stick hoch und runter: Zoom über den Zoom-Knopf des Spiels und Hooks um
+      `daPly_c::UpdateCameraMode`, als Leiter weit, nah, Marios Augen (0.17).
 - [x] Hooks: Spielfunktionen ersetzen (`= name`) oder am Anfang beobachten (`= hook name`) (0.13), nach
       dem Spielcode (`= after name`) (0.15).
 - [ ] Hooks mit eigenem Code nach der Spielfunktion; bequeme Mod-Schnittstelle.

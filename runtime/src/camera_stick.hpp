@@ -19,6 +19,25 @@
 //   speed. The game has checked the walls for the full step; the camera stays between where it was and
 //   there. Before the first use the hooks check UpdateDefaultCamera's literal pool for three of its
 //   addresses; without them the stick turns at the game's one speed.
+//
+// Pushed up or down, the right stick moves the camera closer or farther, with the game's own zoom: a
+// press of bit 0x8000 (the touchscreen's zoom button, dScStage_c::CheckCameraInput) makes
+// daPly_c::UpdateCameraMode step mUseFarCamera (0x715) round near (0), far (1, dCamera_c::ZoomOut,
+// refused in some areas) and the view from Mario's eyes (2: the state flag 4, from which
+// TryEnterCameraZoomState enters ST_CAMERA_ZOOM; only standing, walking or on a wall, not mega), and
+// back to near. The stick makes it a ladder: up is eyes <- near <- far, down is eyes -> near -> far.
+// - In the CheckInput hooks: the stick pushed out (more up or down than sideways) asks for one step;
+//   it asks again only after it came back to the middle. Not while CheckInput takes its cutscene path.
+// - Before UpdateCameraMode (0x020ca940, func_ov002_020ca940 in the decomp config, which runs in the
+//   player's update before its state's): the step the player can take is a press of 0x8000, with
+//   mUseFarCamera set so that the game's step goes the stick's way (2 for far to near, 1 for near to
+//   the eyes). From the eyes, down is the game's own press (ST_CAMERA_ZOOM leaves on it), up nothing;
+//   at the far end down is nothing.
+// - After it: if the game did not take the press (it returns early before the intro is done or while
+//   Mario is not under control), mUseFarCamera goes back. If ZoomOut was refused and the game went to
+//   Mario's eyes instead, that is taken back, too: down never goes nearer.
+//   Before the first use the hooks check UpdateCameraMode for its literals and its byte fields;
+//   without them the stick does not zoom.
 #pragma once
 
 #include "recomp/ops.hpp"
@@ -31,6 +50,10 @@ namespace ds {
 void set_camera_stick(float x);
 float camera_stick();
 
+// The right stick's y (-1..1, up positive), from the window every frame.
+void set_camera_stick_y(float y);
+float camera_stick_y();
+
 // camera_invert=: off, the stick pushed right turns the view right; on, the other way.
 void set_camera_invert(bool on);
 bool camera_invert();
@@ -42,6 +65,12 @@ float camera_shape(float x);
 // The input-record bit the stick holds for a shaped x (0 if none).
 uint16_t camera_turn_bit(float shaped, bool invert);
 
+// A zoom step: the stick pushed past kZoomOn, more up or down than sideways, after it was back inside
+// kZoomOff (armed). Clears armed when it asks.
+enum class Zoom : uint8_t { None, Closer, Farther };
+inline constexpr float kZoomOn = 0.65f, kZoomOff = 0.35f;
+Zoom zoom_flick(float x, float y, bool& armed);
+
 struct CameraStats {
     bool checked = false;  // UpdateDefaultCamera's literal pool was looked at
     bool valid = false;    // ... and holds the expected addresses
@@ -49,6 +78,15 @@ struct CameraStats {
     uint64_t cutscene = 0; // ... in which it did not, because CheckInput cleared the records
     uint64_t scaled = 0;   // camera turns slowed to the stick
     uint64_t full = 0;     // camera turns at full speed (the stick all the way out)
+    bool zoom_checked = false;  // UpdateCameraMode was looked at
+    bool zoom_valid = false;    // ... and is as expected
+    uint64_t zoom_asked = 0;    // steps the stick asked for
+    uint64_t zoom_closer = 0;   // ... taken: closer (far to near, near to Mario's eyes)
+    uint64_t zoom_farther = 0;  // ... taken: farther (eyes to near, near to far)
+    uint64_t zoom_eyes = 0;     // ... of them into Mario's eyes
+    uint64_t zoom_end = 0;      // not taken: already at that end, or Mario cannot look from his eyes now
+    uint64_t zoom_refused = 0;  // far refused in this area (and the eyes it went to taken back)
+    uint64_t zoom_dropped = 0;  // not taken: a cutscene, Mario not under control, no UpdateCameraMode run
 };
 const CameraStats& camera_stats();
 
@@ -70,9 +108,20 @@ inline constexpr uint32_t kMode8Directions = 0x0208733c;  // the eight-direction
 inline constexpr uint32_t kHoldMode = 0x0208747c;         // another mode record in its pool
 inline constexpr uint32_t kCamMarkRecord = 3;             // the record that carries the mark
 inline constexpr uint16_t kCamMark = 0x7ec5;              // no strength the game writes (0..0x1000)
+// The zoom.
+inline constexpr uint16_t kZoomBit = 0x8000;                // input-record bit: the zoom button
+inline constexpr uint32_t kUpdateCameraMode = 0x020ca940, kUpdateCameraModeSize = 0x2a0;  // ov002
+inline constexpr uint32_t kPlyState = 0x370, kPlyStateFlags = 0x6ce, kPlyMega = 0x703, kPlyNoControl = 0x709,
+                          kPlyFarCamera = 0x715;  // offsets in daPly_c
+inline constexpr uint16_t kPlyEyesFlag = 4;          // mStateFlags: look from Mario's eyes
+inline constexpr uint32_t kStWalk = 0x0211013c, kStWait = 0x02110154, kStOnWall = 0x0211043c,
+                          kStCameraZoom = 0x0211064c;  // daPly_c's states (ov002)
+inline constexpr uint32_t kActivePlayerSlot = 0x020a0e40;  // u8: whose input record the player reads
 
 }  // namespace ds
 
 // config/overrides.txt
 void hle_camera_before(recomp::Cpu& cpu);  // dCamera_c::UpdateDefaultCamera, entry
 void hle_camera_after(recomp::Cpu& cpu);   // dCamera_c::UpdateDefaultCamera, return
+void hle_zoom_before(recomp::Cpu& cpu);    // daPly_c::UpdateCameraMode, entry
+void hle_zoom_after(recomp::Cpu& cpu);     // daPly_c::UpdateCameraMode, return

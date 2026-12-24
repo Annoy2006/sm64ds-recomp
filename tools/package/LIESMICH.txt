@@ -32,7 +32,23 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.16: Der rechte Stick dreht die Kamera.
+Neu in 0.17: Der rechte Stick nach oben und unten zoomt.
+  - Nach oben gestoßen kommt die Kamera näher, nach unten geht sie weiter weg. Jeder Stoß ist
+    ein Schritt; für den nächsten lässt du den Stick kurz los.
+  - Die Stufen sind die des Spiels: weit weg, nah und der Blick aus Marios Augen. Nach oben geht
+    es von weit weg auf nah und von nah in Marios Augen, nach unten wieder zurück.
+  - In Marios Augen kommst du wie im Spiel nur, wenn er steht, geht oder an einer Wand hängt.
+    Zurück geht es nach unten am rechten Stick, oder wie im Spiel selbst mit anderen Tasten,
+    etwa den Kamera-Knöpfen (also auch mit dem rechten Stick zur Seite).
+  - Manche Orte erlauben die weite Kamera nicht; dort tut "nach unten" nichts.
+  - Dafür drückt der Stick den Zoom-Knopf des Spiels, das Spiel zoomt also selbst; das Programm
+    sorgt nur dafür, dass oben immer näher und unten immer weiter weg heißt. In Zwischensequenzen
+    tut der Stick nichts. Zur Seite gedrückt dreht er wie bisher die Kamera; ein Zoom zählt nur,
+    wenn er mehr nach oben oder unten als zur Seite zeigt.
+  - Auch hier prüft das Programm die Adressen in deinem ROM; das Protokoll sagt es
+    ("camera: UpdateCameraMode ..."), und am Ende steht dort, wie oft gezoomt wurde.
+
+In 0.16: Der rechte Stick dreht die Kamera.
   - Nach rechts gedrückt schaut Mario nach rechts, nach links nach links. Je weiter du ihn drückst,
     desto schneller dreht sie sich; ganz gedrückt so schnell wie mit den Kamera-Knöpfen des Spiels.
   - Dafür drückt der Stick die beiden Kamera-Knöpfe, die das Spiel unten auf dem Touchscreen hat;
@@ -43,7 +59,7 @@ Neu in 0.16: Der rechte Stick dreht die Kamera.
     um 45 Grad, gehalten nach einer kurzen Pause weiter.
   - Dreht sie dir falsch herum: in F10 unter "Kamera" auf "umgekehrt" stellen. In
     game_settings.txt: camera_invert=0 oder 1.
-  - Hoch und runter am rechten Stick tun noch nichts.
+  - Hoch und runter am rechten Stick: siehe 0.17.
   - Wie beim linken Stick prüft das Programm die Adressen in deinem ROM; das Protokoll sagt es
     ("camera: ...").
 
@@ -172,7 +188,8 @@ Gamepad (XInput wie Xbox-Pads und der ROG Ally, PlayStation, Switch und andere, 
   Schultertasten und Trigger = L/R, Start/Menü = Start, Back/Ansicht = Select, Steuerkreuz =
   Steuerkreuz. Linker Stick: in den Leveln stufenlos (leicht = gehen, ganz = rennen), in Menüs wie
   das Steuerkreuz; in F10 unter "Stick" auf 8 Richtungen umstellbar (dann ganz gedrückt: rennen,
-  drückt Y dazu). Rechter Stick: Kamera drehen, je weiter, desto schneller (F10: "Kamera").
+  drückt Y dazu). Rechter Stick: zur Seite Kamera drehen, je weiter, desto schneller (F10:
+  "Kamera"); nach oben näher heran, nach unten weiter weg (nah, weit, Marios Augen).
   Linken Stick drücken = Einstellungen (Steuerkreuz wählt, A oder B schließt), rechten Stick
   drücken = Bilder tauschen.
 Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu

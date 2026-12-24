@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "arm7.hpp"
+#include "camera_stick.hpp"
 #include "card.hpp"
 #include "gpu3d.hpp"
 #include "workers.hpp"
@@ -567,6 +568,18 @@ std::string game_report(recomp::Cpu& cpu) {
     if (gpu3d_stats.wide_lists) {
         std::snprintf(buf, sizeof buf, "3D widescreen: %llu lists made 16:9, %llu of them with the view widened at the sides\n",
                       static_cast<unsigned long long>(gpu3d_stats.wide_lists), static_cast<unsigned long long>(gpu3d_stats.widened_lists));
+        s += buf;
+    }
+    const CameraStats& cs = camera_stats();
+    if (cs.held || cs.zoom_asked) {
+        std::snprintf(buf, sizeof buf,
+                      "right stick: turned the camera in %llu frames (%llu slowed, %llu at full speed); zoom: %llu steps asked, "
+                      "%llu closer (%llu into Mario's eyes), %llu farther, %llu at an end, %llu refused here, %llu not taken\n",
+                      static_cast<unsigned long long>(cs.held), static_cast<unsigned long long>(cs.scaled),
+                      static_cast<unsigned long long>(cs.full), static_cast<unsigned long long>(cs.zoom_asked),
+                      static_cast<unsigned long long>(cs.zoom_closer), static_cast<unsigned long long>(cs.zoom_eyes),
+                      static_cast<unsigned long long>(cs.zoom_farther), static_cast<unsigned long long>(cs.zoom_end),
+                      static_cast<unsigned long long>(cs.zoom_refused), static_cast<unsigned long long>(cs.zoom_dropped));
         s += buf;
     }
     if (scene_changes()) {

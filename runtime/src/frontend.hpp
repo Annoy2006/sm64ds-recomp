@@ -35,6 +35,7 @@ struct InputState {
     float stick_x = 0, stick_y = 0;
     std::array<bool, 4> stick_dpad{};  // Right, Left, Up, Down
     float camera_x = 0;  // the right stick's x (-1..1, right positive): turns the camera (camera_stick.hpp)
+    float camera_y = 0;  // ... and its y (-1..1, up positive): zooms
 };
 
 // Into the DS: KEYINPUT (active low), the ARM7's X/Y buttons and touch screen. Opposite directions held

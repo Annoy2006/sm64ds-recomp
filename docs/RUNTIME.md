@@ -381,8 +381,40 @@ der Blick also nach links. `runtime/src/camera_stick.cpp`:
   Literal-Pool der Funktion 0x0208733c, 0x0208747c und 0x0209f498 stehen; sonst dreht der Stick mit der
   einen Geschwindigkeit des Spiels (Protokoll: „camera: …“).
 
-`camera_invert=1` kehrt die Richtung um (Zeile „Kamera“ in F10). Hoch und runter am rechten Stick sind
-noch frei.
+`camera_invert=1` kehrt die Richtung um (Zeile „Kamera“ in F10).
+
+### Zoom mit dem rechten Stick
+
+Hoch und runter am rechten Stick (0.17) gehen über den Zoom-Knopf des Spiels: Bit 0x8000 im Eingabesatz,
+das sonst der Zoom-Knopf auf dem Touchscreen setzt (`CheckCameraInput`, in den Steuerungsarten 1 und 2). Laut
+dem Decomp liest es `daPly_c::UpdateCameraMode` (ov002 0x020ca940, `func_ov002_020ca940` in der
+Decomp-Konfiguration), die im Update des Spielers vor dem Zustand läuft: Sie zählt `mUseFarCamera` (+0x715)
+im Kreis nah (0), weit (1, `dCamera_c::ZoomOut`, wo der Modus des Bereichs Flag 1 hat verweigert, dann
+weiter zu 2), Marios Augen (2: Zustands-Flag 4 in `mStateFlags` +0x6ce, aus dem
+`TryEnterCameraZoomState` den Zustand `ST_CAMERA_ZOOM` macht; nur in `ST_WALK`, `ST_WAIT`, `ST_ON_WALL`
+und nicht als Mega-Mario, sonst zurück zu nah) und wieder nah. `ST_CAMERA_ZOOM` endet auf jedes Bit von
+0x8f03. Der Stick macht aus dem Kreis eine Leiter, `runtime/src/camera_stick.cpp`:
+
+- in den Hooks um `CheckInput`: Ist der Stick über 65 % nach oben oder unten gedrückt und dabei mehr als
+  zur Seite, und war er seit dem letzten Schritt unter 35 %, bittet er um einen Schritt (näher oder
+  weiter). Nicht, wenn `CheckInput` den Weg für Zwischensequenzen nimmt (dieselbe Marke wie bei der
+  Drehung, auch für den Stick nur nach oben oder unten gesetzt). Nimmt bis zum nächsten `CheckInput`
+  keiner den Schritt, verfällt er;
+- vor `UpdateCameraMode` (r0 = der Spieler): Mit `mIsNoControl` (+0x709) nicht null nichts. Näher: von
+  weit drückt der Hook 0x8000 im Satz des aktiven Spielers (`gActivePlayerSlot`, 0x020a0e40) und setzt
+  `mUseFarCamera` vorher auf 2 (der Schritt des Spiels von 2 ist der nach nah); von nah, wenn Mario
+  steht, geht oder an der Wand hängt (`mState` +0x370 auf einem dieser Zustände, `mIsMega` +0x703 null),
+  setzt er es auf 1 (der Schritt nach 2, die Augen); aus den Augen nichts. Weiter: aus den Augen der
+  Druck des Spiels ohne Änderung (zurück zu nah), von nah mit 0 (nach weit), von weit nichts;
+- nach `UpdateCameraMode`: Steht `mUseFarCamera` noch auf dem gesetzten Wert, hat das Spiel den Druck
+  nicht genommen (es kehrt vor dem Ende der Einleitung früh zurück): der alte Wert zurück. Hat das Spiel
+  bei „weiter“ `ZoomOut` verweigert und ist zu den Augen gegangen, nimmt der Hook das zurück (Flag 4 aus,
+  `mUseFarCamera` 0): nach unten nie näher. Ohne Stand brummt das Spiel dort selbst (Ton 0xe).
+
+Vor dem ersten Einsatz prüft der Hook `UpdateCameraMode`: `gActivePlayerSlot` und die vier Zustände
+(0x0211013c, 0x02110154, 0x0211043c, 0x0211064c) im Literal-Pool und Byte-Zugriffe (`ldrb`/`strb`) auf
++0x715, +0x709 und +0x703; sonst zoomt der Stick nicht (Protokoll: „camera: UpdateCameraMode …“). Am Ende
+eines Laufs steht im Protokoll eine Zeile „right stick: …“ mit den Zahlen.
 
 Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10=touch:128:136,630+5=A"`
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der

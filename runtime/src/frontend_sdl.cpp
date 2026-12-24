@@ -35,7 +35,7 @@ struct Pad {
     SDL_Gamepad* handle = nullptr;
     std::array<bool, kButtonCount> held{};
     int16_t axis_x = 0, axis_y = 0, trigger_l = 0, trigger_r = 0;
-    int16_t axis_rx = 0;  // the right stick: the camera
+    int16_t axis_rx = 0, axis_ry = 0;  // the right stick: the camera
     int nav = -1;  // the left stick's direction for the panel (kNavUp..kNavRight), -1 in the middle
 };
 enum Nav { kNavUp, kNavDown, kNavLeft, kNavRight };
@@ -808,6 +808,7 @@ void handle(SDL_Event& e) {
                 case SDL_GAMEPAD_AXIS_LEFTX: p.axis_x = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_LEFTY: p.axis_y = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_RIGHTX: p.axis_rx = e.gaxis.value; break;
+                case SDL_GAMEPAD_AXIS_RIGHTY: p.axis_ry = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: p.trigger_l = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: p.trigger_r = e.gaxis.value; break;
                 default: break;
@@ -868,7 +869,11 @@ InputState gather() {
         for (int b = 0; b < kButtonCount; ++b) s.held[b] = s.held[b] || p.held[b];
         stick_to_dpad(p, s, others);
         const float rx = static_cast<float>(std::clamp(p.axis_rx / 32767.0, -1.0, 1.0));
-        if (std::fabs(rx) > std::fabs(s.camera_x)) s.camera_x = rx;  // the right stick pushed furthest
+        const float ry = static_cast<float>(std::clamp(-p.axis_ry / 32767.0, -1.0, 1.0));  // SDL: down positive
+        if (std::hypot(rx, ry) > std::hypot(s.camera_x, s.camera_y)) {  // the right stick pushed furthest
+            s.camera_x = rx;
+            s.camera_y = ry;
+        }
         if (p.trigger_l >= kTrigger) s.held[kButtonL] = true;
         if (p.trigger_r >= kTrigger) s.held[kButtonR] = true;
     }
