@@ -176,9 +176,22 @@ POWCNT1 tauscht die Engines). Nach GBATEK "DS Video":
   mit EVA/EVB. Geschrieben wird nur in eine Bank, die der CPU zugeordnet ist (LCDC).
 
 Geschwindigkeit: Die Zeiger auf die VRAM-Bänke werden nur neu bestimmt, wenn sich die Zuordnung ändert
-(`mem.view_generation`); Text-BGs und normale OBJs lesen eine Kachelzeile auf einmal; die Farbumrechnung
-mit Helligkeit ist eine Tabelle. Ein extremer Fall (beide Engines mit 4 BGs und 128 OBJs von 64x64) braucht
-hier etwa 3 ms je Bild.
+(`mem.view_generation`); normale OBJs lesen eine Kachelzeile auf einmal; die Farbumrechnung mit Helligkeit
+ist eine Tabelle (je Helligkeitsstufe eine, 33 im Cache, `screen_lut`). Seit 0.19:
+
+- Text-BGs: Die Palette einer Zeile wird einmal zur fertigen Tabelle (16 Bänke zu 16 Farben, Eintrag 0
+  durchsichtig; die 256-Farben-Tabelle erst bei Bedarf, `bg_table16`/`bg_table256`), die Kacheln der Zeile
+  (33) ganz dekodiert und dann ab der Feinverschiebung kopiert; eine 4-bpp-Kachelzeile ist ein Wort
+  (`ViewReader::span`, mit Rückfall für Bänke ohne Zeiger).
+- Ebenen-Auswahl: statt je Pixel die beiden obersten Ebenen zu suchen, malt die Engine die Ebenen von
+  hinten nach vorn in drei Stapel (oberste, zweite, dritte; Farbe und Ebene); jede Ebene ist eine Schleife
+  über 256 Pixel ohne Sprünge, die der Compiler vektorisiert (SSE2). Die dritte braucht die Aufzeichnung
+  für das große Bild: ist BG0 (3D) dort nur „da“, weil das kleine 3D-Bild nicht gezeichnet wurde, kommt die
+  Ebene darunter nach oben. Zeilen ohne Farbeffekte überspringen die Effektprüfung.
+- Zufällige Szenen (alle Arten von BGs und OBJs, Fenster, Effekte, Helligkeit, mit und ohne Aufzeichnung)
+  ergeben bitgenau dieselben Bilder wie vorher.
+
+Ein extremer Fall (beide Engines mit 4 BGs und 128 OBJs von 64x64) braucht hier etwa 3 ms je Bild.
 
 `png.cpp` schreibt Bildschirmfotos (beide Bildschirme untereinander, 256x384) als PNG ohne Kompression und
 ein grobes Textbild für den Bericht. `--screenshots ORDNER --shot-every N` macht alle N Bilder eines
@@ -200,7 +213,8 @@ allen sechs Ebenen (Polygone hinter der fernen Ebene fallen weg, außer mit Attr
 Box-, Positions- und Richtungstest. Höchstens 2048 Polygone und 6144 Vertices je Bild.
 
 **Rendern** (`render3d.cpp`): in der VBlank nach dem Swap (und nur, wenn sich etwas geändert hat), für das
-nächste Bild. Undurchsichtige Polygone nach Y sortiert, transparente auch (außer bei manueller Sortierung).
+nächste Bild. Undurchsichtige Polygone nach Y sortiert, transparente auch (außer bei manueller Sortierung);
+seit 0.19 werden dafür die Schlüssel einmal berechnet und Nummern sortiert, jedes Polygon nur einmal kopiert.
 Rasterung über Pixelmitten, Attribute perspektivisch korrekt; Z- oder W-Puffer. Alle sieben Texturformate
 (auch 4x4-komprimiert), Wiederholen, Spiegeln, Klemmen; Modulation, Decal, Toon, Highlight; Alpha-Test,
 Alpha-Blending, Polygon-IDs für transparente Flächen, Schatten (Maske und Schatten-Polygone), Nebel,
@@ -244,12 +258,19 @@ macht ihn beim ersten Bild zu seinem (`gpu3d_set_hires_renderer`) und behält ih
 (kein OpenGL 3.3, ein Fehler), zeichnet der Prozessor, ab dann für immer. Solange die Grafikkarte das
 große Bild zeichnet, wird das kleine (`gpu3d_line`) erst gezeichnet, wenn es jemand liest (Display-
 Capture, F12); die 2D-Engine lässt es aus ihrem eigenen Bild weg (`gpu3d_line_for_2d`), denn das
-Fenster zeigt das große, und die Mischung je Pixel hängt nicht vom 3D-Pixel ab.
+Fenster zeigt das große, und die Mischung je Pixel hängt nicht vom 3D-Pixel ab. Am Ende von `run_game` wartet
+das Spiel, bis dieser Thread sein letztes Bild fertig hat (`gpu3d_hires_idle`), damit er beim Beenden nicht
+in Speicher zeichnet, der schon freigegeben wird.
 
 Die 2D-Engine A merkt sich dabei je Pixel, wie sie 3D und 2D gemischt hat (`Mix`: Bild ohne 3D, zweite
 Ebene, Art der Mischung, Gewichte; je Zeile Helligkeit und Verschiebung von BG0). `gpu2d_compose_hires`
 setzt damit das große Bild zusammen: 2D in DS-Pixeln (Blöcke), das 3D in jedem seiner Pixel neu gemischt.
-Ein Test vergleicht das bei 1x mit dem Bild der Engine und bei 2x/3x mit dem vergrößerten Bild.
+Ein Test vergleicht das bei 1x mit dem Bild der Engine und bei 2x/3x mit dem vergrößerten Bild. Seit 0.19
+ist die Stufe in den inneren Schleifen eine feste Zahl (eine Fassung je Stufe 1 bis 8), eine Folge von
+Pixeln derselben Art wird mit einer Entscheidung gemischt (`mix_run`), und reines 3D ohne Helligkeit geht
+ohne Umweg über 15-Bit-Farbe und Tabelle direkt in die Bildschirmfarbe (`screen_from_3d`, für alle Werte
+gleich dem Umweg). Undurchsichtiges 3D (Alpha 31) über einem zweiten Ziel ist dasselbe wie 3D allein.
+Das Spiel misst die Zeit dafür (`gpu2d_hires_compose_ms`) für Auto im Fenster.
 
 **Breitbild** (0.13, `gpu3d_set_wide`): Das 3D-Bild entsteht zusätzlich in 16:9, `kWideWidth` = 342 x 192
 (je `kWideMargin` = 43 Pixel mehr links und rechts); seine Mitte ist das Bild des DS, unverändert. Dafür
@@ -332,7 +353,15 @@ Bildformat, Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, linker Stick (
 Rennen mit dem Stick, Kamera (normal oder umgekehrt); Pfeile hoch/runter wählen, links/rechts oder die Maus
 ändern, dazu
 die Zeichenzeit je Bild und die Threads. Solange es offen ist, gehen die Pfeiltasten nicht ans Spiel. Auto
-ist die Stufe, die der Höhe des großen Bildes am nächsten liegt. Beim Schließen schreibt es die geänderten
+ist die Stufe, die der Höhe des großen Bildes am nächsten liegt, höchstens die, die das Gerät schafft
+(`auto_scale.hpp`, seit 0.19): Jede Sekunde bekommt sie die Bilder je Sekunde, das Warten auf das große
+3D-Bild, die Zeit für das Mischen und für das Zeichnen. Unter 55 Bildern je Sekunde, wenn die Stufe über
+2 ms je Bild kostet, geht die Grenze eine Stufe herunter; nach 10 ruhigen Sekunden mit vollem Tempo eine
+herauf, wenn die nächste Stufe passen sollte (Zeichnen unter 11 ms, Mischen unter 4 ms, hochgerechnet mit
+der Zahl der Pixel). Wird es kurz danach (15 s) wieder zu langsam, wartet der nächste Versuch dreimal so
+lange, bis 5 Minuten. Die ersten 3 Sekunden zählen nicht. Das Protokoll schreibt jede Änderung
+(`window: Auto lowered to 3x at most (...)`), F10 zeigt „Auto: Geraet am Limit, darum 3x statt 5x“. Wer
+Auto neu wählt, setzt die Grenze zurück. Beim Schließen schreibt es die geänderten
 Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `analog=`, `stick_run=`, `camera_invert=`) in
 `game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben).
 

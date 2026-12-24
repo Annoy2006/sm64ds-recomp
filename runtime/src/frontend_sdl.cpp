@@ -21,6 +21,7 @@
 #include <string>
 
 #include "analog.hpp"
+#include "auto_scale.hpp"
 #include "camera_stick.hpp"
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
@@ -117,6 +118,8 @@ struct Window {
     // The drawing time of the large 3D frames over the last second, for the panel.
     HiresStats last_stats;
     double draw_ms = 0, wait_ms = 0;
+    double compose_ms = 0, last_compose_ms = 0;  // mixing the large frame with the 2D picture, per frame
+    AutoScale auto_scale;  // Auto's limit on a device too slow for the window's size (auto_scale.hpp)
     bool drawn_by_gpu = false;  // over the last second, the large frames came from the graphics card
     bool closed = false;
     bool snapshot = false;  // F12
@@ -247,10 +250,12 @@ int pad_button(int b) {
 
 // ---- Settings ---------------------------------------------------------------------------------------------
 
-// The scale for a setting: Auto takes the one nearest to how large the window shows the big picture.
+// The scale for a setting: Auto takes the one nearest to how large the window shows the big picture,
+// at most what the device managed (auto_scale.hpp).
+int auto_wanted() { return std::clamp(static_cast<int>(std::lround(win->unit)), 1, kMaxRenderScale); }
 int scale_for(int resolution) {
     if (resolution > 0) return resolution;
-    return std::clamp(static_cast<int>(std::lround(win->unit)), 1, kMaxRenderScale);
+    return std::clamp(auto_wanted(), 1, std::max(1, win->auto_scale.limit));
 }
 
 void apply_scale() {
@@ -366,6 +371,7 @@ void set_resolution(int r) {
     r = std::clamp(r, 0, kMaxRenderScale);
     if (r == win->resolution) return;
     win->resolution = r;
+    if (r == 0) win->auto_scale.reset();
     mark_changed("resolution");
     apply_scale();
 }
@@ -680,7 +686,10 @@ void draw_panel() {
     }
     text(x + pad, ty, buf, size);
     ty += line;
-    if (win->scale > 1 && win->wait_ms > 1.0) {
+    if (win->resolution == 0 && win->scale < auto_wanted()) {
+        std::snprintf(buf, sizeof buf, "Auto: Geraet am Limit, darum %dx statt %dx", win->scale, auto_wanted());
+        text(x + pad, ty, buf, size, {255, 190, 90, 255});
+    } else if (win->scale > 1 && win->wait_ms > 1.0) {
         std::snprintf(buf, sizeof buf, "zu langsam (%.1f ms Warten): kleiner waehlen", win->wait_ms);
         text(x + pad, ty, buf, size, {255, 190, 90, 255});
     } else {
@@ -1030,9 +1039,30 @@ void show_frame() {
         win->wait_ms = win->fps_frames ? (st.wait_ms - win->last_stats.wait_ms) / static_cast<double>(win->fps_frames) : 0;
         win->drawn_by_gpu = st.gpu_frames - win->last_stats.gpu_frames > frames / 2;
         win->last_stats = st;
+        const double compose = gpu2d_hires_compose_ms();
+        win->compose_ms = win->fps_frames ? (compose - win->last_compose_ms) / static_cast<double>(win->fps_frames) : 0;
+        win->last_compose_ms = compose;
+        const double fps = static_cast<double>(win->fps_frames) / seconds;
+        if (win->resolution == 0 && !win->closed) {
+            AutoScaleSample sample;
+            sample.fps = fps;
+            sample.wait_ms = win->wait_ms;
+            sample.compose_ms = win->compose_ms;
+            sample.draw_ms = win->draw_ms;
+            sample.scale = win->scale;
+            sample.wanted = auto_wanted();
+            if (const int change = win->auto_scale.step(sample)) {
+                char why[160];
+                std::snprintf(why, sizeof why, "window: Auto %s to %dx at most (%.0f FPS, %.1f ms waiting, %.1f ms mixing, %.1f ms drawing)",
+                              change < 0 ? "lowered" : "tries", win->auto_scale.limit, fps, win->wait_ms, win->compose_ms,
+                              win->draw_ms);
+                log(why);
+                apply_scale();
+            }
+        }
         char title[128];
         std::snprintf(title, sizeof title, "SM64DS-Recomp - %.0f FPS - 3D %dx%s%s  (F10: Einstellungen%s)",
-                      static_cast<double>(win->fps_frames) / seconds, win->scale, win->resolution == 0 ? " (Auto)" : "",
+                      fps, win->scale, win->resolution == 0 ? " (Auto)" : "",
                       win->wide ? " 16:9" : "", win->layout == Layout::Single ? ", Tab: tauschen" : "");
         SDL_SetWindowTitle(win->window, title);
         win->fps_frames = 0;

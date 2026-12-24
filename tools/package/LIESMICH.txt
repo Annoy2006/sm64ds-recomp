@@ -32,7 +32,22 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.18: Schneller, auch auf schwächeren Geräten in HD.
+Neu in 0.19: Noch schneller in HD, und Auto passt sich dem Gerät an.
+  - Das 2D-Bild (Menüs, Anzeigen, Hintergründe) braucht etwa ein Drittel weniger Rechenarbeit:
+    die Kacheln einer Zeile werden auf einmal mit einer fertigen Farbtabelle ausgepackt, und die
+    Ebenen werden von hinten nach vorn gemalt statt für jedes Pixel einzeln gesucht.
+  - Das Zusammensetzen des großen Bildes (3D in HD mit dem 2D-Bild) braucht etwa drei Viertel
+    weniger: es rechnet ganze Folgen gleicher Pixel auf einmal und reines 3D ohne Umweg.
+  - In einer Messung mit vollem 3D-Bild in 4x Breitbild braucht ein Bild so etwa ein Viertel
+    weniger Zeit. Die Bilder sind dieselben wie vorher, Pixel für Pixel.
+  - 3D-Auflösung "Auto": Schafft dein Gerät die Stufe nicht, die zur Fenstergröße passt (unter
+    55 Bildern pro Sekunde, weil das große Bild zu lange dauert), geht Auto von selbst eine Stufe
+    herunter. Nach einer ruhigen Weile probiert es wieder eine höhere, aber nur, wenn sie passen
+    sollte. Klappt das nicht, wartet es beim nächsten Mal länger. F10 zeigt dann "Auto: Geraet
+    am Limit, darum 3x statt 5x". Wählst du eine feste Stufe (1x bis 8x), bleibt sie, wie sie ist.
+  - Beim Beenden wartet das Spiel, bis das letzte 3D-Bild fertig ist, statt mitten darin zu enden.
+
+In 0.18: Schneller, auch auf schwächeren Geräten in HD.
   - Das große 3D-Bild (2x bis 8x, also HD und mehr) zeichnet jetzt die Grafikkarte (OpenGL 3.3,
     das können praktisch alle Grafikchips seit etwa 2010, auch die eingebauten von Intel und AMD
     und der ROG Ally). Bisher musste der Prozessor jedes Pixel selbst rechnen; bei 4x sind das

@@ -915,42 +915,46 @@ void gpu3d_check_irq(recomp::Cpu& cpu) {
     if (irq_condition()) raise_irq(cpu, kIrqGxFifo);
 }
 
+namespace {
+
+// The polygons of `from` into `to` in drawing order: the opaque ones, then the translucent ones, each
+// sorted by their bottom, then top line (the translucent ones kept in their order if `keep_translucent`),
+// equal ones in the order they came. The keys are worked out once and indices sorted: the polygons
+// (420 bytes each) are copied once, to their place.
+void sort_for_drawing(const std::vector<Polygon3D>& from, std::vector<Polygon3D>& to, bool keep_translucent) {
+    static std::vector<uint64_t> opaque, translucent;  // key << 32 | index
+    opaque.clear();
+    translucent.clear();
+    for (size_t i = 0; i < from.size(); ++i) {
+        const Polygon3D& p = from[i];
+        int top = 255, bottom = -1;
+        for (int k = 0; k < p.count; ++k) {
+            top = std::min(top, p.v[static_cast<size_t>(k)].y);
+            bottom = std::max(bottom, p.v[static_cast<size_t>(k)].y);
+        }
+        const auto key = static_cast<uint32_t>(((bottom << 8) | (top & 0xFF)) + 0x100);  // never negative
+        (p.translucent ? translucent : opaque).push_back((uint64_t{key} << 32) | i);
+    }
+    std::sort(opaque.begin(), opaque.end());
+    if (!keep_translucent) std::sort(translucent.begin(), translucent.end());
+    to.clear();
+    to.reserve(from.size());
+    for (const uint64_t k : opaque) to.push_back(from[static_cast<size_t>(k & 0xFFFFFFFFu)]);
+    for (const uint64_t k : translucent) to.push_back(from[static_cast<size_t>(k & 0xFFFFFFFFu)]);
+}
+
+}  // namespace
+
 void gpu3d_vblank(recomp::Cpu& cpu) {
     if (native_wanted > 0) --native_wanted;
     if (geo.swap_pending) {
-        render_list.polygons.clear();
-        for (const Polygon3D& p : geo.list)
-            if (!p.translucent) render_list.polygons.push_back(p);
-        const size_t opaque = render_list.polygons.size();
-        for (const Polygon3D& p : geo.list)
-            if (p.translucent) render_list.polygons.push_back(p);
         // Y-sorting: by bottom, then top line; translucent ones keep their order if the swap said so.
-        auto key = [](const Polygon3D& p) {
-            int top = 255, bottom = -1;
-            for (int i = 0; i < p.count; ++i) {
-                top = std::min(top, p.v[i].y);
-                bottom = std::max(bottom, p.v[i].y);
-            }
-            return (bottom << 8) | (top & 0xFF);
-        };
-        auto by_y = [&](const Polygon3D& a, const Polygon3D& b) { return key(a) < key(b); };
-        std::stable_sort(render_list.polygons.begin(), render_list.polygons.begin() + static_cast<long>(opaque), by_y);
-        if (!(geo.swap_flags & 1))
-            std::stable_sort(render_list.polygons.begin() + static_cast<long>(opaque), render_list.polygons.end(), by_y);
+        sort_for_drawing(geo.list, render_list.polygons, geo.swap_flags & 1);
         render_list.wbuffer = geo.swap_flags & 2;
         // The wide list in the same order (only if widescreen was on since the last swap).
         render_list.wide.clear();
         render_list.has_wide = geo.wide_complete && wide_on;
-        if (render_list.has_wide) {
-            for (const Polygon3D& p : geo.wide_list)
-                if (!p.translucent) render_list.wide.push_back(p);
-            const size_t wide_opaque = render_list.wide.size();
-            for (const Polygon3D& p : geo.wide_list)
-                if (p.translucent) render_list.wide.push_back(p);
-            std::stable_sort(render_list.wide.begin(), render_list.wide.begin() + static_cast<long>(wide_opaque), by_y);
-            if (!(geo.swap_flags & 1))
-                std::stable_sort(render_list.wide.begin() + static_cast<long>(wide_opaque), render_list.wide.end(), by_y);
-        }
+        if (render_list.has_wide) sort_for_drawing(geo.wide_list, render_list.wide, geo.swap_flags & 1);
         if (render_list.has_wide) {
             ++gpu3d_stats.wide_lists;
             if (geo.widened) ++gpu3d_stats.widened_lists;
@@ -1040,6 +1044,7 @@ void gpu3d_set_hires_renderer(HiresRenderer renderer) {
 }
 
 void gpu3d_on_hires_thread(void (*task)()) { hires.call(task); }
+void gpu3d_hires_idle() { hires.idle(); }
 int gpu3d_hires_scale() { return hires.wanted.load(); }
 
 HiresStats gpu3d_hires_stats() {

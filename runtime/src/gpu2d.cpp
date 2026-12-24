@@ -1,6 +1,9 @@
 #include "gpu2d.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <type_traits>
 #include <vector>
 
 #include "workers.hpp"
@@ -28,6 +31,19 @@ enum Layer { kBg0, kBg1, kBg2, kBg3, kObj, kBackdrop };
 enum ObjFlag : uint8_t { kSemiTransparent = 1, kBitmapObj = 2 };
 
 uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+
+// One layer onto the per-pixel stacks of the top three (front first, e0): where `there`, the stack moves
+// down and the layer's entry goes on top. Branch-free, so that it runs as vector instructions.
+void push_layer(uint32_t* __restrict e0, uint32_t* __restrict e1, uint32_t* __restrict e2,
+                const uint8_t* __restrict there, const uint32_t* __restrict value) {
+    for (int x = 0; x < 256; ++x) {
+        const uint32_t a = e0[x], b = e1[x], c = e2[x];
+        const bool t = there[x] != 0;
+        e2[x] = t ? b : c;
+        e1[x] = t ? a : b;
+        e0[x] = t ? value[x] : a;
+    }
+}
 
 // The kinds of BG a mode gives each layer (GBATEK "DS Video BG Modes / Control").
 enum BgKind { kNone, kText, kAffine, kExtended, kLarge };
@@ -113,19 +129,64 @@ struct MixLine {
     int bright_mode = 0, factor = 0, evy = 0;
 };
 
-// One pixel of the large 3D frame (non-zero) at a pixel with `m`, to the screen.
-uint32_t mix_hires(const Mix& m, const MixLine& l, uint32_t c3) {
+// One pixel of the large 3D frame (non-zero) at a pixel with `m`, as a 15-bit color (to the screen through
+// the line's brightness table).
+uint16_t mix_hires(const Mix& m, const MixLine& l, uint32_t c3) {
     const uint16_t c = rgb15_from_3d(c3);
-    uint16_t out;
     switch (m.mode) {
-        case kMix3D: out = c; break;
-        case kMix3DBlend: out = blend_3d(c, m.other, static_cast<int>(std::min<uint32_t>(c3 >> 24, 31))); break;
-        case kMix3DBrighten: out = brighten(c, l.evy); break;
-        case kMix3DDarken: out = darken(c, l.evy); break;
-        case kMixOver3D: out = blend_alpha(m.other, c, m.wa, m.wb); break;
-        default: out = m.other; break;
+        case kMix3D: return c;
+        case kMix3DBlend: return blend_3d(c, m.other, static_cast<int>(std::min<uint32_t>(c3 >> 24, 31)));
+        case kMix3DBrighten: return brighten(c, l.evy);
+        case kMix3DDarken: return darken(c, l.evy);
+        case kMixOver3D: return blend_alpha(m.other, c, m.wa, m.wb);
+        default: return m.other;
     }
-    return to_screen(out, l.bright_mode, l.factor);
+}
+
+// A 3D pixel to the screen without master brightness: what to_screen(rgb15_from_3d(v), 0, 0) gives (the
+// lowest bit of each 6-bit channel dropped, then widened to 8 bits), on all three channels at once.
+inline uint32_t screen_from_3d(uint32_t v) {
+    const uint32_t t = v & 0x003E3E3Eu;
+    const uint32_t c = (t << 2) | ((t >> 4) & 0x00030303u);  // red in bits 0-7, blue in 16-23
+    return 0xFF000000u | ((c & 0xFFu) << 16) | (c & 0xFF00u) | ((c >> 16) & 0xFFu);
+}
+
+// `n` pixels of the large 3D frame to the screen as they are (no brightness): vector instructions.
+void convert_3d(const uint32_t* __restrict c, uint32_t* __restrict d, int n) {
+    for (int i = 0; i < n; ++i) d[i] = screen_from_3d(c[i]);
+}
+
+// `n` pixels of the large 3D frame `c` (0: no 3D pixel) that fall on one pixel with `m`, to the screen `d`
+// through the line's brightness table (`plain`: the line has none): one decision for the run, a short loop
+// for each kind.
+inline void mix_run(const Mix& m, const MixLine& l, const uint32_t* lut, bool plain, const uint32_t* c, uint32_t* d, int n) {
+    switch (m.mode) {
+        case kMixBase: std::fill(d, d + n, m.base); return;
+        case kMix3D:  // the most common: the 3D pixel as it is
+            if (plain) {
+                for (int i = 0; i < n; ++i) d[i] = c[i] ? screen_from_3d(c[i]) : m.base;
+            } else {
+                for (int i = 0; i < n; ++i) d[i] = c[i] ? lut[rgb15_from_3d(c[i])] : m.base;
+            }
+            return;
+        case kMix3DBlend:  // with its alpha over the layer below; an opaque 3D pixel (alpha 31) stays as it is
+            for (int i = 0; i < n; ++i) {
+                const uint32_t v = c[i];
+                d[i] = !v                ? m.base
+                       : (v >> 24) < 31  ? lut[blend_3d(rgb15_from_3d(v), m.other, static_cast<int>(v >> 24))]
+                       : plain           ? screen_from_3d(v)
+                                         : lut[rgb15_from_3d(v)];
+            }
+            return;
+        case kMixConst: {  // a 2D pixel on top: the same color wherever there is 3D below
+            const uint32_t o = lut[m.other];
+            for (int i = 0; i < n; ++i) d[i] = c[i] ? o : m.base;
+            return;
+        }
+        default:
+            for (int i = 0; i < n; ++i) d[i] = c[i] ? lut[mix_hires(m, l, c[i])] : m.base;
+            return;
+    }
 }
 
 class Engine {
@@ -135,7 +196,6 @@ public:
     void reset() {
         out_.fill(kBlack);
         bg_.loaded = obj_.loaded = bg_ext_.loaded = obj_ext_.loaded = false;
-        lut_key_ = -1;
         reload_ = {true, true};
         ref_x_ = ref_y_ = {};
     }
@@ -150,38 +210,75 @@ public:
     void compose(const uint32_t* frame3d, int scale, int width, std::vector<uint32_t>& out) const {
         const int W = width * scale, H = kScreenHeight * scale, off = (width - kScreenWidth) / 2 * scale;
         out.resize(static_cast<size_t>(W) * H);
+        std::array<const uint32_t*, kScreenHeight> luts;  // each line's brightness
+        for (int y = 0; y < kScreenHeight; ++y) luts[static_cast<size_t>(y)] = screen_lut(mix_line_[static_cast<size_t>(y)].bright_mode, mix_line_[static_cast<size_t>(y)].factor);
         const int bands = std::min(H, std::max(1, worker_threads() * 2));
         const int rows = (H + bands - 1) / bands;
-        parallel_for(bands, [&](int b) {
+        // The rows of band b, with the scale known to the compiler (short loops unrolled).
+        auto band = [&](auto scale_c, int b) {
+            constexpr int scale = decltype(scale_c)::value;
             for (int Y = b * rows; Y < std::min(H, (b + 1) * rows); ++Y) {
                 const int y = Y / scale;
                 const MixLine& l = mix_line_[static_cast<size_t>(y)];
+                const uint32_t* lut = luts[static_cast<size_t>(y)];
+                const bool plain = !((l.bright_mode == 1 || l.bright_mode == 2) && l.factor);
                 const Mix* row = &mix_[static_cast<size_t>(y) * kScreenWidth];
                 const uint32_t* line3d = frame3d + static_cast<ptrdiff_t>(Y) * W;
                 uint32_t* dst = &out[static_cast<size_t>(Y) * W];
                 if (off > 0) {
+                    // dst[X0, X1) of a side: the 3D frame at X + hofs, where that is on it.
                     const Mix& side = mix_side_[static_cast<size_t>(y)];
-                    auto side_pixel = [&](int X) {
-                        const int sx = X + l.hofs * scale;
-                        const uint32_t c = side.mode != kMixBase && sx >= 0 && sx < W ? line3d[sx] : 0;
-                        return c ? mix_hires(side, l, c) : side.base;
+                    const int shift = l.hofs * scale;
+                    auto side_run = [&](int X0, int X1) {
+                        const int a = std::clamp(-shift, X0, X1), b = std::clamp(W - shift, X0, X1);
+                        std::fill(dst + X0, dst + a, side.base);
+                        mix_run(side, l, lut, plain, line3d + a + shift, dst + a, b - a);
+                        std::fill(dst + b, dst + X1, side.base);
                     };
-                    for (int X = 0; X < off; ++X) dst[X] = side_pixel(X);
-                    for (int X = off + kScreenWidth * scale; X < W; ++X) dst[X] = side_pixel(X);
+                    side_run(0, off);
+                    side_run(off + kScreenWidth * scale, W);
                 }
                 // Where the 3D frame shows, x + hofs is on it (kMixBase elsewhere).
                 const uint32_t* src = line3d + off + static_cast<ptrdiff_t>(l.hofs) * scale;
                 dst += off;
-                for (int x = 0; x < kScreenWidth; ++x) {
-                    const Mix& m = row[x];
-                    uint32_t* d = dst + x * scale;
-                    if (m.mode == kMixBase) {
-                        std::fill(d, d + scale, m.base);
+                for (int x = 0; x < kScreenWidth;) {
+                    const uint8_t mode = row[x].mode;
+                    if (plain && (mode == kMix3D || mode == kMix3DBlend)) {
+                        // A stretch of pixels where the 3D frame is on top: all of its pixels converted at
+                        // once, then the ones without a 3D pixel (the picture below) and the translucent ones.
+                        int x1 = x + 1;
+                        while (x1 < kScreenWidth && row[x1].mode == mode) ++x1;
+                        convert_3d(src + x * scale, dst + x * scale, (x1 - x) * scale);
+                        for (int k = x; k < x1; ++k) {
+                            const Mix& m = row[k];
+                            const uint32_t* c = src + k * scale;
+                            uint32_t* d = dst + k * scale;
+                            for (int i = 0; i < scale; ++i) {
+                                const uint32_t v = c[i];
+                                if (!v) d[i] = m.base;
+                                else if (mode == kMix3DBlend && (v >> 24) < 31)
+                                    d[i] = lut[blend_3d(rgb15_from_3d(v), m.other, static_cast<int>(v >> 24))];
+                            }
+                        }
+                        x = x1;
                         continue;
                     }
-                    const uint32_t* c = src + x * scale;
-                    for (int i = 0; i < scale; ++i) d[i] = c[i] ? mix_hires(m, l, c[i]) : m.base;
+                    mix_run(row[x], l, lut, plain, src + x * scale, dst + x * scale, scale);
+                    ++x;
                 }
+            }
+        };
+        static_assert(kMaxRenderScale == 8);
+        parallel_for(bands, [&](int b) {
+            switch (scale) {
+                case 1: band(std::integral_constant<int, 1>{}, b); break;
+                case 2: band(std::integral_constant<int, 2>{}, b); break;
+                case 3: band(std::integral_constant<int, 3>{}, b); break;
+                case 4: band(std::integral_constant<int, 4>{}, b); break;
+                case 5: band(std::integral_constant<int, 5>{}, b); break;
+                case 6: band(std::integral_constant<int, 6>{}, b); break;
+                case 7: band(std::integral_constant<int, 7>{}, b); break;
+                default: band(std::integral_constant<int, 8>{}, b); break;
             }
         });
     }
@@ -208,11 +305,7 @@ public:
         }
         mixed_ = false;
         side_drawn_ = false;
-        const int lut_key = (bright_mode == 1 || bright_mode == 2) && factor ? bright_mode * 32 + factor : 0;
-        if (lut_key != lut_key_) {  // 15-bit color to the screen with this brightness, for every color
-            lut_key_ = lut_key;
-            for (uint32_t c = 0; c < 0x8000; ++c) lut_[c] = to_screen(static_cast<uint16_t>(c), bright_mode, factor);
-        }
+        lut_ = screen_lut(bright_mode, factor);
         bool drawn = false;
         if (!enabled) {
             std::fill(dst, dst + kScreenWidth, kBlack);
@@ -256,6 +349,32 @@ public:
     }
 
 private:
+    // 15-bit color to the screen with this master brightness, for every color (made once for each).
+    const uint32_t* screen_lut(int bright_mode, int factor) const {
+        const bool on = (bright_mode == 1 || bright_mode == 2) && factor;
+        std::vector<uint32_t>& t = luts_[on ? static_cast<size_t>((bright_mode - 1) * 16 + factor) : 0];
+        if (t.empty()) {
+            t.resize(0x8000);
+            for (uint32_t c = 0; c < 0x8000; ++c) t[c] = to_screen(static_cast<uint16_t>(c), bright_mode, factor);
+        }
+        return t.data();
+    }
+    // The standard BG palette as line entries (color | kOpaque, 0 for transparent), made at most once a line:
+    // in 16 palettes of 16 colors (color 0 of each transparent) or as 256 colors.
+    const uint16_t* bg_table16() {
+        if (!(tables_ & 1)) {
+            tables_ |= 1;
+            for (uint32_t i = 0; i < 256; ++i) table16_[i] = (i & 15) ? static_cast<uint16_t>(bg_color(i) | kOpaque) : 0;
+        }
+        return table16_.data();
+    }
+    const uint16_t* bg_table256() {
+        if (!(tables_ & 2)) {
+            tables_ |= 2;
+            for (uint32_t i = 0; i < 256; ++i) table256_[i] = i ? static_cast<uint16_t>(bg_color(i) | kOpaque) : 0;
+        }
+        return table256_.data();
+    }
     uint16_t r16(uint32_t off) const { return io::reg16(io_ + off); }
     uint32_t r32(uint32_t off) const { return io::reg32(io_ + off); }
     uint16_t bg_color(uint32_t i) const { return le16(&mem.palette[pal_ + 2 * (i & 0xFF)]) & 0x7FFF; }
@@ -264,6 +383,7 @@ private:
     uint16_t ext_obj_color(uint32_t i) const { return obj_ext_.read16(2 * i) & 0x7FFF; }
 
     void draw(int line, uint32_t dispcnt) {
+        tables_ = 0;  // the palette may have changed since the last line
         bg_.load(id_ ? View::BBg : View::ABg);
         obj_.load(id_ ? View::BObj : View::AObj);
         bg_ext_.load(id_ ? View::BBgExtPal : View::ABgExtPal);
@@ -328,40 +448,78 @@ private:
         const int evy = std::min(16, r16(0x54) & 0x1F);
         const uint16_t backdrop = bg_color(0);
 
-        for (int x = 0; x < kScreenWidth; ++x) {
-            uint16_t color[2] = {backdrop, backdrop};
-            int layer[2] = {kBackdrop, kBackdrop};
-            int found = 0;
-            for (int p = 0; p < 4 && found < 2; ++p) {
-                if (obj_on && (win[x] & 0x10) && (obj_line_[x] & kOpaque) && obj_prio_[x] == p) {
-                    color[found] = obj_line_[x] & 0x7FFF;
-                    layer[found++] = kObj;
+        // The top three layers at each pixel, front first: color (bits 0-14) and layer (bits 16-18), painted
+        // from the back (lowest priority) to the front, so that each layer is one pass over the line. For
+        // high resolution BG0 (the 3D frame) counts as there wherever its window shows it: the large frame
+        // decides later (the Mix records below); the picture of this engine leaves it out again where the
+        // small 3D frame has no pixel.
+        const bool force0 = record_ && bg0_3d && on[0];
+        const uint32_t back = backdrop | (uint32_t{kBackdrop} << 16);
+        stack_[0].fill(back);
+        stack_[1].fill(back);
+        stack_[2].fill(back);
+        uint32_t* e0 = stack_[0].data();
+        uint32_t* e1 = stack_[1].data();
+        uint32_t* e2 = stack_[2].data();
+        std::array<uint8_t, kScreenWidth> there;
+        std::array<uint32_t, kScreenWidth> value;
+        for (int p = 3; p >= 0; --p) {
+            for (int k = count[p] - 1; k >= 0; --k) {
+                const int n = by_prio[p][k];
+                const uint16_t* src = bg_line_[n].data();
+                const uint8_t bit = static_cast<uint8_t>(1u << n);
+                const uint32_t tag = static_cast<uint32_t>(n) << 16;
+                const uint16_t need = n == 0 && force0 ? 0 : kOpaque;
+                for (int x = 0; x < kScreenWidth; ++x) {
+                    there[x] = static_cast<uint8_t>(int{(win[x] & bit) != 0} & int{(src[x] & need) == need});
+                    value[x] = (src[x] & 0x7FFFu) | tag;
                 }
-                for (int k = 0; k < count[p] && found < 2; ++k) {
-                    const int n = by_prio[p][k];
-                    if ((win[x] & (1 << n)) && (bg_line_[n][x] & kOpaque)) {
-                        color[found] = bg_line_[n][x] & 0x7FFF;
-                        layer[found++] = n;
-                    }
-                }
+                push_layer(e0, e1, e2, there.data(), value.data());
             }
-            uint16_t c = color[0];
-            const bool second_target = bldcnt & (0x100 << layer[1]);
-            if (layer[0] == kBg0 && bg0_3d && second_target) {
-                c = blend_3d(color[0], color[1], alpha_3d_[x]);
-            } else if (layer[0] == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && second_target) {
+            if (obj_on && (obj_prios_ & (1u << p))) {
+                const uint32_t tag = uint32_t{kObj} << 16;
+                for (int x = 0; x < kScreenWidth; ++x) {
+                    there[x] = static_cast<uint8_t>(int{(win[x] & 0x10) != 0} & int{(obj_line_[x] & kOpaque) != 0} & int{obj_prio_[x] == p});
+                    value[x] = (obj_line_[x] & 0x7FFFu) | tag;
+                }
+                push_layer(e0, e1, e2, there.data(), value.data());
+            }
+        }
+
+        // The color effects of the top two layers `l0` over `l1` (colors c0, c1) at x.
+        // Without 2nd targets and with no effect (or blending, which needs them) nothing changes a color.
+        const bool no_effects = !(bldcnt & 0x3F00) && effect <= 1;
+        auto effects = [&](int x, uint16_t c0, int l0, uint16_t c1, int l1) -> uint16_t {
+            if (no_effects) return c0;
+            const bool second_target = bldcnt & (0x100 << l1);
+            if (l0 == kBg0 && bg0_3d && second_target) return blend_3d(c0, c1, alpha_3d_[x]);
+            if (l0 == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && second_target) {
                 if (obj_flags_[x] & kBitmapObj) {
                     const int a = obj_alpha_[x] + 1;
-                    c = blend_alpha(color[0], color[1], a, 16 - a);
-                } else {
-                    c = blend_alpha(color[0], color[1], eva, evb);
+                    return blend_alpha(c0, c1, a, 16 - a);
                 }
-            } else if ((win[x] & 0x20) && (bldcnt & (1 << layer[0]))) {
-                if (effect == 1 && second_target) c = blend_alpha(color[0], color[1], eva, evb);
-                else if (effect == 2) c = brighten(c, evy);
-                else if (effect == 3) c = darken(c, evy);
+                return blend_alpha(c0, c1, eva, evb);
             }
-            final_[x] = c;
+            if ((win[x] & 0x20) && (bldcnt & (1 << l0))) {
+                if (effect == 1 && second_target) return blend_alpha(c0, c1, eva, evb);
+                if (effect == 2) return brighten(c0, evy);
+                if (effect == 3) return darken(c0, evy);
+            }
+            return c0;
+        };
+        const uint16_t* bg0 = bg_line_[0].data();
+        for (int x = 0; x < kScreenWidth; ++x) {
+            uint32_t a = e0[x], b = e1[x];
+            if (force0 && !(bg0[x] & kOpaque)) {  // no pixel of the small 3D frame: BG0 is not there
+                if ((a >> 16) == kBg0) {
+                    a = b;
+                    b = e2[x];
+                } else if ((b >> 16) == kBg0) {
+                    b = e2[x];
+                }
+            }
+            final_[x] = effects(x, static_cast<uint16_t>(a & 0x7FFF), static_cast<int>(a >> 16),
+                                static_cast<uint16_t>(b & 0x7FFF), static_cast<int>(b >> 16));
         }
         if (record_) {
             // The sides of a wide picture: no 2D layer reaches there, only the 3D frame (BG0) over the
@@ -395,44 +553,15 @@ private:
                 m = Mix{lut_[final_[x]], 0, kMixBase, 0, 0};
                 if (!(win[x] & 1) || static_cast<unsigned>(x + hofs) >= static_cast<unsigned>(kScreenWidth)) continue;
                 // The top three layers with the 3D frame counted as there.
-                uint16_t color[3] = {backdrop, backdrop, backdrop};
-                int layer[3] = {kBackdrop, kBackdrop, kBackdrop};
-                int found = 0;
-                for (int p = 0; p < 4 && found < 3; ++p) {
-                    if (obj_on && (win[x] & 0x10) && (obj_line_[x] & kOpaque) && obj_prio_[x] == p) {
-                        color[found] = obj_line_[x] & 0x7FFF;
-                        layer[found++] = kObj;
-                    }
-                    for (int k = 0; k < count[p] && found < 3; ++k) {
-                        const int n = by_prio[p][k];
-                        if ((win[x] & (1 << n)) && (n == 0 || (bg_line_[n][x] & kOpaque))) {
-                            color[found] = n == 0 ? 0 : bg_line_[n][x] & 0x7FFF;
-                            layer[found++] = n;
-                        }
-                    }
-                }
+                const uint16_t color[3] = {static_cast<uint16_t>(e0[x] & 0x7FFF), static_cast<uint16_t>(e1[x] & 0x7FFF),
+                                           static_cast<uint16_t>(e2[x] & 0x7FFF)};
+                const int layer[3] = {static_cast<int>(e0[x] >> 16), static_cast<int>(e1[x] >> 16), static_cast<int>(e2[x] >> 16)};
                 const int pos = layer[0] == kBg0 ? 0 : layer[1] == kBg0 ? 1 : 2;
                 if (pos == 2) continue;  // two layers above it: never seen, `base` as drawn
                 // Without a 3D pixel here: the other two layers (the 3D frame is not on top of them).
                 const int al[2] = {layer[pos == 0 ? 1 : 0], layer[2]};
                 const uint16_t ac[2] = {color[pos == 0 ? 1 : 0], color[2]};
-                uint16_t b = ac[0];
-                {
-                    const bool st = bldcnt & (0x100 << al[1]);
-                    if (al[0] == kObj && (obj_flags_[x] & (kSemiTransparent | kBitmapObj)) && st) {
-                        if (obj_flags_[x] & kBitmapObj) {
-                            const int a = obj_alpha_[x] + 1;
-                            b = blend_alpha(ac[0], ac[1], a, 16 - a);
-                        } else {
-                            b = blend_alpha(ac[0], ac[1], eva, evb);
-                        }
-                    } else if ((win[x] & 0x20) && (bldcnt & (1 << al[0]))) {
-                        if (effect == 1 && st) b = blend_alpha(ac[0], ac[1], eva, evb);
-                        else if (effect == 2) b = brighten(b, evy);
-                        else if (effect == 3) b = darken(b, evy);
-                    }
-                }
-                m.base = lut_[b];
+                m.base = lut_[effects(x, ac[0], al[0], ac[1], al[1])];
                 if (pos == 0) {  // the 3D pixel on top
                     if (bldcnt & (0x100 << layer[1])) {
                         m.mode = kMix3DBlend;
@@ -564,35 +693,52 @@ private:
         const int slot = (n < 2 && (cnt & 0x2000)) ? n + 2 : n;
         const uint32_t y = (static_cast<uint32_t>(line) + vofs) & hmask;
         const uint32_t ty = y >> 3;
-        // One tile at a time: its map entry and its row of pixels (8 bytes or 4) read once.
-        for (int x = 0; x < kScreenWidth;) {
-            const uint32_t px = (static_cast<uint32_t>(x) + hofs) & wmask;
-            const uint32_t tx = px >> 3;
+        // The colors as line entries (0: transparent): 16 palettes of 16, or 256 colors.
+        const uint16_t* tab = c256 ? (ext ? nullptr : bg_table256()) : bg_table16();
+        // Whole tiles from the one at x 0 into `tmp`, then the 256 pixels from where x 0 is in that tile:
+        // for each tile its map entry and its row of pixels (4 bytes or 8) read once.
+        std::array<uint16_t, kScreenWidth + 8> tmp;
+        const uint32_t px0 = hofs & wmask, tiles = wmask >> 3;
+        uint32_t tx = px0 >> 3;
+        for (int t = 0; t < 33; ++t, tx = (tx + 1) & tiles) {
             uint32_t block = tx >> 5;
             if (ty >= 32) block += size == 3 ? 2 : 1;
             const uint16_t e = bg_.read16(screen_base + block * 0x800 + ((ty & 31) * 32 + (tx & 31)) * 2);
             const uint32_t fy = (e & 0x800) ? 7 - (y & 7) : (y & 7);
             const uint32_t tile = e & 0x3FF;
-            uint8_t row[8];
-            if (c256) {
-                const uint32_t base = char_base + tile * 64 + fy * 8;
-                for (int i = 0; i < 8; ++i) row[i] = bg_.read8(base + i);
-            } else {
+            uint16_t* d = &tmp[static_cast<size_t>(t) * 8];
+            if (!c256) {
                 const uint32_t base = char_base + tile * 32 + fy * 4;
-                for (int i = 0; i < 4; ++i) {
-                    const uint8_t b = bg_.read8(base + i);
-                    row[2 * i] = b & 0xF;
-                    row[2 * i + 1] = b >> 4;
+                uint32_t w;  // 8 pixels of 4 bits, the leftmost lowest
+                if (const uint8_t* p = bg_.span(base)) w = p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24);
+                else w = bg_.read8(base) | (bg_.read8(base + 1) << 8) | (bg_.read8(base + 2) << 16) | (static_cast<uint32_t>(bg_.read8(base + 3)) << 24);
+                const uint16_t* pt = tab + (e >> 12) * 16;
+                if (e & 0x400) {
+                    for (int i = 0; i < 8; ++i) d[i] = pt[(w >> (28 - 4 * i)) & 15];
+                } else {
+                    for (int i = 0; i < 8; ++i) d[i] = pt[(w >> (4 * i)) & 15];
                 }
+                continue;
             }
-            const uint32_t pal = c256 ? (e >> 12) * 256u : (e >> 12) * 16u;
-            for (uint32_t fx0 = px & 7; fx0 < 8 && x < kScreenWidth; ++fx0, ++x) {
-                const uint8_t idx = row[(e & 0x400) ? 7 - fx0 : fx0];
-                if (!idx) dst[x] = 0;
-                else if (!c256) dst[x] = bg_color(pal + idx) | kOpaque;
-                else dst[x] = (ext ? ext_bg_color(slot, pal + idx) : bg_color(idx)) | kOpaque;
+            const uint32_t base = char_base + tile * 64 + fy * 8;
+            uint8_t row[8];
+            if (const uint8_t* p = bg_.span(base)) std::copy(p, p + 8, row);
+            else for (int i = 0; i < 8; ++i) row[i] = bg_.read8(base + i);
+            if (e & 0x400) std::reverse(row, row + 8);
+            if (tab) {
+                for (int i = 0; i < 8; ++i) d[i] = tab[row[i]];
+                continue;
+            }
+            // An extended palette: 16 of 256 colors in the slot.
+            const uint8_t* pal = bg_ext_.span(slot * 0x2000u + (e >> 12) * 512u);
+            for (int i = 0; i < 8; ++i) {
+                const uint8_t idx = row[i];
+                d[i] = !idx ? 0
+                       : pal ? static_cast<uint16_t>((le16(pal + 2 * idx) & 0x7FFF) | kOpaque)
+                             : static_cast<uint16_t>(ext_bg_color(slot, (e >> 12) * 256u + idx) | kOpaque);
             }
         }
+        std::copy(tmp.begin() + (px0 & 7), tmp.begin() + (px0 & 7) + kScreenWidth, dst.begin());
     }
 
     void affine_bg(int n, uint32_t dispcnt, uint16_t cnt, BgKind kind) {
@@ -670,6 +816,7 @@ private:
         obj_line_.fill(0);
         obj_win_.fill(false);
         obj_flags_.fill(0);
+        obj_prios_ = 0;
         if (!(dispcnt & 0x9000)) return;  // neither OBJs nor the OBJ window
         static constexpr int kW[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
         static constexpr int kH[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
@@ -712,6 +859,7 @@ private:
                 if ((obj_line_[sx] & kOpaque) && obj_prio_[sx] <= prio) return;
                 obj_line_[sx] = color | kOpaque;
                 obj_prio_[sx] = prio;
+                obj_prios_ |= static_cast<uint8_t>(1u << prio);
                 obj_flags_[sx] = flags;
                 obj_alpha_[sx] = static_cast<uint8_t>(a2 >> 12);
             };
@@ -812,12 +960,16 @@ private:
     ViewReader bg_, obj_, bg_ext_, obj_ext_;
     std::array<std::array<uint16_t, kScreenWidth>, 4> bg_line_{};
     std::array<uint16_t, kScreenWidth> obj_line_{}, final_{};
+    std::array<std::array<uint32_t, kScreenWidth>, 3> stack_{};  // draw(): the top three layers per pixel
+    uint8_t obj_prios_ = 0;  // the priorities of this line's OBJ pixels (bits 0-3)
+    std::array<uint16_t, 256> table16_{}, table256_{};
+    uint8_t tables_ = 0;     // which of them are made for this line (bg_table16, bg_table256)
     std::array<uint8_t, kScreenWidth> obj_prio_{}, obj_flags_{}, obj_alpha_{};
     std::array<bool, kScreenWidth> obj_win_{};
     std::array<uint8_t, kScreenWidth> alpha_3d_{};
     bool capturing_ = false;
-    std::vector<uint32_t> lut_ = std::vector<uint32_t>(0x8000);
-    int lut_key_ = -1;
+    mutable std::array<std::vector<uint32_t>, 33> luts_;  // screen_lut: none, brighter 1-16, darker 1-16
+    const uint32_t* lut_ = nullptr;                      // this line's
     // High resolution (engine A): per pixel and line how the 3D frame enters the picture.
     bool record_ = false, record_always_ = false, mixed_ = false, side_drawn_ = false;
     int recorded_ = 0;
@@ -827,6 +979,7 @@ private:
 };
 
 Engine engines[2] = {Engine(0), Engine(1)};
+double compose_ms = 0;  // spent in compose at the VBlanks, in all
 
 }  // namespace
 
@@ -857,7 +1010,9 @@ void gpu2d_vblank() {
     if (engines[0].recorded() && gpu3d_hires_active()) {
         int scale = 0, width = 256;
         if (const uint32_t* frame3d = gpu3d_hires_frame(scale, width)) {
+            const auto t0 = std::chrono::steady_clock::now();
             engines[0].compose(frame3d, scale, width, hires_screen.pixels);
+            compose_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             hires_screen.scale = scale;
             hires_screen.width = width;
             hires_screen.top = a_on_top;
@@ -865,6 +1020,8 @@ void gpu2d_vblank() {
         }
     }
 }
+
+double gpu2d_hires_compose_ms() { return compose_ms; }
 
 void gpu2d_compose_hires(const uint32_t* frame3d, int scale, int width, std::vector<uint32_t>& out) {
     engines[0].compose(frame3d, scale, width, out);

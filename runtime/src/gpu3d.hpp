@@ -146,6 +146,9 @@ void gpu3d_set_hires_renderer(HiresRenderer renderer);
 // Runs `task` on the thread that draws the large frames (where the graphics card's context is current)
 // once it is not drawing, and waits for it.
 void gpu3d_on_hires_thread(void (*task)());
+// Waits until the thread of the large frames has finished the frame it draws (at the end of a run: its
+// buffers and worker threads are freed as the program ends).
+void gpu3d_hires_idle();
 
 struct HiresStats {
     int width = 256;  // of the last frame at 1x: 256 or kWideWidth

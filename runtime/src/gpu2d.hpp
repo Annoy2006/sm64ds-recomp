@@ -54,6 +54,10 @@ void gpu2d_vblank();
 // A BG2/BG3 reference point register of `engine` (0 = A, 1 = B) was written: reload the internal one.
 void gpu2d_affine_written(int engine, int bg);
 
+// Time spent at the VBlanks mixing engine A's picture with the large 3D frame (in ms, in all): part of
+// what a higher resolution costs the game, besides drawing the frame.
+double gpu2d_hires_compose_ms();
+
 // An engine's output (before the screen swap), for tests.
 const ScreenBuffer& gpu2d_engine_output(int engine);
 // For tests: keep what high resolution needs also at scale 1, and compose engine A's last frame with a

@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "analog.hpp"
+#include "auto_scale.hpp"
 #include "camera_stick.hpp"
 #include "arm7.hpp"
 #include "fixtures.hpp"
@@ -999,3 +1000,72 @@ TEST(window_gamepad) {
 }
 
 #endif
+
+// Auto on a slow device: lowered while the scale holds the game up, tried higher after a calm while,
+// with longer waits when a try fails soon; slow seconds the scale did not cause change nothing.
+TEST(auto_scale_follows_the_device) {
+    ds::AutoScale a;
+    ds::AutoScaleSample s;
+    s.wanted = 5;
+    s.scale = 5;
+    s.fps = 60;
+    s.draw_ms = 9;
+    s.compose_ms = 2;
+    s.fps = 20;
+    s.wait_ms = 30;
+    for (int i = 0; i < 3; ++i) CHECK_EQ(a.step(s), 0);  // the first seconds count for nothing
+    s.fps = 60;
+    s.wait_ms = 0;
+    for (int i = 0; i < 30; ++i) CHECK_EQ(a.step(s), 0);  // at full speed: stays
+    CHECK_EQ(a.limit, 8);
+    // Slow, but not from the scale (the game's code): stays.
+    s.fps = 40;
+    s.wait_ms = 0.5;
+    s.compose_ms = 1;
+    CHECK_EQ(a.step(s), 0);
+    // Slow and waiting for the large frames: one step down each second it lasts.
+    s.wait_ms = 6;
+    CHECK_EQ(a.step(s), -1);
+    CHECK_EQ(a.limit, 4);
+    s.scale = 4;
+    CHECK_EQ(a.step(s), -1);
+    CHECK_EQ(a.limit, 3);
+    // At full speed again: after 10 calm seconds one step up, if the next scale is expected to fit.
+    s.scale = 3;
+    s.fps = 60;
+    s.wait_ms = 0;
+    s.draw_ms = 5;  // 5 * 16/9 = 8.9 ms at 4x
+    s.compose_ms = 1;
+    for (int i = 0; i < 9; ++i) CHECK_EQ(a.step(s), 0);
+    CHECK_EQ(a.step(s), 1);
+    CHECK_EQ(a.limit, 4);
+    // Slow again soon after: down, and the next try waits three times as long.
+    s.scale = 4;
+    s.fps = 45;
+    s.wait_ms = 5;
+    CHECK_EQ(a.step(s), -1);
+    CHECK_EQ(a.limit, 3);
+    CHECK_EQ(a.wait, 30);
+    s.scale = 3;
+    s.fps = 60;
+    s.wait_ms = 0;
+    for (int i = 0; i < 29; ++i) CHECK_EQ(a.step(s), 0);
+    CHECK_EQ(a.step(s), 1);
+    // A next scale not expected to fit is not tried.
+    s.scale = 4;
+    s.draw_ms = 8;  // 8 * 25/16 = 12.5 ms at 5x
+    for (int i = 0; i < 400; ++i) CHECK_EQ(a.step(s), 0);
+    CHECK_EQ(a.limit, 4);
+    // Nothing above what the window asks for; at 1x nothing lower.
+    s.draw_ms = 1;
+    s.compose_ms = 0.2;
+    s.wanted = 4;
+    for (int i = 0; i < 400; ++i) CHECK_EQ(a.step(s), 0);
+    a.reset();
+    a.seconds = ds::AutoScale::kWarmUp;
+    s.scale = 1;
+    s.fps = 30;
+    s.wait_ms = 10;
+    CHECK_EQ(a.step(s), 0);
+    CHECK_EQ(a.limit, 8);
+}

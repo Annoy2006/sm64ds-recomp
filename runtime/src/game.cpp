@@ -536,6 +536,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     }
     gpu3d_set_hires_scale(1);
     gpu3d_set_wide(false);
+    gpu3d_hires_idle();
     run = nullptr;
     return result;
 }

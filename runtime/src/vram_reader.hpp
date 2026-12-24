@@ -42,6 +42,13 @@ struct ViewReader {
         p += off & ((1u << shift) - 1);
         return static_cast<uint16_t>(p[0] | (p[1] << 8));
     }
+    // The bytes at `off` through a pointer, when its slot is backed by one bank (else nullptr: read8). For
+    // runs that do not cross a slot (8 KiB at least): a tile row, a palette.
+    const uint8_t* span(uint32_t off) const {
+        off = wrap(off);
+        const uint8_t* p = slots[off >> shift];
+        return p ? p + (off & ((1u << shift) - 1)) : nullptr;
+    }
     uint32_t read32(uint32_t off) const {
         return read16(off & ~3u) | (static_cast<uint32_t>(read16((off & ~3u) + 2)) << 16);
     }
