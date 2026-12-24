@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "analog.hpp"
+#include "camera_stick.hpp"
 #include "arm7.hpp"
 #include "fixtures.hpp"
 #include "frontend.hpp"
@@ -733,6 +734,17 @@ TEST(window_gamepad) {
     pad.stick(0, 0);
     CHECK(update());
 
+    // The right stick goes to the camera hooks: its x, right positive; the one pushed further counts.
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, -20000);
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, 30000);  // up and down: nothing (yet)
+    CHECK(update());
+    CHECK(std::fabs(ds::camera_stick() + 20000.0f / 32767) < 1e-4f);
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // no buttons from it
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, 0);
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTY, 0);
+    CHECK(update());
+    CHECK(ds::camera_stick() == 0);
+
     // The left stick's button opens the panel; the D-pad there chooses, the game gets nothing.
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     CHECK(ds::frontend_view(v));
@@ -764,6 +776,16 @@ TEST(window_gamepad) {
     CHECK(!ds::analog_enabled());
     CHECK(!v.stick_run);
     CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
+    // Down once more: the camera; right: the other way round. The right stick does not turn it meanwhile.
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, 30000);
+    pad.press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad.press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 8);
+    CHECK(v.camera_invert);
+    CHECK(ds::camera_invert());
+    CHECK(ds::camera_stick() == 0);  // the panel has the gamepad
+    pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, 0);
     // B (right, either way) closes; the settings are saved.
     pad.press(SDL_GAMEPAD_BUTTON_EAST);
     CHECK(ds::frontend_view(v));
@@ -777,6 +799,7 @@ TEST(window_gamepad) {
         CHECK(text.find("\npad=xbox\n") != std::string::npos);
         CHECK(text.find("\nstick_run=0\n") != std::string::npos);
         CHECK(text.find("\nanalog=0\n") != std::string::npos);
+        CHECK(text.find("\ncamera_invert=1\n") != std::string::npos);
         CHECK(text.find("# (nach Beschriftung") != std::string::npos);
     }
 
@@ -805,12 +828,12 @@ TEST(window_gamepad) {
     pad.stick(0, 0);
     CHECK(update());
 
-    // Fullscreen from the panel, with the gamepad: it opens on the row chosen last (running), three up is
+    // Fullscreen from the panel, with the gamepad: it opens on the row chosen last (the camera), four up is
     // fullscreen; left is "an".
     pad.press(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     CHECK(ds::frontend_view(v));
-    CHECK_EQ(v.row, 7);
-    for (int i = 0; i < 3; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK_EQ(v.row, 8);
+    for (int i = 0; i < 4; ++i) pad.press(SDL_GAMEPAD_BUTTON_DPAD_UP);
     pad.press(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     CHECK(ds::frontend_view(v));
     CHECK_EQ(v.row, 4);
@@ -833,7 +856,7 @@ TEST(window_gamepad) {
         CHECK(ss.str().find("\nfullscreen=1\n") != std::string::npos);
     }
     std::filesystem::remove(file);
-    ds::apply_input({});
+    ds::apply_input({});    ds::set_camera_invert(false);
 }
 
 #endif

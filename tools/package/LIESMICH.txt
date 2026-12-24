@@ -32,7 +32,22 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.15: Der linke Stick steuert Mario stufenlos, in jede Richtung und mit jeder Stärke.
+Neu in 0.16: Der rechte Stick dreht die Kamera.
+  - Nach rechts gedrückt schaut Mario nach rechts, nach links nach links. Je weiter du ihn drückst,
+    desto schneller dreht sie sich; ganz gedrückt so schnell wie mit den Kamera-Knöpfen des Spiels.
+  - Dafür drückt der Stick die beiden Kamera-Knöpfe, die das Spiel unten auf dem Touchscreen hat;
+    auf der kleinen Karte siehst du sie gedrückt. Das Spiel dreht die Kamera also selbst, mit
+    seinen Wänden und Sperren; in Zwischensequenzen tut der Stick nichts. Das Programm macht die
+    Drehung nur langsamer, wenn der Stick nicht ganz gedrückt ist.
+  - Wo das Spiel die Kamera nur in acht festen Richtungen erlaubt, springt sie wie mit den Knöpfen
+    um 45 Grad, gehalten nach einer kurzen Pause weiter.
+  - Dreht sie dir falsch herum: in F10 unter "Kamera" auf "umgekehrt" stellen. In
+    game_settings.txt: camera_invert=0 oder 1.
+  - Hoch und runter am rechten Stick tun noch nichts.
+  - Wie beim linken Stick prüft das Programm die Adressen in deinem ROM; das Protokoll sagt es
+    ("camera: ...").
+
+In 0.15: Der linke Stick steuert Mario stufenlos, in jede Richtung und mit jeder Stärke.
   - Leicht gedrückt geht Mario langsam, etwas mehr schneller, ganz gedrückt rennt er; Y ist dafür
     nicht mehr nötig. Die Richtung ist genau die des Sticks, nicht mehr eine von acht.
   - Dafür nutzt das Programm den Touch-Stick, den das Spiel selbst hat (Mario mit dem Stift auf dem
@@ -143,7 +158,8 @@ Tastatur (nach Lage der Tasten):
   Tab                 großes und kleines Bild tauschen (bis zur nächsten Szene)
   F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung, 16:9 oder 4:3,
                       Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Stick (stufenlos oder
-                      8 Richtungen), Rennen mit dem Stick.
+                      8 Richtungen), Rennen mit dem Stick, Kamera (normal oder
+                      umgekehrt).
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
   F11                 Vollbild an/aus (Esc: Vollbild aus)
@@ -156,7 +172,7 @@ Gamepad (XInput wie Xbox-Pads und der ROG Ally, PlayStation, Switch und andere, 
   Schultertasten und Trigger = L/R, Start/Menü = Start, Back/Ansicht = Select, Steuerkreuz =
   Steuerkreuz. Linker Stick: in den Leveln stufenlos (leicht = gehen, ganz = rennen), in Menüs wie
   das Steuerkreuz; in F10 unter "Stick" auf 8 Richtungen umstellbar (dann ganz gedrückt: rennen,
-  drückt Y dazu).
+  drückt Y dazu). Rechter Stick: Kamera drehen, je weiter, desto schneller (F10: "Kamera").
   Linken Stick drücken = Einstellungen (Steuerkreuz wählt, A oder B schließt), rechten Stick
   drücken = Bilder tauschen.
 Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu

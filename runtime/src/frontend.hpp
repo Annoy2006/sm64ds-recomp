@@ -34,11 +34,12 @@ struct InputState {
     // The gamepad's left stick (-1..1, y down) and the D-pad directions only it holds (kRight..kDown).
     float stick_x = 0, stick_y = 0;
     std::array<bool, 4> stick_dpad{};  // Right, Left, Up, Down
+    float camera_x = 0;  // the right stick's x (-1..1, right positive): turns the camera (camera_stick.hpp)
 };
 
 // Into the DS: KEYINPUT (active low), the ARM7's X/Y buttons and touch screen. Opposite directions held
 // together (the D-pad cannot do that) count as neither; touch positions are clamped to the screen. The
-// stick goes to the analog hooks (analog.hpp).
+// stick goes to the analog hooks (analog.hpp), the right stick to the camera's (camera_stick.hpp).
 void apply_input(const InputState& s);
 
 enum class Layout : uint8_t { Single, Dual };
@@ -63,8 +64,10 @@ struct FrontendOptions {
     // The left stick tilted (almost) all the way also holds Y, the DS's run button; not in the scenes where
     // the touchscreen is big (menus, minigames), and not where the stick is the analog input.
     bool stick_run = true;
+    // The right stick pushed right turns the view right; true: left.
+    bool camera_invert = false;
     // Settings changed in the window are saved there (resolution=, layout=, aspect=, map_size=, fullscreen=,
-    // pad=, analog=, stick_run=); empty: not saved.
+    // pad=, analog=, stick_run=, camera_invert=); empty: not saved.
     std::filesystem::path settings_file;
 };
 inline constexpr int kMapSizeMin = 15, kMapSizeMax = 50, kMapSizeStep = 5;
@@ -102,7 +105,7 @@ std::vector<uint32_t> frontend_capture(int& width, int& height);
 // panel is open, and the resolution set (0 Auto, 1-8); false without a window or with the panel closed.
 bool frontend_slider(float& x0, float& x1, float& y, int& resolution);
 // For tests: where the window shows what (pixels of the window).
-inline constexpr int kPanelRows = 8;
+inline constexpr int kPanelRows = 9;
 struct FrontendView {
     float big[4]{}, small[4]{};  // x, y, width, height: the big picture and the small one (Dual: upper, lower screen)
     float touch[4]{};            // the touchscreen's picture (4:3)
@@ -113,6 +116,7 @@ struct FrontendView {
     PadLayout pad = PadLayout::Ds;
     bool analog = false;
     bool stick_run = false;
+    bool camera_invert = false;
     bool fullscreen = false;     // asked for (F11, the panel or the setting)
     bool panel = false;          // the settings panel is open
     int row = 0;                 // the panel's chosen row

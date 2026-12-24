@@ -18,6 +18,7 @@
 #include <string>
 
 #include "analog.hpp"
+#include "camera_stick.hpp"
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
 #include "scene.hpp"
@@ -34,6 +35,7 @@ struct Pad {
     SDL_Gamepad* handle = nullptr;
     std::array<bool, kButtonCount> held{};
     int16_t axis_x = 0, axis_y = 0, trigger_l = 0, trigger_r = 0;
+    int16_t axis_rx = 0;  // the right stick: the camera
     int nav = -1;  // the left stick's direction for the panel (kNavUp..kNavRight), -1 in the middle
 };
 enum Nav { kNavUp, kNavDown, kNavLeft, kNavRight };
@@ -54,8 +56,8 @@ Rect middle43(const Rect& r) {
 }
 
 // The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size, fullscreen, the
-// gamepad's buttons, running with the stick.
-enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowAnalog, kRowRun, kRows };
+// gamepad's buttons, the left stick, running with it, the right stick's way for the camera.
+enum Row { kRowResolution, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowAnalog, kRowRun, kRowCamera, kRows };
 static_assert(kRows == kPanelRows);
 constexpr int kResolutionStops = kMaxRenderScale + 1;  // Auto, then 1x to 8x
 constexpr int kMapStops = (kMapSizeMax - kMapSizeMin) / kMapSizeStep + 1;
@@ -83,6 +85,7 @@ struct Window {
     PadLayout pad_layout = PadLayout::Ds;
     bool analog = true;
     bool stick_run = true;
+    bool camera_invert = false;
     bool fullscreen = false;  // asked for: F11, Escape, the panel
     Rect big, small, touch;
     float unit = 1;               // window pixels per DS pixel of the big picture (Dual: of both screens)
@@ -259,6 +262,10 @@ void save_changed() {
             value = win->stick_run ? "1" : "0";
             comment = "Bei analog=0: 1 = linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und\n"
                       "# Minispielen); 0 = rennen nur mit Y; im Spiel mit F10.";
+        } else if (key == "camera_invert") {
+            value = win->camera_invert ? "1" : "0";
+            comment = "Rechter Stick dreht die Kamera: 0 = nach rechts gedrückt schaut Mario nach rechts, 1 = umgekehrt;\n"
+                      "# im Spiel mit F10.";
         } else {
             continue;
         }
@@ -329,6 +336,14 @@ void set_analog(bool on) {
     log(std::string("window: the left stick ") + (on ? "stepless (analog)" : "in eight directions"));
 }
 
+void set_cam_invert(bool on) {
+    set_camera_invert(on);
+    if (on == win->camera_invert) return;
+    win->camera_invert = on;
+    mark_changed("camera_invert");
+    log(std::string("window: the right stick turns the camera ") + (on ? "inverted" : "the way it is pushed"));
+}
+
 void set_stick_run(bool on) {
     if (on == win->stick_run) return;
     win->stick_run = on;
@@ -346,6 +361,7 @@ int row_value(int row) {
         case kRowPad: return win->pad_layout == PadLayout::Ds ? 0 : 1;
         case kRowAnalog: return win->analog ? 0 : 1;
         case kRowRun: return win->stick_run ? 0 : 1;
+        case kRowCamera: return win->camera_invert ? 1 : 0;
         default: return 0;
     }
 }
@@ -363,6 +379,7 @@ void set_row_value(int row, int v) {
         case kRowPad: set_pad(v == 0 ? PadLayout::Ds : PadLayout::Xbox); break;
         case kRowAnalog: set_analog(v == 0); break;
         case kRowRun: set_stick_run(v == 0); break;
+        case kRowCamera: set_cam_invert(v == 1); break;
         default: break;
     }
 }
@@ -432,8 +449,9 @@ std::string scale_text(int s) {
 constexpr int kPanelChars = 46;  // the longest line
 const char* const kChoiceText[kRows][2] = {{"", ""},           {"Ein Bild + Karte", "Zwei Bilder"}, {"16:9 Breitbild", "4:3"},
                                            {"", ""},           {"an", "aus"},                       {"wie DS (Lage)", "Xbox (A = A)"},
-                                           {"stufenlos", "8 Richtungen"},                           {"Stick ganz", "nur mit Y"}};
-const char* const kRowLabel[kRows] = {"", "Anordnung:", "Bildformat:", "", "Vollbild:", "Gamepad:", "Stick:", "Rennen:"};
+                                           {"stufenlos", "8 Richtungen"},                           {"Stick ganz", "nur mit Y"},
+                                           {"normal", "umgekehrt"}};
+const char* const kRowLabel[kRows] = {"", "Anordnung:", "Bildformat:", "", "Vollbild:", "Gamepad:", "Stick:", "Rennen:", "Kamera:"};
 
 // Where the panel and its rows go: centered over (sx, sy, sw, sh), its text as large as fits.
 void panel_layout(float sx, float sy, float sw, float sh) {
@@ -443,7 +461,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     win->line = line;
     win->pad = pad;
     win->panel_w = kPanelChars * ch + 2 * pad;
-    win->panel_h = 19.8f * line + 2 * pad;
+    win->panel_h = 21.0f * line + 2 * pad;
     win->panel_x = sx + (sw - win->panel_w) / 2;
     win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
     const float x = win->panel_x, w = win->panel_w;
@@ -475,6 +493,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     choice_row(kRowPad);
     choice_row(kRowAnalog);
     choice_row(kRowRun);
+    choice_row(kRowCamera);
 }
 
 void draw_slider(int row, const std::string* names, int stops, bool active) {
@@ -536,7 +555,7 @@ void draw_panel() {
          row_active(kRowMap) ? SDL_Color{235, 235, 235, 255} : off);
     draw_slider(kRowMap, map_names, kMapStops, row_active(kRowMap));
 
-    float ty = win->rows[kRowRun].y + win->rows[kRowRun].h + line * 0.4f;
+    float ty = win->rows[kRowCamera].y + win->rows[kRowCamera].h + line * 0.4f;
     text(x + pad, ty, "Tastatur: Pfeile waehlen und aendern, F10 zu", size, dim);
     ty += line;
     text(x + pad, ty, "Gamepad: Steuerkreuz, A oder B schliesst", size, dim);
@@ -788,6 +807,7 @@ void handle(SDL_Event& e) {
             switch (e.gaxis.axis) {
                 case SDL_GAMEPAD_AXIS_LEFTX: p.axis_x = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_LEFTY: p.axis_y = e.gaxis.value; break;
+                case SDL_GAMEPAD_AXIS_RIGHTX: p.axis_rx = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: p.trigger_l = e.gaxis.value; break;
                 case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: p.trigger_r = e.gaxis.value; break;
                 default: break;
@@ -847,6 +867,8 @@ InputState gather() {
         if (win->panel) break;  // the panel has the gamepad
         for (int b = 0; b < kButtonCount; ++b) s.held[b] = s.held[b] || p.held[b];
         stick_to_dpad(p, s, others);
+        const float rx = static_cast<float>(std::clamp(p.axis_rx / 32767.0, -1.0, 1.0));
+        if (std::fabs(rx) > std::fabs(s.camera_x)) s.camera_x = rx;  // the right stick pushed furthest
         if (p.trigger_l >= kTrigger) s.held[kButtonL] = true;
         if (p.trigger_r >= kTrigger) s.held[kButtonR] = true;
     }
@@ -953,6 +975,8 @@ bool frontend_open(const FrontendOptions& options) {
     win->analog = options.analog;
     set_analog_enabled(options.analog);
     win->stick_run = options.stick_run;
+    win->camera_invert = options.camera_invert;
+    set_camera_invert(options.camera_invert);
     win->fps_start = std::chrono::steady_clock::now();
     win->resolution = std::clamp(options.resolution, 0, kMaxRenderScale);
     win->layout = options.layout;
@@ -968,7 +992,7 @@ bool frontend_open(const FrontendOptions& options) {
         (name ? name : "?") + ", layout " + (single ? "single" : "dual") + (single ? (win->widescreen ? " 16:9" : " 4:3") : "") +
         (single ? ", small picture " + map_text(win->map_size) + " of the height" : "") + ", gamepad " +
         (win->pad_layout == PadLayout::Xbox ? "xbox" : "ds") + (win->analog ? ", stick analog" : ", stick 8 directions") +
-        (!win->analog && win->stick_run ? ", stick runs" : ""));
+        (!win->analog && win->stick_run ? ", stick runs" : "") + (win->camera_invert ? ", camera inverted" : ""));
     if (options.volume > 0) open_audio(options.volume);
     show_frame();
     return true;
@@ -1080,6 +1104,7 @@ bool frontend_view(FrontendView& v) {
     v.pad = win->pad_layout;
     v.analog = win->analog;
     v.stick_run = win->stick_run;
+    v.camera_invert = win->camera_invert;
     v.fullscreen = win->fullscreen;
     v.panel = win->panel;
     v.row = win->row;

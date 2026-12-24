@@ -1,5 +1,7 @@
 #include "analog.hpp"
 
+#include "camera_stick.hpp"
+
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -32,7 +34,8 @@ bool check(recomp::Cpu& cpu) {
                   recomp::read32(cpu, kCheckInputPool + 0xc) == kPadWords &&
                   recomp::read32(cpu, kCheckInputPool + 0x10) == kTouchInfo;
     if (stats.valid) {
-        log("analog: CheckInput uses the expected input records; the left stick steers stepless");
+        log(enabled ? "analog: CheckInput uses the expected input records; the left stick steers stepless, the right turns the camera"
+                    : "analog: CheckInput uses the expected input records; the right stick turns the camera");
     } else {
         char buf[96];
         std::snprintf(buf, sizeof buf, "analog: CheckInput's literal pool is not as expected (%08x); the stick stays the D-pad",
@@ -90,7 +93,9 @@ using namespace ds;
 
 void hle_input_before(recomp::Cpu& cpu) {
     injecting = false;
-    if (!enabled || !check(cpu)) return;
+    if (!check(cpu)) return;
+    camera_input_before(cpu);  // the right stick (camera_stick.hpp), whatever the left does
+    if (!enabled) return;
     ++stats.calls;
     stats.last_call_frame = display.frames;
     float x, y;
@@ -117,6 +122,7 @@ void hle_input_before(recomp::Cpu& cpu) {
 }
 
 void hle_input_after(recomp::Cpu& cpu) {
+    if (stats.valid) camera_input_after(cpu);
     if (!injecting) {
         // CheckInput ran without the stick: whatever the record says now is the game's own.
         if (stats.valid) hide_from_map = false;

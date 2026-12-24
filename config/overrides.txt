@@ -20,3 +20,8 @@ main:_ZN5Stage10CheckInputEv = hook hle_input_before
 main:_ZN5Stage10CheckInputEv = after hle_input_after
 ov002:_ZN7Minimap8BehaviorEv = hook hle_map_before
 ov002:_ZN7Minimap8BehaviorEv = after hle_map_after
+# The right stick turns the camera (runtime/src/camera_stick.hpp): it holds the camera's turn bits in the
+# CheckInput hooks above; around dCamera_c::UpdateDefaultCamera (0x02009e70) the turn is slowed to how far
+# it is pushed.
+main:func_02009e70 = hook hle_camera_before
+main:func_02009e70 = after hle_camera_after

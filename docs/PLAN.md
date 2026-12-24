@@ -108,7 +108,9 @@
       Fensters ohne Tastatur (L3, R3, Feld mit dem Gamepad) (0.14).
 - [x] Echter Analogstick (jede Richtung, stufenlos) über Hooks an der Eingabe des Spiels
       (`Stage::CheckInput`) und der Karte; Recompiler: Hooks nach dem Spielcode (`= after`) (0.15).
-- [ ] Kamera mit dem rechten Stick.
+- [x] Kamera mit dem rechten Stick, stufenlos schnell, über die Dreh-Bits des Spiels und einen Hook um
+      `dCamera_c::UpdateDefaultCamera` (0.16).
+- [ ] Rechter Stick hoch und runter (z. B. Ansicht von nah und fern).
 - [x] Hooks: Spielfunktionen ersetzen (`= name`) oder am Anfang beobachten (`= hook name`) (0.13), nach
       dem Spielcode (`= after name`) (0.15).
 - [ ] Hooks mit eigenem Code nach der Spielfunktion; bequeme Mod-Schnittstelle.

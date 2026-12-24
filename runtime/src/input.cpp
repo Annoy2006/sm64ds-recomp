@@ -2,6 +2,7 @@
 
 #include "analog.hpp"
 #include "arm7.hpp"
+#include "camera_stick.hpp"
 #include "frontend.hpp"
 #include "gpu2d.hpp"
 #include "hw.hpp"
@@ -28,6 +29,7 @@ void apply_input(const InputState& s) {
     for (int i = 0; i < 4; ++i)
         if (s.stick_dpad[i] && held[kRight + i]) st.dpad_keys |= static_cast<uint16_t>(1u << (kRight + i));
     set_stick(st);
+    set_camera_stick(s.camera_x);
 }
 
 }  // namespace ds

@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 
 #include "analog.hpp"
+#include "camera_stick.hpp"
 #include "arm7.hpp"
 #include "card.hpp"
 #include "gpu2d.hpp"
@@ -23,6 +24,7 @@ void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
     gpu3d_reset();
     scene_reset();
     analog_reset();
+    camera_reset();
     cp15_reset();
     threads_reset();
     cpu = {};

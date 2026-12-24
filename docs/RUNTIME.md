@@ -293,11 +293,13 @@ Maus. Zwei Anordnungen:
 Jedes Bild kommt aus der Textur der beiden DS-Bilder oder, für den Bildschirm der Engine A, aus dem großen
 Bild (ganz, wenn es breit ist und das Ziel breiter als 4:3; sonst dessen 4:3-Mitte): weich verkleinert, wenn
 es größer ist als im Fenster, sonst mit scharfen Pixeln. F10 öffnet das Einstellungsfeld (Text mit SDLs
-eingebauter 8x8-Schrift, darum ohne Umlaute) mit sieben Zeilen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung,
-Bildformat, Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, Rennen mit dem Stick; Pfeile hoch/runter wählen, links/rechts oder die Maus ändern, dazu
+eingebauter 8x8-Schrift, darum ohne Umlaute) mit neun Zeilen: 3D-Auflösung (Auto, 1x bis 8x), Anordnung,
+Bildformat, Größe des kleinen Bildes, Vollbild, Gamepad-Tasten, linker Stick (stufenlos oder 8 Richtungen),
+Rennen mit dem Stick, Kamera (normal oder umgekehrt); Pfeile hoch/runter wählen, links/rechts oder die Maus
+ändern, dazu
 die Zeichenzeit je Bild und die Threads. Solange es offen ist, gehen die Pfeiltasten nicht ans Spiel. Auto
 ist die Stufe, die der Höhe des großen Bildes am nächsten liegt. Beim Schließen schreibt es die geänderten
-Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `analog=`, `stick_run=`) in
+Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `analog=`, `stick_run=`, `camera_invert=`) in
 `game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben).
 
 **Szenen** (`scene.cpp`, 0.13): Der Recompiler kennt eine zweite Art Eintrag in `config/overrides.txt`,
@@ -357,13 +359,38 @@ Literal-Pool von `CheckInput` die drei Adressen enthält; sonst bleibt der Stick
 „analog: …“). Totzone 12 %, volle Stärke ab 90 % des Wegs. In Menüs läuft `CheckInput` nicht, dort wirkt
 der Stick als Steuerkreuz.
 
+### Kamera mit dem rechten Stick
+
+Die Kamera dreht sich über zwei Bits im Eingabesatz: 0x100 und 0x200, die die Kamera-Knöpfe unten auf dem
+Touchscreen setzen (`dScStage_c::CheckCameraInput`). Laut dem Decomp von tangosdev lesen sie nur die Kamera
+(`dCamera_c::UpdateDefaultCamera`, `Mode8DirectionsCamera`) und die Bilder dieser Knöpfe
+(`dMeter_c::RenderCameraButtons`), nicht Mario. In der üblichen Kamera dreht ein gehaltenes Bit sie um
+0x400 je Bild (0x10000 eine Umdrehung); 0x100 vergrößert ihren Winkel, die Kamera geht nach rechts um Mario,
+der Blick also nach links. `runtime/src/camera_stick.cpp`:
+
+- in den Hooks um `CheckInput` (die des Analogsticks, auch mit `analog=0`): außerhalb der Totzone (20 %)
+  hält der Stick das Bit seiner Richtung in Satz 0, beim Anfang auch als gedrückt. Hat `CheckInput` den Weg
+  für Zwischensequenzen genommen, der alle vier Sätze löscht, nicht: Vor `CheckInput` setzen die Hooks eine
+  Marke in die Stärke von Satz 3 (außerhalb des Spiels zu viert keines Spielers), danach zeigt sie es;
+- um `UpdateDefaultCamera` (0x02009e70, `func_02009e70` in der Decomp-Konfiguration): war die Drehung
+  dieses Bildes die des Sticks (das Dreh-Flag seiner Richtung in `mFlags` +0x154 gesetzt, vorher nicht,
+  nicht beide wie beim Schwenk hinter Mario, nicht die Kamera mit acht Richtungen, `mAreaMode` +0x140 =
+  0x0208733c), dreht der Hook `pos` (+0x8c) um `lookAt` (+0x80) um den Teil des Schritts zurück, den der
+  Stick nicht gedrückt ist, und `mAngleY` (+0x17c) mit. Die Wände hat das Spiel für den ganzen Schritt
+  geprüft; die Kamera bleibt zwischen dem alten und dem neuen Ort. Vor dem ersten Einsatz prüft er, ob im
+  Literal-Pool der Funktion 0x0208733c, 0x0208747c und 0x0209f498 stehen; sonst dreht der Stick mit der
+  einen Geschwindigkeit des Spiels (Protokoll: „camera: …“).
+
+`camera_invert=1` kehrt die Richtung um (Zeile „Kamera“ in F10). Hoch und runter am rechten Stick sind
+noch frei.
+
 Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10=touch:128:136,630+5=A"`
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
 Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
 und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
-`touch_scenes`, `pad`, `analog` und `stick_run`), öffnet das Fenster und schreibt sein
+`touch_scenes`, `pad`, `analog`, `stick_run` und `camera_invert`), öffnet das Fenster und schreibt sein
 Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut

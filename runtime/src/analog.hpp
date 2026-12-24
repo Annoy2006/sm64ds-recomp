@@ -16,6 +16,7 @@
 //   in whole pixels of a 36-pixel circle);
 // - around the map's Behavior (Minimap::Behavior, ov002): the map sees no touch, so it draws no touch
 //   circle on the lower screen.
+// The same hooks let the right stick turn the camera (camera_stick.hpp), with analog= on or off.
 // A real touch (mouse, touchscreen) goes first: then the stick does nothing here. Before the first use the
 // hooks check that CheckInput's literal pool holds the three addresses (the EU ROM the decomp config
 // fits); otherwise the stick stays the D-pad the window makes of it.

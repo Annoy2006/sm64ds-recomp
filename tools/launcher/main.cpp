@@ -33,7 +33,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.15";
+constexpr const char* kVersion = "0.16";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -297,7 +297,7 @@ void recompile(Report& report, const fs::path& config, const fs::path& rom_confi
         r.line("Von der Runtime ersetzte Funktionen: " + std::to_string(replaced_found) + " von " + std::to_string(replaced));
         if (hooks)
             r.line("Von der Runtime beobachtete:       " + std::to_string(hooks_found) + " von " + std::to_string(hooks) +
-                   " (Szenenwechsel für die Bildaufteilung, Analogstick)");
+                   " (Szenenwechsel für die Bildaufteilung, Analogstick, Kamera)");
         for (const std::string& m : missing) r.line("  nicht gefunden: " + m);
     }
     const std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
@@ -598,7 +598,8 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     // What the player chose stays (in the file or with F10 in the window); the paths are written anew.
     std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
                                                {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""},
-                                               {"pad", "ds"},        {"analog", "1"},     {"stick_run", "1"}};
+                                               {"pad", "ds"},        {"analog", "1"},     {"stick_run", "1"},
+                                               {"camera_invert", "0"}};
     {
         std::istringstream in(read_text(file));
         for (std::string l; std::getline(in, l);) {
@@ -642,7 +643,10 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "analog=" << kept["analog"] << "\n"
       << "# Bei analog=0: 1 = linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und\n"
       << "# Minispielen); 0 = rennen nur mit Y; im Spiel mit F10.\n"
-      << "stick_run=" << kept["stick_run"] << "\n";
+      << "stick_run=" << kept["stick_run"] << "\n"
+      << "# Rechter Stick dreht die Kamera: 0 = nach rechts gedrückt schaut Mario nach rechts, 1 = umgekehrt;\n"
+      << "# im Spiel mit F10.\n"
+      << "camera_invert=" << kept["camera_invert"] << "\n";
     if (!f) throw Failure("Konnte " + rc::path_text(file) + " nicht schreiben.");
 #ifdef _WIN32
     if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
@@ -796,7 +800,8 @@ int main(int argc, char** argv) {
                 report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto,");
                 report.line("        Anordnung (ein Bild + Karte oder zwei Bilder übereinander), Bildformat 16:9 oder 4:3, Größe");
                 report.line("        des kleinen Bildes, Vollbild, Gamepad-Tasten, Stick (stufenlos oder 8 Richtungen), Rennen");
-                report.line("        mit dem Stick. Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
+                report.line("        mit dem Stick, Kamera (normal oder umgekehrt). Pfeile hoch/runter wählen die Zeile,");
+                report.line("        links/rechts ändern; bleibt gespeichert.");
                 report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                 report.line("        Fehlersuche, wenn das Spiel hängt.");
                 report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter");
@@ -804,11 +809,12 @@ int main(int argc, char** argv) {
                 report.line("        X = X, Y = Y). Schultertasten und Trigger = L/R, Steuerkreuz = Steuerkreuz. Der linke Stick");
                 report.line("        steuert Mario in den Leveln stufenlos (leicht gedrückt geht er, ganz gedrückt rennt er), in");
                 report.line("        Menüs wirkt er wie das Steuerkreuz; in F10 unter \"Stick\" auf 8 Richtungen umstellbar.");
-                report.line("        Linken Stick drücken = Einstellungen (dort: Steuerkreuz wählt, A oder B schließt), rechten");
-                report.line("        Stick drücken = Bilder tauschen.");
+                report.line("        Der rechte Stick dreht die Kamera, je weiter gedrückt, desto schneller (in F10 unter");
+                report.line("        \"Kamera\" umkehrbar). Linken Stick drücken = Einstellungen (dort: Steuerkreuz wählt, A");
+                report.line("        oder B schließt), rechten Stick drücken = Bilder tauschen.");
                 report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
                 report.line("        Lautstärke in Prozent, resolution=, layout=, aspect=, map_size=, touch_scenes=, fullscreen=,");
-                report.line("        pad=, analog=, stick_run=).");
+                report.line("        pad=, analog=, stick_run=, camera_invert=).");
             } else {
                 report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
             }
