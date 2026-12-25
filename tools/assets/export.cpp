@@ -6,10 +6,12 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 
 #include "lz.hpp"
+#include "narc.hpp"
 #include "png_codec.hpp"
 #include "render3d_tex.hpp"
 
@@ -111,6 +113,23 @@ std::vector<M43> rest_pose(const Bmd& m) {
     for (size_t i = 0; i < m.bones.size(); ++i)
         if (!seen[i]) t[i] = bone_matrix(m.bones[i]);
     return t;
+}
+
+// A billboard's matrix as func_02044534 builds it with no model matrix and no scale: the place of the
+// bone, its turn within the picture's plane only, no scale, facing along z.
+M43 facing(const M43& a) {
+    M43 r;
+    for (int k = 0; k < 3; ++k) r.m[3][k] = a.m[3][k];
+    const double y2 = a.m[1][0] * a.m[1][0] + a.m[1][1] * a.m[1][1];
+    if (y2 > 1.0 / 1024) {  // 0x4000 in the game's units
+        const double l = std::sqrt(y2), x = a.m[1][0] / l, y = a.m[1][1] / l;
+        r.m[0][0] = y, r.m[0][1] = -x, r.m[1][0] = x, r.m[1][1] = y;
+    } else {
+        const double x2 = a.m[0][0] * a.m[0][0] + a.m[0][1] * a.m[0][1];
+        const double l = x2 > 0 ? std::sqrt(x2) : 1, x = x2 > 0 ? a.m[0][0] / l : 1, y = x2 > 0 ? a.m[0][1] / l : 0;
+        r.m[0][0] = x, r.m[0][1] = y, r.m[1][0] = -y, r.m[1][1] = x;
+    }
+    return r;
 }
 
 int sext(uint32_t v, int bits) { return static_cast<int>(v << (32 - bits)) >> (32 - bits); }
@@ -228,7 +247,9 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
     std::set<std::string> objects;
     for (size_t bi = 0; bi < m.bones.size(); ++bi) {
         const BmdBone& bone = m.bones[bi];
-        if (!(bone.flags & 1) || bone.materials.empty()) continue;  // ModelComponents::Render draws only these
+        // ModelComponents::Render draws every bone; bit 0 only sends it the billboard way (func_02044534).
+        if (bone.materials.empty()) continue;
+        const bool billboard = bone.flags & 1;
         std::string object = file_part(bone.name, "teil" + std::to_string(bi));
         while (objects.count(object)) object += "_";
         objects.insert(object);
@@ -237,6 +258,7 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
             const uint32_t mi = bone.materials[j], gi = bone.lists[j];
             if (gi >= m.groups.size()) continue;
             const BmdMaterial* mat = mi < m.materials.size() ? &m.materials[mi] : nullptr;
+            if (mat && (mat->polyattr & 0x80000000u)) continue;  // bit 31: the game does not draw it
             int tw = 0, th = 0;
             if (mat && mat->texture < m.textures.size()) {
                 tw = m.textures[mat->texture].width;
@@ -263,7 +285,8 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
                 std::vector<M43> slots;
                 for (const uint8_t ti : list.transforms) {
                     const uint32_t k = ti == 0xFF ? kNone : m.transform(ti);
-                    slots.push_back(k < pose.size() ? pose[k] : M43{});
+                    const M43 at = k < pose.size() ? pose[k] : M43{};
+                    slots.push_back(billboard ? facing(at) : at);
                 }
                 M43 cur = slots.empty() ? M43{} : slots.back();
                 const uint8_t* d = m.at(list.data, list.size);
@@ -645,28 +668,65 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
     o.line("3D: je Modell ein Ordner mit seinen Texturen und dem Modell als OBJ (für Blender: Datei,");
     o.line("Importieren, Wavefront (.obj)). Der Teil nach \"__\" im Namen einer Textur ist ihre Kennung:");
     o.line("Eine bearbeitete Kopie mit derselben Kennung im Namen ersetzt sie im Spiel (Ordner");
-    o.line("data\\textures\\ersetzen, sobald das Spiel das kann).");
+    o.line("data\\textures\\ersetzen; F5 im Spiel lädt neu). Dateien aus Archiven (.narc) liegen in einem");
+    o.line("Ordner, der wie das Archiv heißt.");
     o.line("2D: Bilder aus Kacheln, Palette und Bildschirm-Datei, sonst Kachelblätter (16 Kacheln je Zeile).");
     o.line("");
-    std::vector<fs::path> all;
-    for (fs::recursive_directory_iterator it(files, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file()) all.push_back(it->path());
-    std::sort(all.begin(), all.end());
+    // The files, those in NARC archives too (as folders named after the archive).
+    struct Source {
+        fs::path path;
+        std::shared_ptr<const std::vector<uint8_t>> archive;  // set: a file in it
+        uint32_t offset = 0, size = 0;
+        bool unnamed = false;  // the archive has no names: its files are tried as models
+    };
+    auto load = [](const Source& s) {
+        if (!s.archive) return read_file(s.path);
+        return std::vector<uint8_t>(s.archive->begin() + s.offset, s.archive->begin() + s.offset + s.size);
+    };
+    std::vector<Source> all;
+    std::vector<std::string> archives;
+    for (fs::recursive_directory_iterator it(files, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file()) continue;
+        const fs::path p = it->path();
+        if (lower(p.extension().string()) == ".narc") {
+            auto arc = std::make_shared<const std::vector<uint8_t>>(unpack_file(read_file(p), false));
+            std::vector<NarcFile> list;
+            std::string error;
+            if (parse_narc(*arc, list, error)) {
+                bool named = false;
+                for (const NarcFile& f : list) named |= f.named;
+                for (const NarcFile& f : list) all.push_back({p / fs::path(f.path), arc, f.offset, f.size, !named});
+                archives.push_back(rel(p, files) + ": " + std::to_string(list.size()) + " Dateien" + (named ? "" : " ohne Namen"));
+                continue;
+            }
+            archives.push_back(rel(p, files) + ": übergangen (" + error + ")");
+        }
+        all.push_back({p, nullptr, 0, 0, false});
+    }
+    std::sort(all.begin(), all.end(), [](const Source& a, const Source& b) { return a.path < b.path; });
+    if (!archives.empty()) {
+        o.line("== Archive (NARC) ==");
+        for (const std::string& a : archives) o.line(a);
+        o.line("");
+    }
 
     // ---- 3D ----
     o.line("== 3D-Modelle ==");
-    for (const fs::path& p : all) {
-        if (lower(p.extension().string()) != ".bmd") continue;
+    for (const Source& src : all) {
+        const fs::path& p = src.path;
+        if (lower(p.extension().string()) != ".bmd" && !src.unnamed) continue;
         Bmd m;
         std::string error;
         bool packed = false;
-        const std::vector<uint8_t> bytes = unpack_file(read_file(p), false, &packed);
+        const std::vector<uint8_t> bytes = unpack_file(load(src), false, &packed);
         const std::string where = rel(p, files);
         if (!parse_bmd(bytes, m, error)) {
+            if (src.unnamed) continue;  // not a model
             o.line(where + ": übergangen (" + error + ")");
             ++r.failed;
             continue;
         }
+        if (src.unnamed && (m.bones.empty() || m.groups.empty())) continue;
         const fs::path dir = out / "3d" / rel(p.parent_path(), files) / p.stem();
         o.line(where + (packed ? " (gepackt)" : "") + ": " + std::to_string(m.textures.size()) + " Texturen, " +
                std::to_string(m.materials.size()) + " Materialien, " + std::to_string(m.bones.size()) + " Knochen");
@@ -685,14 +745,15 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
         bool used = false;
     };
     std::map<fs::path, std::vector<Part>> tiles, pals, screens;  // per folder
-    for (const fs::path& p : all) {
+    for (const Source& src : all) {
+        const fs::path& p = src.path;
         const std::string n = lower(p.filename().string());
         if (n.size() < 9 || n.compare(n.size() - 4, 4, ".bin") != 0) continue;
         const std::string kind = n.substr(n.size() - 8, 4);  // "_ncg"
         if (kind.size() != 4 || kind[0] != '_' || (kind[1] != 'n' && kind[1] != 'i')) continue;
         const std::string what = kind.substr(2);
         if (what != "cg" && what != "cl" && what != "sc") continue;
-        Part part{p, n.substr(0, n.size() - 8), kind[1], unpack_file(read_file(p), true)};
+        Part part{p, n.substr(0, n.size() - 8), kind[1], unpack_file(load(src), true)};
         (what == "cg" ? tiles : what == "cl" ? pals : screens)[p.parent_path()].push_back(std::move(part));
     }
     auto best = [](std::vector<Part>& list, const Part& for_part) -> Part* {

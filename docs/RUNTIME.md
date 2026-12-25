@@ -496,6 +496,10 @@ das in seinen letzten 15 s mit 4x und 16:9.
 **Export** (`tools/assets/`, im Starter als `--export-textures`, im Paket `Texturen-exportieren.bat`):
 liest die Dateien des entpackten ROMs (dsd, `files_dir` aus dessen `config.yaml`) auf dem Rechner des
 Nutzers und schreibt nach `data/textures/export`; nichts davon gehört ins Repository.
+- Archive (`*.narc`, `narc.cpp`, nach GBATEK "NitroARC"): BTAF (Anfang und Ende je Datei), BTNF (Ordner-
+  und Namenstabellen wie im ROM), GMIF (die Bytes). Ihre Dateien zählen wie Dateien in einem Ordner, der
+  wie das Archiv heißt; ohne Namen heißen sie `0000.bin` usw. und werden als Modell versucht (nur mit
+  Knochen und Display-Listen gezählt).
 - Modelle (`*.bmd`, mit "LZ77"-Kennung gepackt oder nicht; `bmd.cpp`): Aufbau nach dem Decomp
   (`include/BMD_File.h`, `ModelComponents.cpp`, `Model4.cpp`): Knochen, Display-Listen je Material,
   Texturen, Paletten, Materialien, alle Verweise relativ zum Dateianfang und gegen die Dateigröße geprüft.
@@ -506,8 +510,11 @@ Nutzers und schreibt nach `data/textures/export`; nichts davon gehört ins Repos
 - OBJ: die Ruhepose wie `ModelComponents` (Knochenmatrix aus Skalierung, Drehung in 1/4096 Umdrehungen und
   Verschiebung, mal der des Elternknochens; gewichtete Matrizen in der Ruhepose Einheitsmatrizen), die
   Matrix-Slots der Display-Listen über die Transform-Tabelle, Vertices mal 2^scaleShift, Texturkoordinaten
-  durch die Texturmatrix des Materials (Modus 1 wie `func_02044b30`), Dreiecke, Vierecke und Streifen. Nur
-  Knochen mit Bit 0 in den Flags (die `Render` zeichnet), je Knochen ein Objekt.
+  durch die Texturmatrix des Materials (Modus 1 wie `func_02044b30`), Dreiecke, Vierecke und Streifen. Alle
+  Knochen mit Materialien, je Knochen ein Objekt: `ModelComponents::Render` zeichnet jeden; Bit 0 der
+  Flags schickt ihn nur über `func_02044534` (Billboard: Ort des Knochens, Drehung nur in der Bildebene,
+  ohne Skalierung; im OBJ zur z-Achse gewandt). Materialien mit Bit 31 an 0x24 zeichnet das Spiel nicht,
+  der Export auch nicht.
 - 2D: Kacheln (`_ncg`/`_icg`), Palette (`_ncl`/`_icl`) und Bildschirm (`_nsc`/`_isc`) desselben Ordners
   nach dem längsten gemeinsamen Namensanfang gepaart, oft ohne Kennung mit LZ77 gepackt (nur entpackt, wenn
   der Strom genau die Datei füllt). 4 oder 8 Bit nach dem Namen, sonst nach den Paletten-Nummern im
@@ -605,8 +612,12 @@ neben das Spiel kopiert.
   (`tests/assets/make_png_vectors.py`: alle Filter, Paletten mit tRNS, 1 und 16 Bit, Adam7), PNG und
   Deflate hin und zurück, LZ77 mit und ohne Kennung, ein Modell mit zwei Knochen (Texturen, Kennung gleich
   an anderer VRAM-Stelle, 4x4-Blöcke in allen Modi, OBJ mit von Hand gerechneten Positionen), 2D-Bilder,
-  der ganze Export; je 6000 beschädigte Modelle und 20000 beschädigte PNG/zlib-Daten (auch mit
+  Billboards und ausgeblendete Materialien, NARC-Archive mit und ohne Namen, der ganze Export (auch mit
+  Archiven); je 6000 beschädigte Modelle und Archive und 20000 beschädigte PNG/zlib-Daten (auch mit
   AddressSanitizer) stürzen nicht ab.
+- `tests/assets/blender_import_test.py`: die exportierten OBJ/MTL/PNG in Blenders eigenem Importer (Blender
+  als Python-Modul, `pip install bpy`, über `BPY_PYTHON`): Teile, Ecken, Flächen, Material, geladene Textur,
+  Texturkoordinaten. Ohne bpy übersprungen.
 - `build/render3d_gl_test`: zusätzlich Ersatztexturen auf beiden Renderern; wo sie sich unterscheiden, nur
   um einen Nachbartexel an Texelgrenzen.
 - `tests/runtime_asm_test.py`: zwei Assemblerprogramme, recompiliert und auf der Runtime ausgeführt.

@@ -32,7 +32,21 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.20: Texturen exportieren, bearbeiten und im Spiel ersetzen.
+Neu in 0.21: Die Modelle (.obj) sind vollständig, und der Export liest auch die Archive.
+  - In 0.20 fehlten in den OBJ-Dateien fast alle Teile: Der Export ließ jeden Knochen weg, den das
+    Spiel nicht als "Billboard" zeichnet (Teile, die sich immer zur Kamera drehen), also fast alle.
+    Jetzt kommen alle Teile mit, die das Spiel zeichnet; ausgeblendete Materialien nicht.
+  - Der Export liest jetzt auch die Archive des Spiels (.narc, zum Beispiel ARCHIVE\arc0.narc). Ihre
+    Modelle und Bilder liegen in data\textures\export\3d\ARCHIVE\<Archiv>\... und 2d\ARCHIVE\...
+  - Geprüft mit Blenders eigenem Import (Blender 5.0): Teile, Flächen, Material, Textur und
+    Texturkoordinaten kommen an. In Blender: Datei, Importieren, Wavefront (.obj), nicht Datei,
+    Öffnen (das öffnet nur .blend-Dateien). Siehst du danach nichts, ist das Modell sehr groß oder
+    sehr klein: Maus über das Ansichtsfenster, Taste Pos1 (Alles anzeigen).
+  - Die Texturen des DS sind klein (oft 32 x 32 oder 64 x 64 Pixel). Bildbetrachter zeigen sie
+    vergrößert und verschwommen; das liegt nicht am Export. In Blender wirken sie pixelig-scharf,
+    wenn du im Material beim Bild-Knoten "Linear" auf "Closest" stellst.
+
+In 0.20: Texturen exportieren, bearbeiten und im Spiel ersetzen.
   - Texturen-exportieren.bat (neben SM64DS-Recomp.exe) holt aus deinem ROM die Texturen aller
     3D-Modelle (Mario, Level, Gegner, Gegenstände), die Modelle selbst und die 2D-Grafik (Karten
     des Touchscreens, Menüs, Titelbilder, Schrift). Alles landet in data\textures\export:
@@ -41,8 +55,7 @@ Neu in 0.20: Texturen exportieren, bearbeiten und im Spiel ersetzen.
       uebersicht.txt                     was wo liegt und was nicht ging, mit Grund
     Das dauert je nach Rechner etwa eine Minute. Ein neuer Export ersetzt den alten.
   - Die Modelle (.obj) öffnest du in Blender mit Datei, Importieren, Wavefront (.obj). Sie stehen
-    in der Ruhepose, mit ihren Texturen und je Knochen einem Teil. Die Größe ist die des DS (ein
-    Würfel des Spiels ist rund 1000 Einheiten); in Blender also kleiner skalieren.
+    in der Ruhepose, mit ihren Texturen und je Knochen einem Teil.
   - Jede Textur heißt nach dem Spiel und trägt hinter "__" eine Kennung aus 16 Zeichen, zum
     Beispiel mario_body__3f9a0c1b2d4e5f60.png. Bearbeite sie in einem Bildprogramm und lege sie
     nach data\textures\ersetzen (Unterordner sind erlaubt). Das Spiel zeichnet dann dein Bild statt

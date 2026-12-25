@@ -1,5 +1,6 @@
 // Tests of the picture export: PNG, LZ77, the model reader, texture decoding and identity (the same in the
 // export and in VRAM), the OBJ, the 2D pictures and the whole export on made-up files.
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +10,7 @@
 #include "bmd.hpp"
 #include "export.hpp"
 #include "lz.hpp"
+#include "narc.hpp"
 #include "png_codec.hpp"
 #include "render3d_tex.hpp"
 #include "test.hpp"
@@ -62,6 +64,8 @@ struct ModelSpec {
     std::vector<uint8_t> palette;
     uint32_t teximage = 0;
     bool second_palette = false;
+    uint16_t bone_flags = 0;  // of bone 0: 1 = billboard
+    bool hidden = false;      // the material's bit 31
 };
 
 // A model: bone 0 (scale 2, moved by 1 on x) with bone 1 (moved by 1 on y) below it; bone 0 draws one
@@ -84,7 +88,7 @@ std::vector<uint8_t> make_bmd(const ModelSpec& s) {
     put16(b, bones + 0x30, 1);
     put32(b, bones + 0x34, static_cast<uint32_t>(mats0));
     put32(b, bones + 0x38, static_cast<uint32_t>(lists0));
-    put16(b, bones + 0x3C, 1);
+    put16(b, bones + 0x3C, s.bone_flags);
     // bone 1
     const size_t b1 = bones + 0x40;
     put16(b, b1 + 0, 1);
@@ -148,7 +152,7 @@ std::vector<uint8_t> make_bmd(const ModelSpec& s) {
         put32(b, m + 0xC, 0x1000);
         put32(b, m + 0x10, 0x1000);
         put32(b, m + 0x20, s.teximage);
-        put32(b, m + 0x24, 31u << 16);
+        put32(b, m + 0x24, (31u << 16) | (s.hidden ? 0x80000000u : 0u));
         put32(b, m + 0x28, 0x7FFF);
     }
     put32(b, 0x04, 2);
@@ -202,6 +206,91 @@ uint64_t identity_in_vram(const ModelSpec& s, uint32_t addr, uint32_t pltt, bool
     const uint32_t tp = (s.format << 26) | (lg(s.w) << 20) | (lg(s.h) << 23) | (color0 ? 1u << 29 : 0) | ((addr >> 3) & 0xFFFF) |
                         (1u << 16) | (1u << 17);  // repeat bits do not change what a texture is
     return ds::tex3d::identity(ds::tex3d::Texture::of(image, palette, tp, pltt));
+}
+
+// A NARC archive with the files (paths with folders) and, with names, its name tables; the files get
+// their numbers folder by folder, as a ROM's do.
+std::vector<uint8_t> make_narc(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files, bool names) {
+    struct Dir {
+        std::string path;
+        int parent = -1;
+        std::vector<size_t> files;
+        std::vector<int> subdirs;
+    };
+    std::vector<Dir> dirs(1);
+    auto dir_of = [&](const std::string& path) {
+        int d = 0;
+        size_t start = 0;
+        for (size_t slash; (slash = path.find('/', start)) != std::string::npos; start = slash + 1) {
+            const std::string sub = path.substr(0, slash);
+            int found = -1;
+            for (const int c : dirs[static_cast<size_t>(d)].subdirs)
+                if (dirs[static_cast<size_t>(c)].path == sub) found = c;
+            if (found < 0) {
+                found = static_cast<int>(dirs.size());
+                dirs.push_back({sub, d, {}, {}});
+                dirs[static_cast<size_t>(d)].subdirs.push_back(found);
+            }
+            d = found;
+        }
+        return d;
+    };
+    for (size_t i = 0; i < files.size(); ++i) dirs[static_cast<size_t>(dir_of(files[i].first))].files.push_back(i);
+    std::vector<size_t> order;  // file numbers: folder by folder
+    std::vector<uint16_t> first(dirs.size());
+    for (size_t d = 0; d < dirs.size(); ++d) {
+        first[d] = static_cast<uint16_t>(order.size());
+        for (const size_t f : dirs[d].files) order.push_back(f);
+    }
+    std::vector<uint8_t> fnt;
+    if (names) {
+        fnt.resize(dirs.size() * 8);
+        for (size_t d = 0; d < dirs.size(); ++d) {
+            put32(fnt, d * 8, static_cast<uint32_t>(fnt.size()));
+            put16(fnt, d * 8 + 4, first[d]);
+            put16(fnt, d * 8 + 6, d == 0 ? static_cast<uint32_t>(dirs.size()) : 0xF000u + static_cast<uint32_t>(dirs[d].parent));
+            auto leaf = [](const std::string& p) { return p.substr(p.rfind('/') + 1); };
+            for (const size_t f : dirs[d].files) {
+                const std::string n = leaf(files[f].first);
+                fnt.push_back(static_cast<uint8_t>(n.size()));
+                fnt.insert(fnt.end(), n.begin(), n.end());
+            }
+            for (const int c : dirs[d].subdirs) {
+                const std::string n = leaf(dirs[static_cast<size_t>(c)].path);
+                fnt.push_back(static_cast<uint8_t>(0x80 | n.size()));
+                fnt.insert(fnt.end(), n.begin(), n.end());
+                fnt.push_back(static_cast<uint8_t>(c));
+                fnt.push_back(0xF0);
+            }
+            fnt.push_back(0);
+        }
+    } else {
+        fnt = {8, 0, 0, 0, 0, 0, 1, 0, 0};
+    }
+    while (fnt.size() % 4) fnt.push_back(0);
+    std::vector<uint8_t> img, fat;
+    for (size_t k = 0; k < order.size(); ++k) {
+        const size_t at = append(img, files[order[k]].second);
+        put32(fat, k * 8, static_cast<uint32_t>(at));
+        put32(fat, k * 8 + 4, static_cast<uint32_t>(at + files[order[k]].second.size()));
+    }
+    while (img.size() % 4) img.push_back(0);
+    std::vector<uint8_t> b = {'N', 'A', 'R', 'C', 0xFE, 0xFF, 0, 1, 0, 0, 0, 0, 0x10, 0, 3, 0};
+    auto block = [&](const char* magic, const std::vector<uint8_t>& head, const std::vector<uint8_t>& body) {
+        const size_t at = b.size();
+        b.insert(b.end(), magic, magic + 4);
+        put32(b, at + 4, static_cast<uint32_t>(8 + head.size() + body.size()));
+        b.insert(b.end(), head.begin(), head.end());
+        b.insert(b.end(), body.begin(), body.end());
+    };
+    std::vector<uint8_t> count;
+    put16(count, 0, static_cast<uint32_t>(order.size()));
+    put16(count, 2, 0);
+    block("BTAF", count, fat);
+    block("BTNF", {}, fnt);
+    block("GMIF", {}, img);
+    put32(b, 8, static_cast<uint32_t>(b.size()));
+    return b;
 }
 
 fs::path temp_dir(const char* name) {
@@ -442,6 +531,27 @@ TEST(model_as_obj) {
     CHECK(mtl.find("newmtl skin") != std::string::npos);
     CHECK(mtl.find("map_Kd body__0.png") != std::string::npos);
     CHECK(notes.empty());
+
+    // Bone 0 as a billboard: only the place of bone 1, (1,2,0), no scale and no turn.
+    s.bone_flags = 1;
+    CHECK(assets::parse_bmd(make_bmd(s), m, error));
+    std::istringstream in2(assets::model_obj(m, "model.mtl", {"body__0.png"}, mtl, notes));
+    v.clear();
+    for (std::string line; std::getline(in2, line);)
+        if (line.rfind("v ", 0) == 0) v.push_back(line);
+    CHECK_EQ(v.size(), 3u);
+    if (v.size() == 3) {
+        CHECK(v[0] == "v 1.000000 2.000000 0.000000");
+        CHECK(v[1] == "v 2.000000 2.000000 0.000000");
+        CHECK(v[2] == "v 1.000000 3.000000 0.000000");
+    }
+    // A hidden material: the game does not draw it.
+    s.bone_flags = 0;
+    s.hidden = true;
+    CHECK(assets::parse_bmd(make_bmd(s), m, error));
+    const std::string hidden = assets::model_obj(m, "model.mtl", {"body__0.png"}, mtl, notes);
+    CHECK(hidden.find("\nv ") == std::string::npos);
+    CHECK(hidden.find("\nf ") == std::string::npos);
 }
 
 TEST(pictures_2d) {
@@ -502,14 +612,21 @@ TEST(export_everything) {
     write_file(files / "data" / "map" / "castle_icl.bin", pal);
     std::vector<uint8_t> map_screen(32 * 32 * 2, 0);
     write_file(files / "data" / "map" / "castle_00_isc.bin", assets::lz_pack(map_screen.data(), map_screen.size()));
+    // Archives: one with names (a model and 2D tiles), one without (a model and something else).
+    ModelSpec plain;
+    plain.texels = texels16(8, 8);
+    plain.palette = gray_palette16();
+    write_file(files / "ARCHIVE" / "arc0.narc",
+               make_narc({{"data/enemy/kuribo.bmd", make_bmd(plain)}, {"data/menu/logo_ncg.bin", tiles}, {"data/menu/logo_ncl.bin", pal}}, true));
+    write_file(files / "ARCHIVE" / "vs1.narc", make_narc({{"a", make_bmd(plain)}, {"b", {1, 2, 3, 4}}}, false));
     write_file(out / "old.png", {1});  // a former export goes
     std::vector<std::string> said;
     const assets::ExportResult r = assets::export_all(files, out, [&](const std::string& l) { said.push_back(l); });
-    CHECK_EQ(r.models, 1);
-    CHECK_EQ(r.textures, 2);  // one texture with two palettes
-    CHECK_EQ(r.objs, 1);
+    CHECK_EQ(r.models, 3);
+    CHECK_EQ(r.textures, 4);  // one texture with two palettes, and one in each archive's model
+    CHECK_EQ(r.objs, 3);
     CHECK_EQ(r.screens, 2);
-    CHECK_EQ(r.sheets, 1);  // font: tiles and palette without a screen
+    CHECK_EQ(r.sheets, 2);  // font and the archive's logo: tiles and palette without a screen
     CHECK(r.failed >= 1);  // broken.bmd
     CHECK(!fs::exists(out / "old.png"));
     const fs::path dir = out / "3d" / "data" / "player" / "mario_model";
@@ -541,11 +658,63 @@ TEST(export_everything) {
     CHECK(fs::exists(out / "2d" / "data" / "menu" / "title_nsc.png"));
     CHECK(fs::exists(out / "2d" / "data" / "map" / "castle_00_isc.png"));
     CHECK(fs::exists(out / "uebersicht.txt"));
+    CHECK(fs::exists(out / "3d" / "ARCHIVE" / "arc0.narc" / "data" / "enemy" / "kuribo" / "kuribo.obj"));
+    CHECK(fs::exists(out / "3d" / "ARCHIVE" / "vs1.narc" / "0000" / "0000.obj"));
+    bool logo = false;
+    for (const auto& e : fs::recursive_directory_iterator(out / "2d" / "ARCHIVE")) logo |= e.path().filename().string().rfind("logo", 0) == 0;
+    CHECK(logo);
     const auto ov = read_all(out / "uebersicht.txt");
     const std::string overview(ov.begin(), ov.end());
     CHECK(overview.find("broken.bmd") != std::string::npos);
+    CHECK(overview.find("arc0.narc: 3 Dateien") != std::string::npos);
+    CHECK(overview.find("vs1.narc: 2 Dateien ohne Namen") != std::string::npos);
+    CHECK(overview.find("0001.bin") == std::string::npos);  // not a model: not reported as one
     CHECK(overview.find("lonely_ncg.bin: übergangen") != std::string::npos);  // no palette of its name
+    // For tests/assets/blender_import_test.py: the export kept where it says.
+    if (const char* keep = std::getenv("ASSETS_EXPORT_KEEP")) {
+        fs::remove_all(keep);
+        fs::copy(out, keep, fs::copy_options::recursive);
+    }
     fs::remove_all(base);
+}
+
+TEST(narc_archives) {
+    const std::vector<uint8_t> a = {1, 2, 3}, b = {4, 5, 6, 7, 8}, c = {9};
+    std::vector<assets::NarcFile> list;
+    std::string error;
+    const std::vector<uint8_t> named = make_narc({{"data/obj/kiste.bmd", a}, {"readme.txt", b}, {"data/menu/a_ncg.bin", c}}, true);
+    CHECK(assets::parse_narc(named, list, error));
+    std::map<std::string, std::vector<uint8_t>> got;
+    for (const auto& f : list) {
+        CHECK(f.named);
+        got[f.path] = std::vector<uint8_t>(named.begin() + f.offset, named.begin() + f.offset + f.size);
+    }
+    CHECK_EQ(list.size(), 3u);
+    CHECK(got["data/obj/kiste.bmd"] == a);
+    CHECK(got["readme.txt"] == b);
+    CHECK(got["data/menu/a_ncg.bin"] == c);
+    const std::vector<uint8_t> bare = make_narc({{"x", a}, {"y", b}}, false);
+    CHECK(assets::parse_narc(bare, list, error));
+    CHECK_EQ(list.size(), 2u);
+    if (list.size() == 2) {
+        CHECK(list[0].path == "0000.bin");
+        CHECK(list[1].path == "0001.bin");
+        CHECK(!list[1].named);
+        CHECK_EQ(list[1].size, 5u);
+    }
+    CHECK(!assets::parse_narc({'N', 'A', 'R'}, list, error));
+    CHECK(!assets::parse_narc(std::vector<uint8_t>(64, 0), list, error));
+    // Damaged: refused or read, never past the archive (AddressSanitizer).
+    uint32_t seed = 7;
+    auto next = [&seed] { return seed = seed * 1103515245u + 12345u, seed >> 8; };
+    for (int round = 0; round < 6000; ++round) {
+        std::vector<uint8_t> bytes = named;
+        const int changes = 1 + static_cast<int>(next() % 4);
+        for (int k = 0; k < changes; ++k) bytes[next() % bytes.size()] = static_cast<uint8_t>(next());
+        if (next() % 8 == 0) bytes.resize(next() % bytes.size());
+        if (!assets::parse_narc(bytes, list, error)) continue;
+        for (const auto& f : list) CHECK(f.offset + f.size <= bytes.size());
+    }
 }
 
 TEST(damaged_models_do_not_crash) {
