@@ -244,7 +244,9 @@ TEST(hires_other_renderer) {
     CHECK_EQ(ds::gpu3d_stats.native_skipped, skipped);
     CHECK_EQ(ds::screens.top[96 * 256 + 128], 0xFFFB0000u);
 
-    // It cannot: the processor's frame (red in the middle, transparent around it).
+    // It cannot: the processor's frame (red in the middle, transparent around it). The counts once the
+    // frame still being drawn is done (else it may count after this).
+    ds::gpu3d_hires_idle();
     st = ds::gpu3d_hires_stats();
     other::works = false;
     const int before = other::calls;

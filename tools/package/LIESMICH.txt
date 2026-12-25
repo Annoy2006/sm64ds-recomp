@@ -32,7 +32,16 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.19: Noch schneller in HD, und Auto passt sich dem Gerät an.
+Version 1.0: alles bis 0.19 in einem festen Stand.
+  - Der ganze Spielcode als C++ übersetzt, mit 2D- und 3D-Grafik, Ton und Spielstand.
+  - 3D in bis zu 8-facher Auflösung, auf der Grafikkarte oder mit dem Prozessor, und echtes 16:9
+    (das 3D zeigt seitlich mehr).
+  - Ein großes Bild, der Touchscreen klein unten rechts; in Menüs und Minispielen groß. Tab tauscht.
+  - Tastatur, Maus und Gamepad (Belegung wie beim DS oder nach Xbox-Beschriftung, z. B. ROG Ally).
+    Der linke Stick steuert Mario stufenlos, der rechte dreht die Kamera und zoomt.
+  - Einstellungen im Spiel mit F10; sie bleiben gespeichert.
+
+In 0.19: Noch schneller in HD, und Auto passt sich dem Gerät an.
   - Das 2D-Bild (Menüs, Anzeigen, Hintergründe) braucht etwa ein Drittel weniger Rechenarbeit:
     die Kacheln einer Zeile werden auf einmal mit einer fertigen Farbtabelle ausgepackt, und die
     Ebenen werden von hinten nach vorn gemalt statt für jedes Pixel einzeln gesucht.
