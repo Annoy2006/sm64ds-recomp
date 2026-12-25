@@ -231,7 +231,7 @@ Prepared prepare(const RenderInput& in, const Polygon3D& poly, int scale, Buffer
     sh.id = static_cast<uint8_t>((poly.attr >> 24) & 63);
     sh.tex = Texture::of(in.texture, in.palette, poly.texparam, poly.pltt);
     sh.textured = (in.disp3dcnt & 1) && sh.tex.format != 0;
-    if (sh.textured) sh.tex.texels = buf.textures.get(sh.tex);
+    if (sh.textured) sh.tex.texels = buf.textures.get(sh.tex, sh.tex.shift);
     p.mask = sh.mode == 3 && sh.id == 0;
     if (p.n < 2) return p;
     int ytop = 1 << 30, ybot = -(1 << 30);
@@ -270,7 +270,7 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
     }
     if (sh.mode == 3 && !mask) ctx.stencil_dirty = true;
     const bool equal = poly.equal, wbuffer = ctx.wbuffer, wireframe = sh.wireframe, textured = sh.textured;
-    const int W = buf.w;
+    const int W = buf.w, st_shift = 4 - sh.tex.shift;  // 1/16 texel to texels of a replacement's size
     uint32_t* const depth = buf.depth.data();
     uint8_t* const flags = buf.flags.data();
 
@@ -338,8 +338,8 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
             const uint32_t b = static_cast<uint32_t>(std::clamp((left.b + db * u) * w, 0.0, 511.0)) >> 3;
             int s = 0, t = 0;
             if (textured) {
-                s = ifloor((left.s + ds * u) * w) >> 4;
-                t = ifloor((left.t + dt * u) * w) >> 4;
+                s = ifloor((left.s + ds * u) * w) >> st_shift;
+                t = ifloor((left.t + dt * u) * w) >> st_shift;
             }
             plot(buf, ctx, poly, sh, y * W + x, sh.shade(r, g, b, s, t), z, edge);
         }

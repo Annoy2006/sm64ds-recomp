@@ -28,6 +28,7 @@
 #include "render3d_gl.hpp"
 #include "scene.hpp"
 #include "spu.hpp"
+#include "texture_pack.hpp"
 #include "workers.hpp"
 
 namespace ds {
@@ -115,6 +116,7 @@ struct Window {
     Rect rows[kRows];
     Rect choices[kRows][2];
     Clock::time_point hint_until{};
+    std::string notice;  // shown instead of the hint while it lasts (F5's answer); empty: the hint
     // The drawing time of the large 3D frames over the last second, for the panel.
     HiresStats last_stats;
     double draw_ms = 0, wait_ms = 0;
@@ -724,7 +726,8 @@ void draw_hint() {
     const float size = std::max(1.0f, std::floor(win->unit / 2));
     // With a gamepad (a handheld like the ROG Ally has no keyboard): its buttons.
     const bool pad = !win->pads.empty();
-    const std::string hint = win->layout == Layout::Single ? (pad ? "L3: Einstellungen   R3: Bilder tauschen" : "F10: Einstellungen   Tab: Bilder tauschen")
+    const std::string hint = !win->notice.empty()           ? win->notice
+                             : win->layout == Layout::Single ? (pad ? "L3: Einstellungen   R3: Bilder tauschen" : "F10: Einstellungen   Tab: Bilder tauschen")
                                                            : (pad ? "L3: Einstellungen" : "F10: Einstellungen");
     const float w = (hint.size() + 2) * 8 * size, h = 8 * size * 2;
     const Rect m = middle43(win->big);
@@ -823,6 +826,11 @@ void handle(SDL_Event& e) {
                 set_fullscreen(!win->fullscreen, false);
             } else if (down && k == SDL_SCANCODE_F12 && !e.key.repeat) {
                 win->snapshot = true;
+            } else if (down && k == SDL_SCANCODE_F5 && !e.key.repeat) {  // edited replacement textures: look again
+                const int n = tex3d::texture_pack_reload();
+                win->notice = "Texturen neu geladen: " + std::to_string(n) + (n == 1 ? " Bild" : " Bilder");
+                win->hint_until = Clock::now() + std::chrono::seconds(3);
+                win->redraw = true;
             } else if (down && k == SDL_SCANCODE_M && !e.key.repeat) {
                 win->muted = !win->muted;
                 if (win->audio) SDL_SetAudioStreamGain(win->audio, win->muted ? 0.0f : win->gain);
@@ -1188,7 +1196,10 @@ bool frontend_update() {
         show_frame();
     } else if (win->redraw || (win->hint_until != Clock::time_point{} && now >= win->hint_until)) {
         // The panel changed (or the hint is over) while no new frame came: the game may be paused.
-        if (now >= win->hint_until) win->hint_until = {};
+        if (now >= win->hint_until) {
+            win->hint_until = {};
+            win->notice.clear();
+        }
         layout();
         draw_window();
         SDL_RenderPresent(win->renderer);

@@ -26,6 +26,7 @@
 #include "runtime.hpp"
 #include "snd_driver.hpp"
 #include "spu.hpp"
+#include "texture_pack.hpp"
 #include "threads.hpp"
 
 namespace ds {
@@ -469,6 +470,9 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
         return kGameSetup;
     }
 
+    if (!options.textures_dir.empty() || !options.textures_seen_dir.empty())
+        tex3d::texture_pack_open(options.textures_dir, options.textures_seen_dir);
+
     // High resolution: the window sets it as it opens (Auto or the setting) and with F10; without one, as the
     // options say, from resolution_at on.
     gpu3d_set_hires_scale(1);
@@ -537,6 +541,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     gpu3d_set_hires_scale(1);
     gpu3d_set_wide(false);
     gpu3d_hires_idle();
+    tex3d::texture_pack_close();
     run = nullptr;
     return result;
 }

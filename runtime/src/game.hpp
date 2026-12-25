@@ -46,6 +46,9 @@ struct GameOptions {
     std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3
     std::vector<ScriptedInput> input_script;  // input without a window (test runs); ignored with one
     std::filesystem::path wav_path;           // the sound as a WAV file (empty: none)
+    // Replacement textures (texture_pack.hpp): pictures in textures_dir; each texture drawn written to
+    // textures_seen_dir (empty: neither).
+    std::filesystem::path textures_dir, textures_seen_dir;
 };
 
 // Exit codes of run_game.

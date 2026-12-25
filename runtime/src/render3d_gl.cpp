@@ -254,10 +254,11 @@ void main() {
     }
     uint r = vr, g = vg, b = vb, a = alpha;
     if ((v_info.y & 0x80000000u) != 0u) {
-        int s = int(floor(v_st.x * w)) >> 4;
-        int t = int(floor(v_st.y * w)) >> 4;
         uint tp = v_info.y;
-        int tw = 8 << int((tp >> 20) & 7u), th = 8 << int((tp >> 23) & 7u);
+        int shift = int(tp & 7u);  // a replacement (w << shift) x (h << shift) large
+        int s = int(floor(v_st.x * w)) >> (4 - shift);
+        int t = int(floor(v_st.y * w)) >> (4 - shift);
+        int tw = (8 << int((tp >> 20) & 7u)) << shift, th = (8 << int((tp >> 23) & 7u)) << shift;
         s = wrap_coord(s, tw, (tp & 0x10000u) != 0u, (tp & 0x40000u) != 0u);
         t = wrap_coord(t, th, (tp & 0x20000u) != 0u, (tp & 0x80000u) != 0u);
         uvec4 tc = texelFetch(u_atlas, ivec2(int(v_info.z & 0xFFFFu) + s, int(v_info.z >> 16) + t), 0);
@@ -446,7 +447,7 @@ private:
     bool compile(Program& p, const char* vs, const char* fs, std::string& error);
     bool targets(int w, int h);
     void build(const RenderInput& in, const std::vector<Polygon3D>& list, int scale);
-    bool place_texture(const Texture& t, uint32_t& where);
+    bool place_texture(const Texture& t, uint32_t& where, int& shift);
     void clear(const RenderInput& in, int scale, int offset, uint8_t none_id);
     void draw(const RenderInput& in);
     void finish(const RenderInput& in);
@@ -470,6 +471,7 @@ private:
         uint32_t where = 0;  // x | y << 16
         uint32_t version = 0;
         uint64_t used = 0;
+        int shift = 0;  // its texels are a replacement's, (w << shift) x (h << shift)
     };
     struct Shelf {
         int y = 0, h = 0, x = 0;
@@ -662,36 +664,41 @@ bool Renderer::targets(int w, int h) {
 }
 
 // A texture's place in the atlas, its texels sent there if they are new or changed.
-bool Renderer::place_texture(const Texture& t, uint32_t& where) {
+bool Renderer::place_texture(const Texture& t, uint32_t& where, int& shift) {
     uint64_t key = 0;
     uint32_t version = 0;
-    const uint32_t* texels = cache_.get(t, key, version);
+    const uint32_t* texels = cache_.get(t, key, version, shift);
+    const int tw = t.w << shift, th = t.h << shift;
     auto it = placed_.find(key);
+    if (it != placed_.end() && it->second.shift != shift) {  // a replacement came or went: another size
+        placed_.erase(it);
+        it = placed_.end();
+    }
     if (it == placed_.end()) {
         int x = -1, y = -1;
         for (Shelf& s : shelves_)
-            if (s.h == t.h && s.x + t.w <= atlas_size_) {
+            if (s.h == th && s.x + tw <= atlas_size_) {
                 x = s.x;
                 y = s.y;
-                s.x += t.w;
+                s.x += tw;
                 break;
             }
         if (x < 0) {
-            if (next_y_ + t.h > atlas_size_ || t.w > atlas_size_) {
+            if (next_y_ + th > atlas_size_ || tw > atlas_size_) {
                 atlas_full_ = true;
                 return false;
             }
-            shelves_.push_back({next_y_, t.h, t.w});
+            shelves_.push_back({next_y_, th, tw});
             x = 0;
             y = next_y_;
-            next_y_ += t.h;
+            next_y_ += th;
         }
-        it = placed_.emplace(key, Placed{static_cast<uint32_t>(x) | (static_cast<uint32_t>(y) << 16), 0, 0}).first;
+        it = placed_.emplace(key, Placed{static_cast<uint32_t>(x) | (static_cast<uint32_t>(y) << 16), 0, 0, shift}).first;
     }
     Placed& p = it->second;
     p.used = frame_;
     if (p.version != version) {
-        gl.TexSubImage2D(kGL_TEXTURE_2D, 0, static_cast<GLint>(p.where & 0xFFFF), static_cast<GLint>(p.where >> 16), t.w, t.h,
+        gl.TexSubImage2D(kGL_TEXTURE_2D, 0, static_cast<GLint>(p.where & 0xFFFF), static_cast<GLint>(p.where >> 16), tw, th,
                          kGL_RGBA_INTEGER, kGL_UNSIGNED_BYTE, texels);
         p.version = version;
         ++stats.texture_uploads;
@@ -716,7 +723,8 @@ void Renderer::build(const RenderInput& in, const std::vector<Polygon3D>& list, 
         Texture tex = Texture::of(in.texture, in.palette, poly.texparam, poly.pltt);
         bool textured = (in.disp3dcnt & 1) && tex.format != 0;
         uint32_t where = 0;
-        if (textured && !place_texture(tex, where)) textured = false;  // the atlas is full: drawn without
+        int shift = 0;
+        if (textured && !place_texture(tex, where, shift)) textured = false;  // the atlas is full: drawn without
 
         Batch b;
         if (mode == 3) {
@@ -759,7 +767,7 @@ void Renderer::build(const RenderInput& in, const std::vector<Polygon3D>& list, 
             o.s = static_cast<float>(s.s * iw);
             o.t = static_cast<float>(s.t * iw);
             o.attr = attr;
-            o.tex = (poly.texparam & 0x03FF0000u) | (textured ? 0x80000000u : 0u);
+            o.tex = (poly.texparam & 0x03FF0000u) | (textured ? 0x80000000u | static_cast<uint32_t>(shift) : 0u);
             o.atlas = where;
         }
         for (int i = 0; i < n; ++i) {

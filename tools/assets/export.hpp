@@ -1,0 +1,54 @@
+// Exports Super Mario 64 DS's pictures from the user's own extracted ROM (dsd's files/ folder) into PNG
+// files, on the user's computer: every texture of every model, the models as OBJ files for Blender, and
+// the 2D graphics (tile sets with their palettes and screens: the level maps of the touch screen, menus,
+// title pictures). Texture file names carry the texture's identity (tex3d::identity), so that an edited
+// copy can replace it in the game.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "bmd.hpp"
+
+namespace assets {
+
+namespace fs = std::filesystem;
+using Say = std::function<void(const std::string&)>;
+
+struct Picture {
+    int width = 0, height = 0;
+    std::vector<uint32_t> pixels;  // 0xAARRGGBB
+};
+
+// A texture of a model with one of its palettes (kNone for none), decoded as the DS draws it, and its
+// identity. False, with the reason in `error`, if the model's bytes do not hold it.
+bool decode_texture(const Bmd& m, uint32_t texture, uint32_t palette, bool color0, Picture& out, uint64_t& id,
+                    std::string& error);
+
+// The model in its rest pose as an OBJ file (with `mtl` as its material library); `texture_file` names
+// each material's PNG ("" for none). Positions in the DS's units (1.0 = 4096, times 2^scale_shift).
+std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<std::string>& texture_file,
+                      std::string& mtl_text, std::vector<std::string>& notes);
+
+// 2D: a palette (15-bit colors), tiles (4 or 8 bits per pixel), a text screen (16-bit entries: tile,
+// flips, palette); color 0 of a palette is transparent.
+Picture draw_screen(const std::vector<uint8_t>& tiles, const std::vector<uint8_t>& palette,
+                    const std::vector<uint8_t>& screen, int bpp);
+Picture draw_tiles(const std::vector<uint8_t>& tiles, const std::vector<uint8_t>& palette, int bpp);  // 16 tiles a row
+Picture draw_palette(const std::vector<uint8_t>& palette);  // 16 colors a row, 8 x 8 pixels each
+
+bool write_picture(const fs::path& file, const Picture& p);
+
+struct ExportResult {
+    int models = 0, textures = 0, objs = 0, screens = 0, sheets = 0, palettes = 0, failed = 0;
+    std::vector<std::string> problems;
+};
+
+// Everything below `files` (dsd's files/ folder of the extracted ROM) into `out` (emptied first):
+// out/3d/<folder>/<model>/ (textures, model.obj, model.mtl), out/2d/<folder>/, out/uebersicht.txt.
+ExportResult export_all(const fs::path& files, const fs::path& out, const Say& say);
+
+}  // namespace assets

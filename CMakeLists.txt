@@ -42,6 +42,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/math.cpp
   runtime/src/memory.cpp
   runtime/src/png.cpp
+  runtime/src/png_codec.cpp
   runtime/src/pxi.cpp
   runtime/src/render3d.cpp
   runtime/src/render3d_gl.cpp
@@ -49,6 +50,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/rom_files.cpp
   runtime/src/snd_driver.cpp
   runtime/src/spu.cpp
+  runtime/src/texture_pack.cpp
   runtime/src/runtime.cpp
   runtime/src/scene.cpp
   runtime/src/sched.cpp
@@ -77,7 +79,7 @@ add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp t
   tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp
   tests/runtime/hires_test.cpp tests/runtime/wide_test.cpp tests/runtime/analog_test.cpp
   tests/runtime/camera_test.cpp
-  tests/runtime/zoom_test.cpp)
+  tests/runtime/zoom_test.cpp tests/runtime/texture_pack_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 
@@ -105,6 +107,13 @@ target_include_directories(recomp_lib PUBLIC tools/recomp)
 add_executable(recomp tools/recomp/main.cpp)
 target_link_libraries(recomp PRIVATE recomp_lib)
 
+# The picture export (textures, models, 2D graphics from the user's own extracted ROM), in the launcher.
+add_library(assets_lib STATIC tools/assets/lz.cpp tools/assets/bmd.cpp tools/assets/export.cpp runtime/src/png_codec.cpp)
+target_include_directories(assets_lib PUBLIC tools/assets PRIVATE runtime/src)
+add_executable(assets_test tests/runtime/main.cpp tests/assets/assets_test.cpp)
+target_include_directories(assets_test PRIVATE tests/runtime runtime/src)
+target_link_libraries(assets_test PRIVATE assets_lib)
+
 # The launcher (SM64DS-Recomp.exe): asks for the ROM, extracts it with dsd, checks the configuration,
 # recompiles and writes a report.
 if(WIN32)
@@ -119,7 +128,7 @@ target_include_directories(files_test PRIVATE tools/launcher)
 add_executable(launcher tools/launcher/main.cpp tools/launcher/rom_info.cpp tools/launcher/build_game.cpp
   tools/launcher/files.cpp tools/launcher/sha256.cpp ${LAUNCHER_PLATFORM})
 set_target_properties(launcher PROPERTIES OUTPUT_NAME SM64DS-Recomp)
-target_link_libraries(launcher PRIVATE recomp_lib)
+target_link_libraries(launcher PRIVATE recomp_lib assets_lib)
 if(WIN32)
   target_link_libraries(launcher PRIVATE comdlg32 shell32 ole32)
   if(MINGW)

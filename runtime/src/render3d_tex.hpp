@@ -7,8 +7,11 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <unordered_map>
 #include <vector>
+
+#include "texture_pack.hpp"
 
 namespace ds::tex3d {
 
@@ -49,6 +52,7 @@ struct Texture {
     int w = 8, h = 8;
     bool rep_s = false, rep_t = false, flip_s = false, flip_t = false, color0 = false;
     const uint32_t* texels = nullptr;  // decoded (TexCache), as sample() returns them; null: fetch each time
+    int shift = 0;                     // texels holds a replacement (w << shift) x (h << shift) large
 
     // The texture a polygon uses: TEXIMAGE_PARAM and PLTT_BASE, read from the given texture image and
     // palette VRAM.
@@ -145,27 +149,86 @@ struct Texture {
 
     // The texel at (s, t): color as rgb6, alpha (0-31) in bits 24-28.
     uint32_t sample(int s, int t) const {
-        if (texels) return texels[wrap(t, h, rep_t, flip_t) * w + wrap(s, w, rep_s, flip_s)];
+        if (texels) {  // s and t in texels of the replacement's size with a shift
+            const int sw = w << shift, sh = h << shift;
+            return texels[wrap(t, sh, rep_t, flip_t) * sw + wrap(s, sw, rep_s, flip_s)];
+        }
         int a = 31;
         const uint32_t c = rgb6(fetch(s, t, a));
         return c | (static_cast<uint32_t>(a) << 24);
     }
 };
 
+// What a texture is, independent of where it lies in VRAM: a 64-bit FNV-1a hash of its format, size and
+// color-0 setting, its texel bytes (with the block indices of the compressed format) and the palette
+// entries its texels use (from the first to the last one read). The textures the exporter writes carry
+// it in their file names (name__0123456789abcdef.png), and a picture of that name replaces the texture
+// in the game; both work it out with this function, from the model file and from VRAM.
+inline uint64_t identity(const Texture& t) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    auto mix = [&h](uint8_t b) { h = (h ^ b) * 0x100000001B3ull; };
+    auto mix32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) mix(static_cast<uint8_t>(v >> (8 * i)));
+    };
+    mix32(t.format | (static_cast<uint32_t>(t.color0) << 3) | (static_cast<uint32_t>(t.w) << 8) |
+          (static_cast<uint32_t>(t.h) << 20));
+    static constexpr uint32_t kBits[8] = {0, 8, 2, 4, 8, 2, 8, 16};
+    const uint32_t n = static_cast<uint32_t>(t.w) * static_cast<uint32_t>(t.h), bytes = n * kBits[t.format & 7] / 8;
+    for (uint32_t i = 0; i < bytes; ++i) mix(t.tex_reader.read8(t.addr + i));
+    // The palette: from its base, as far as a texel reads.
+    const uint32_t base = t.format == 2 ? t.pal * 8 : t.pal * 16;
+    uint32_t used = 0;  // bytes
+    auto need = [&used](uint32_t entry) { used = std::max(used, entry * 2 + 2); };
+    switch (t.format) {
+        case 1:
+        case 6:
+            for (uint32_t i = 0; i < n; ++i) need(t.tex_reader.read8(t.addr + i) & (t.format == 1 ? 31 : 7));
+            break;
+        case 2:
+            for (uint32_t i = 0; i < n; ++i) need((t.tex_reader.read8(t.addr + i / 4) >> ((i & 3) * 2)) & 3);
+            break;
+        case 3:
+            for (uint32_t i = 0; i < n; ++i) need((t.tex_reader.read8(t.addr + i / 2) >> ((i & 1) * 4)) & 15);
+            break;
+        case 4:
+            for (uint32_t i = 0; i < n; ++i) need(t.tex_reader.read8(t.addr + i));
+            break;
+        case 5:
+            for (uint32_t b = 0; b < n / 16; ++b) {
+                const uint32_t block = t.addr + b * 4;
+                const uint32_t index_addr = 0x20000 + ((block & 0x1FFFF) >> 1) + (block >= 0x40000 ? 0x10000 : 0);
+                const uint16_t info = t.tex_reader.read16(index_addr);
+                mix(static_cast<uint8_t>(info));
+                mix(static_cast<uint8_t>(info >> 8));
+                const uint32_t first = (info & 0x3FFFu) * 2, mode = info >> 14, bits = t.tex_reader.read32(block);
+                for (int k = 0; k < 16; ++k) {
+                    const uint32_t texel = (bits >> (2 * k)) & 3;
+                    if (texel <= 1 || mode == 1 || mode == 3) need(first + std::min<uint32_t>(texel, 1));
+                    else if (texel == 2) need(first + 2);
+                    else if (mode == 2) need(first + 3);
+                }
+            }
+            break;
+        default: break;
+    }
+    for (uint32_t i = 0; i < used; ++i) mix(t.pal_reader.read8(base + i));
+    return h;
+}
+
 // Textures decoded into texels once, and kept while the bytes of VRAM they came from stay the same: the
 // texture's own (with the block indices of the compressed format) and the palette's it used. A cache
 // belongs to one caller of render3d (the DS's frame or the window's).
 class TexCache {
 public:
-    // The texels of `t` (w * h, in sample()'s format), valid until the next call. `key` names the
-    // texture, `version` changes each time its texels are decoded anew (for copies of them, as the
-    // graphics card's).
-    const uint32_t* get(const Texture& t) {
+    // The texels of `t` ((w << shift) * (h << shift), in sample()'s format; shift > 0 for a larger
+    // replacement from texture_pack.hpp), valid until the next call. `key` names the texture, `version`
+    // changes each time its texels are decoded anew (for copies of them, as the graphics card's).
+    const uint32_t* get(const Texture& t, int& shift) {
         uint64_t key;
         uint32_t version;
-        return get(t, key, version);
+        return get(t, key, version, shift);
     }
-    const uint32_t* get(const Texture& t, uint64_t& key_out, uint32_t& version) {
+    const uint32_t* get(const Texture& t, uint64_t& key_out, uint32_t& version, int& shift) {
         const uint32_t wlog = static_cast<uint32_t>(std::countr_zero(static_cast<unsigned>(t.w))),
                        hlog = static_cast<uint32_t>(std::countr_zero(static_cast<unsigned>(t.h)));
         const uint64_t key = t.addr | (uint64_t{t.format} << 19) | (uint64_t{t.color0} << 22) | (uint64_t{wlog} << 23) |
@@ -173,16 +236,20 @@ public:
         Entry& e = map_[key];
         e.used = frame_;
         if (e.checked != frame_) {
-            if (e.texels.empty() || !e.checkable || !same(e.tex, t.tex_reader) || !same(e.idx, t.tex_reader) ||
-                !same(e.pal, t.pal_reader)) {
+            const uint32_t generation = texture_pack_generation();
+            if (e.texels.empty() || !e.checkable || e.generation != generation || !same(e.tex, t.tex_reader) ||
+                !same(e.idx, t.tex_reader) || !same(e.pal, t.pal_reader)) {
                 decode(t, e);
+                e.generation = generation;
+                e.hd = texture_pack_active() ? texture_pack_find(t, identity(t)) : nullptr;
                 e.version = ++versions_;
             }
             e.checked = frame_;
         }
         key_out = key;
         version = e.version;
-        return e.texels.data();
+        shift = e.hd ? e.hd->shift : 0;
+        return e.hd ? e.hd->texels.data() : e.texels.data();
     }
 
     // Once per render3d call: forgets textures not used for a while.
@@ -208,10 +275,11 @@ private:
     };
     struct Entry {
         std::vector<uint32_t> texels;
+        std::shared_ptr<const Replacement> hd;  // the user's picture for it, if there is one
         Region tex, idx, pal;
         bool checkable = true;  // the compressed format's indices in one piece
         uint64_t checked = 0, used = 0;
-        uint32_t version = 0;
+        uint32_t version = 0, generation = 0;
     };
 
     static void take(Region& r, const Flat& f, uint32_t off, uint32_t len) {

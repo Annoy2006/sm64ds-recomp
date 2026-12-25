@@ -32,7 +32,34 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.19: Noch schneller in HD, und Auto passt sich dem Gerät an.
+Neu in 0.20: Texturen exportieren, bearbeiten und im Spiel ersetzen.
+  - Texturen-exportieren.bat (neben SM64DS-Recomp.exe) holt aus deinem ROM die Texturen aller
+    3D-Modelle (Mario, Level, Gegner, Gegenstände), die Modelle selbst und die 2D-Grafik (Karten
+    des Touchscreens, Menüs, Titelbilder, Schrift). Alles landet in data\textures\export:
+      3d\<Ordner im Spiel>\<Modell>\   die Texturen als PNG, dazu <Modell>.obj und .mtl
+      2d\<Ordner im Spiel>\             Bilder, Kachelblätter und Paletten als PNG
+      uebersicht.txt                     was wo liegt und was nicht ging, mit Grund
+    Das dauert je nach Rechner etwa eine Minute. Ein neuer Export ersetzt den alten.
+  - Die Modelle (.obj) öffnest du in Blender mit Datei, Importieren, Wavefront (.obj). Sie stehen
+    in der Ruhepose, mit ihren Texturen und je Knochen einem Teil. Die Größe ist die des DS (ein
+    Würfel des Spiels ist rund 1000 Einheiten); in Blender also kleiner skalieren.
+  - Jede Textur heißt nach dem Spiel und trägt hinter "__" eine Kennung aus 16 Zeichen, zum
+    Beispiel mario_body__3f9a0c1b2d4e5f60.png. Bearbeite sie in einem Bildprogramm und lege sie
+    nach data\textures\ersetzen (Unterordner sind erlaubt). Das Spiel zeichnet dann dein Bild statt
+    der originalen Textur, egal in welchem Modell und Level sie vorkommt. Den Namen vor "__" darfst
+    du ändern, die Kennung nicht.
+  - Größer geht auch: 2-, 4-, 8- oder 16-mal so groß wie das Original (höchstens 1024 x 1024
+    Pixel). Andere Größen werden passend umgerechnet. Durchsichtige Stellen bleiben durchsichtig.
+  - F5 im Spiel lädt die Bilder sofort neu: bearbeiten, speichern, F5, ansehen.
+  - Fehlt eine Textur im Export (manche entstehen erst im Spiel, etwa durch Animationen): Mit
+    texture_dump=1 in data\build\game_settings.txt schreibt das Spiel jede Textur, die es zeichnet,
+    einmal nach data\textures\gesehen, schon richtig benannt zum Ersetzen.
+  - Unbearbeitet zurückgelegt sieht eine Textur genau so aus wie vorher.
+  - Noch nicht: 2D-Grafik ersetzen (Menüs, Anzeigen). Die 2D-Bilder gibt es bisher nur zum Ansehen.
+  - Wichtig: Die Bilder und Modelle stammen aus deinem ROM. Sie sind nur für dich, nicht zum
+    Weitergeben oder Hochladen.
+
+In 0.19: Noch schneller in HD, und Auto passt sich dem Gerät an.
   - Das 2D-Bild (Menüs, Anzeigen, Hintergründe) braucht etwa ein Drittel weniger Rechenarbeit:
     die Kacheln einer Zeile werden auf einmal mit einer fertigen Farbtabelle ausgepackt, und die
     Ebenen werden von hinten nach vorn gemalt statt für jedes Pixel einzeln gesucht.
@@ -216,6 +243,7 @@ Tastatur (nach Lage der Tasten):
                       dem Stick, Kamera (normal oder umgekehrt).
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
+  F5                  eigene Texturen aus data\textures\ersetzen neu laden
   F11                 Vollbild an/aus (Esc: Vollbild aus)
   F12                 Zustand des Spiels ins Protokoll schreiben, mit Bildschirmfoto (zur Fehlersuche)
   M                   Ton aus/an (Lautstärke: "volume=" in data\build\game_settings.txt)

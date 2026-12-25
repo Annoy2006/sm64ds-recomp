@@ -17,9 +17,15 @@
 #include <string>
 #include <vector>
 
+#include <filesystem>
+#include <fstream>
+
 #include "gpu3d.hpp"
 #include "png.hpp"
+#include "png_codec.hpp"
 #include "render3d_gl.hpp"
+#include "render3d_tex.hpp"
+#include "texture_pack.hpp"
 
 using namespace ds;
 
@@ -407,6 +413,72 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // Replacement textures (texture_pack.hpp), 4 times as large, some textures with them, drawn the same by
+    // both and unlike the textures without them.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "sm64ds_gl_texpack";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        RenderInput in = base_input(21);
+        in.clear_color = 0x001F0000u;
+        const uint32_t tps[3] = {texparam_of(3, 0x100, 3, 3, true, false, true), texparam_of(4, 0x900, 2, 4, true, true),
+                                 texparam_of(7, 0x2000, 4, 2, false)};
+        // Magnified, as replacements mostly are (each texel of the picture a few pixels large): where both
+        // renderers sample the same texel; minified, they differ by rounding where texels change.
+        in.polygons.push_back(rect(5, 5, 125, 90, 0x300000, attr_of(31, 1, 0), tps[0], 8));
+        in.polygons.push_back(rect(130, 5, 250, 90, 0x300000, attr_of(31, 2, 1), tps[1], 24));
+        in.polygons.push_back(rect(5, 100, 125, 185, 0x300000, attr_of(31, 3, 1), tps[2], 40));
+        finish_scene(in);
+        for (int k = 0; k < 2; ++k) {  // the first two get pictures: a pattern with transparent dots
+            const tex3d::Texture t = tex3d::Texture::of(in.texture, in.palette, tps[k], 0x10);
+            const int w = t.w * 4, h = t.h * 4;
+            std::vector<uint32_t> px(static_cast<size_t>(w) * h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    px[static_cast<size_t>(y) * w + x] = (x % 7 == 3 && y % 5 == 2) ? 0u : 0xFF000000u | static_cast<uint32_t>((x * 8) << 16 | (y * 4) << 8 | (k * 120));
+            char name[64];
+            std::snprintf(name, sizeof name, "bild%d__%016llx.png", k, static_cast<unsigned long long>(tex3d::identity(t)));
+            const std::vector<uint8_t> png = image::encode_png(px.data(), w, h);
+            std::ofstream(dir / name, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        }
+        std::vector<uint32_t> plain(256 * 2 * 192 * 2);
+        render3d(in, 2, plain.data());
+        tex3d::texture_pack_open(dir, {});
+        for (int scale : {1, 2, 3}) {
+            const int w = 256 * scale, h = 192 * scale;
+            std::vector<uint32_t> cpu(static_cast<size_t>(w) * h), gpu(cpu.size(), 0xDEADBEEFu);
+            render3d(in, scale, cpu.data());
+            if (!gl3d_render(in, scale, gpu.data(), false)) {
+                std::printf("FAIL replacement textures x%d: OpenGL error\n", scale);
+                return 1;
+            }
+            const Diff d = compare(cpu, gpu);
+            const double part = static_cast<double>(d.differ) / static_cast<double>(d.pixels);
+            // Where they differ, the graphics card has a neighbor's texel (it changes texels up to a pixel
+            // later, as with the textures themselves); a wrong texel anywhere else would be a fault.
+            long elsewhere = 0;
+            for (int y = 1; y + 1 < h; ++y)
+                for (int x = 1; x + 1 < w; ++x) {
+                    const size_t i = static_cast<size_t>(y) * w + x;
+                    if (compare({cpu[i]}, {gpu[i]}).differ == 0) continue;
+                    bool near = false;
+                    for (const size_t j : {i - 1, i + 1, i - static_cast<size_t>(w), i + static_cast<size_t>(w)})
+                        near |= compare({cpu[j]}, {gpu[i]}).differ == 0;
+                    elsewhere += !near;
+                }
+            bool changed = true;
+            if (scale == 2) changed = compare(plain, cpu).differ > static_cast<long>(cpu.size() / 10);
+            const bool ok = part <= 0.02 && changed && elsewhere * 1000 <= d.pixels;
+            ++run;
+            if (!ok) ++failed;
+            std::printf("%s %-28s x%d     : %6.3f%% of pixels differ (allowed 2.0%%), %ld not by a neighbor's texel%s\n", ok ? "ok  " : "FAIL",
+                        "replacement textures", scale, part * 100, elsewhere, changed ? "" : ", but the pictures are not drawn");
+        }
+        tex3d::texture_pack_close();
+        fs::remove_all(dir);
+    }
+
     const Gl3dStats st = gl3d_stats();
     std::printf("render3d_gl tests: %d run, %d failed (%llu frames, %llu draw calls, %llu texture uploads, %llu atlas resets)\n", run, failed,
                 static_cast<unsigned long long>(st.frames), static_cast<unsigned long long>(st.draws),

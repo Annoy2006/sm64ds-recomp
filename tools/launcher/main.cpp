@@ -23,6 +23,7 @@
 
 #include "build_game.hpp"
 #include "config.hpp"
+#include "export.hpp"
 #include "platform.hpp"
 #include "program.hpp"
 #include "rom_info.hpp"
@@ -33,7 +34,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.19";
+constexpr const char* kVersion = "0.20";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -42,6 +43,7 @@ struct Options {
     double game_seconds = 60;
     bool no_build = false;  // stop after the recompilation
     bool choose_rom = false;
+    bool export_textures = false;  // only export the pictures (data/textures/export), then stop
     bool yes = false;  // no questions, no pause: for tests and scripts
 };
 
@@ -599,7 +601,7 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
                                                {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""},
                                                {"pad", "ds"},        {"analog", "1"},     {"stick_run", "1"},
-                                               {"camera_invert", "0"}, {"renderer", "gpu"}};
+                                               {"camera_invert", "0"}, {"renderer", "gpu"}, {"texture_dump", "0"}};
     {
         std::istringstream in(read_text(file));
         for (std::string l; std::getline(in, l);) {
@@ -617,6 +619,9 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "save=" << utf8(data / "saves" / (game_code + ".sav")) << "\n"
       << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
       << "screenshots=" << utf8(data / "screens" / "fenster") << "\n"
+      << "# Eigene Texturen: Bilder in textures\\ersetzen ersetzen die Textur mit der Kennung in ihrem Namen\n"
+      << "# (name__0123456789abcdef.png, wie der Export sie nennt); F5 im Spiel lädt sie neu.\n"
+      << "textures=" << utf8(data / "textures") << "\n"
       << "# Fenstergröße beim Start: 1, 2, 3 ... (mal 342 x 192 bei single und 16:9, 256 x 192 bei 4:3,\n"
       << "# 256 x 384 bei dual), 0 = passend zum Bildschirm.\n"
       << "scale=" << kept["scale"] << "\n"
@@ -649,7 +654,10 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "stick_run=" << kept["stick_run"] << "\n"
       << "# Rechter Stick dreht die Kamera: 0 = nach rechts gedrückt schaut Mario nach rechts, 1 = umgekehrt;\n"
       << "# im Spiel mit F10.\n"
-      << "camera_invert=" << kept["camera_invert"] << "\n";
+      << "camera_invert=" << kept["camera_invert"] << "\n"
+      << "# 1 = jede Textur, die das Spiel zeichnet, einmal nach textures\\gesehen schreiben (schon passend zum\n"
+      << "# Ersetzen benannt), für Texturen, die der Export nicht findet; 0 = aus.\n"
+      << "texture_dump=" << kept["texture_dump"] << "\n";
     if (!f) throw Failure("Konnte " + rc::path_text(file) + " nicht schreiben.");
 #ifdef _WIN32
     if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
@@ -658,6 +666,49 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     (void)base;
     (void)default_data;
 #endif
+}
+
+// The folder of the ROM's files in dsd's extraction (files_dir in its config.yaml; "files" if it has none).
+fs::path rom_files_dir(const fs::path& extract) {
+    std::istringstream in(read_text(extract / "config.yaml"));
+    for (std::string l; std::getline(in, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        const size_t at = l.find("files_dir:");
+        if (at == std::string::npos || l.find_first_not_of(' ') != at) continue;
+        std::string v = l.substr(at + 10);
+        v.erase(0, v.find_first_not_of(" \t"));
+        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+        if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) v = v.substr(1, v.size() - 2);
+        if (!v.empty()) return extract / path_from_utf8(v);
+    }
+    return extract / "files";
+}
+
+// The pictures of the user's own ROM: every model's textures with the model as OBJ, the 2D graphics.
+void export_textures(Report& report, const fs::path& extract, const fs::path& data) {
+    report.title("Texturen exportieren");
+    const fs::path files = rom_files_dir(extract), out = data / "textures" / "export";
+    if (!fs::is_directory(files)) throw Failure("Dateien des entpackten ROMs nicht gefunden: " + rc::path_text(files));
+    fs::create_directories(data / "textures" / "ersetzen");
+    report.line("Lese die Modelle und 2D-Grafiken aus " + rc::path_text(files) + " ...");
+    const auto started = std::chrono::steady_clock::now();
+    const assets::ExportResult r = assets::export_all(files, out, [](const std::string& l) { std::cout << l << "\n" << std::flush; });
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+    report.line("Fertig nach " + std::to_string(seconds) + " s: " + std::to_string(r.models) + " Modelle mit " + std::to_string(r.textures) +
+                " Texturen, " + std::to_string(r.objs) + " davon als OBJ für Blender;");
+    report.line(std::to_string(r.screens) + " 2D-Bilder, " + std::to_string(r.sheets) + " Kachelblätter, " + std::to_string(r.palettes) +
+                " Paletten. Nicht exportiert: " + std::to_string(r.failed) + " (Gründe in der Übersicht).");
+    for (size_t i = 0; i < r.problems.size() && i < 10; ++i) report.line("  " + r.problems[i]);
+    report.line("Ordner:    " + rc::path_text(out) + " (3d: je Modell ein Ordner, 2d: nach Ordnern des Spiels)");
+    report.line("Übersicht: " + rc::path_text(out / "uebersicht.txt"));
+    report.line("");
+    report.line("Ersetzen im Spiel: eine Textur bearbeiten (gern größer, 2-, 4-, 8- oder 16-mal, höchstens 1024 x 1024),");
+    report.line("den Teil \"__\" und die 16 Zeichen danach im Namen lassen und das Bild nach");
+    report.line(rc::path_text(data / "textures" / "ersetzen") + " legen (Unterordner sind erlaubt). Das Spiel nimmt");
+    report.line("es beim nächsten Start; im Fenster lädt F5 die Bilder sofort neu. Für 2D-Grafik geht das Ersetzen noch nicht.");
+    report.line("Fehlt eine Textur im Export (z. B. aus einer Animation): texture_dump=1 in game_settings.txt schreibt");
+    report.line("jede Textur, die das Spiel zeichnet, nach data\\textures\\gesehen, schon passend benannt.");
+    report.line("Die Bilder stammen aus deinem ROM: nur für dich, nicht weitergeben oder hochladen.");
 }
 
 Options parse(const std::vector<std::string>& args) {
@@ -681,10 +732,13 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--no-build") o.no_build = true;
         else if (a == "--fetch-toolchain") o.fetch_toolchain = rc::path_text(value());
         else if (a == "--yes") o.yes = true;
+        else if (a == "--export-textures") o.export_textures = true;
         else if (a == "--help" || a == "-h") {
             std::cout << "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
                          "              [--decomp-config DATEI] [--extracted ORDNER] [--cxx DATEI]\n"
-                         "              [--runtime ORDNER] [--sdl3 ORDNER] [--game-seconds N] [--no-build] [--yes]\n";
+                         "              [--runtime ORDNER] [--sdl3 ORDNER] [--game-seconds N] [--no-build] [--yes]\n"
+                         "              [--export-textures]\n"
+                         "  --export-textures: nur die Texturen, Modelle und 2D-Grafik nach data\\textures\\export\n";
             std::exit(0);
         } else throw Failure("Unbekannte Option: " + a);
     }
@@ -732,112 +786,119 @@ int main(int argc, char** argv) {
         const fs::path rom_config = extract / "config.yaml";
         if (!fs::exists(rom_config)) throw Failure("Entpacktes ROM nicht gefunden: " + rc::path_text(rom_config));
 
-        const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
-        const fs::path learned = data / "learned_entries.txt";
-        recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned);
-        if (!opt.no_build) {
-            const Say say = [&](const std::string& s) { report.line(s); };
-            const Say console = [](const std::string& s) { std::cout << s << "\n"; };
-            const fs::path runtime = opt.runtime.value_or(base / "runtime");
-            report.title("Spiel bauen");
-            const Toolchain tc = ensure_toolchain(say, base / "tools", opt.yes, opt.cxx);
-            const fs::path sdl3 = opt.sdl3.value_or(base / "sdl3");
-            const bool window = fs::exists(sdl3 / "include" / "SDL3" / "SDL.h");
-            BuildResult built = build_game(say, tc, runtime, data / "gen", data / "build", logs, sdl3);
-            if (opt.game_seconds > 0) {
-                report.title("Testlauf");
-                report.line("Starte das Spiel für " + std::to_string(static_cast<int>(opt.game_seconds)) +
-                            " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto und eines vom Bild danach.");
-                report.line("Um über das Titelbild hinauszukommen, berührt der Testlauf jeweils eine halbe Sekunde nach einem");
-                report.line("Foto den unteren Bildschirm oder drückt A oder Start (im Protokoll: \"input:\"). Er spielt mit");
-                report.line("einer Kopie des Spielstands (data\\saves\\testlauf.sav). Ändert sich 3 Sekunden lang nichts auf den");
-                report.line("Bildschirmen, schreibt das Spiel ins Protokoll, wo seine Threads stehen (\"stall:\") ...");
-                // A call into code no recompiled function starts at: learn the address as an entry point,
-                // translate and build again (only the changed files), start again.
-                constexpr int kMaxRounds = 40;
-                GameRun run;
-                for (int round = 1;; ++round) {
-                    std::cout << "Testlauf " << round << " ...\n" << std::flush;
-                    run = start_game(opt, built.exe, rom, extract, data, logs, info.game_code);
-                    if (!run.missing) break;
-                    std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
-                    const rc::LearnedEntry& e = *run.missing;
-                    bool known = false;
-                    for (const rc::LearnedEntry& k : entries) known |= k.module == e.module && k.addr == e.addr;
-                    const std::string what = e.module + " 0x" + hex(e.addr, 8) + (e.thumb ? " (Thumb)" : " (ARM)") + ", " +
-                                             (e.note.rfind("after ", 0) == 0 ? "zuletzt betreten: " + e.note.substr(6) : e.note);
-                    if (known) {
-                        report.line("Fehlender Einsprung " + what + " war schon gelernt, wurde aber nicht übernommen.");
-                        break;
+        if (opt.export_textures) {
+            export_textures(report, extract, data);
+        } else {
+            const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
+            const fs::path learned = data / "learned_entries.txt";
+            recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned);
+            if (!opt.no_build) {
+                const Say say = [&](const std::string& s) { report.line(s); };
+                const Say console = [](const std::string& s) { std::cout << s << "\n"; };
+                const fs::path runtime = opt.runtime.value_or(base / "runtime");
+                report.title("Spiel bauen");
+                const Toolchain tc = ensure_toolchain(say, base / "tools", opt.yes, opt.cxx);
+                const fs::path sdl3 = opt.sdl3.value_or(base / "sdl3");
+                const bool window = fs::exists(sdl3 / "include" / "SDL3" / "SDL.h");
+                BuildResult built = build_game(say, tc, runtime, data / "gen", data / "build", logs, sdl3);
+                if (opt.game_seconds > 0) {
+                    report.title("Testlauf");
+                    report.line("Starte das Spiel für " + std::to_string(static_cast<int>(opt.game_seconds)) +
+                                " Sekunden ohne Fenster; alle 5 Sekunden ein Bildschirmfoto und eines vom Bild danach.");
+                    report.line("Um über das Titelbild hinauszukommen, berührt der Testlauf jeweils eine halbe Sekunde nach einem");
+                    report.line("Foto den unteren Bildschirm oder drückt A oder Start (im Protokoll: \"input:\"). Er spielt mit");
+                    report.line("einer Kopie des Spielstands (data\\saves\\testlauf.sav). Ändert sich 3 Sekunden lang nichts auf den");
+                    report.line("Bildschirmen, schreibt das Spiel ins Protokoll, wo seine Threads stehen (\"stall:\") ...");
+                    // A call into code no recompiled function starts at: learn the address as an entry point,
+                    // translate and build again (only the changed files), start again.
+                    constexpr int kMaxRounds = 40;
+                    GameRun run;
+                    for (int round = 1;; ++round) {
+                        std::cout << "Testlauf " << round << " ...\n" << std::flush;
+                        run = start_game(opt, built.exe, rom, extract, data, logs, info.game_code);
+                        if (!run.missing) break;
+                        std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
+                        const rc::LearnedEntry& e = *run.missing;
+                        bool known = false;
+                        for (const rc::LearnedEntry& k : entries) known |= k.module == e.module && k.addr == e.addr;
+                        const std::string what = e.module + " 0x" + hex(e.addr, 8) + (e.thumb ? " (Thumb)" : " (ARM)") + ", " +
+                                                 (e.note.rfind("after ", 0) == 0 ? "zuletzt betreten: " + e.note.substr(6) : e.note);
+                        if (known) {
+                            report.line("Fehlender Einsprung " + what + " war schon gelernt, wurde aber nicht übernommen.");
+                            break;
+                        }
+                        if (round == kMaxRounds) {
+                            report.line("Nach " + std::to_string(kMaxRounds) + " Durchläufen abgebrochen; beim nächsten Start geht es weiter.");
+                            break;
+                        }
+                        report.line("Durchlauf " + std::to_string(round) + ": Einsprung " + what + " gelernt.");
+                        for (const std::string& c : run.missing_context) report.line("    " + c);
+                        entries.push_back(e);
+                        rc::write_learned_entries(learned, entries);
+                        std::cout << "Neuer Einsprung gelernt, übersetze und baue neu ...\n" << std::flush;
+                        recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned, true);
+                        built = build_game(console, tc, runtime, data / "gen", data / "build", logs, sdl3);
                     }
-                    if (round == kMaxRounds) {
-                        report.line("Nach " + std::to_string(kMaxRounds) + " Durchläufen abgebrochen; beim nächsten Start geht es weiter.");
-                        break;
-                    }
-                    report.line("Durchlauf " + std::to_string(round) + ": Einsprung " + what + " gelernt.");
-                    for (const std::string& c : run.missing_context) report.line("    " + c);
-                    entries.push_back(e);
-                    rc::write_learned_entries(learned, entries);
-                    std::cout << "Neuer Einsprung gelernt, übersetze und baue neu ...\n" << std::flush;
-                    recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned, true);
-                    built = build_game(console, tc, runtime, data / "gen", data / "build", logs, sdl3);
+                    report_run(report, run, logs);
+                    last_run_code = run.code;
                 }
-                report_run(report, run, logs);
-                last_run_code = run.code;
+                write_game_settings(built.exe, rom, extract, data, info.game_code, base, !opt.data);
+                if (window) {
+                    report.title("Spielen");
+    #ifdef _WIN32
+                    report.line(opt.data ? "Starten: " + rc::path_text(built.exe) + " (ohne Argumente)"
+                                         : "Starten: Spielen.bat (neben SM64DS-Recomp.exe) oder " + rc::path_text(built.exe));
+    #else
+                    report.line("Starten: " + rc::path_text(built.exe) + " (ohne Argumente)");
+    #endif
+                    report.line("Bild:   Ein großes Bild in 16:9 (das 3D zeigt seitlich mehr), der Touchscreen klein in 4:3 unten");
+                    report.line("        rechts, etwa 1 cm vom Rand. In Menüs und Minispielen ist der Touchscreen groß. Tab tauscht");
+                    report.line("        die beiden Bilder bis zur nächsten Szene.");
+                    report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
+                    report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem Bild des");
+                    report.line("        Touchscreens (groß oder klein) = Touchscreen.");
+                    report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto, 3D");
+                    report.line("        zeichnen (Grafikkarte oder Prozessor), Anordnung (ein Bild + Karte oder zwei Bilder");
+                    report.line("        übereinander), Bildformat 16:9 oder 4:3, Größe des kleinen Bildes, Vollbild, Gamepad-");
+                    report.line("        Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit dem Stick, Kamera (normal oder");
+                    report.line("        umgekehrt). Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
+                    report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
+                    report.line("        Fehlersuche, wenn das Spiel hängt. F5 = eigene Texturen neu laden (siehe unten).");
+                    report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter");
+                    report.line("        \"Gamepad\" umgestellt, nach Beschriftung wie auf Xbox-Pads und dem ROG Ally (A = A, B = B,");
+                    report.line("        X = X, Y = Y). Schultertasten und Trigger = L/R, Steuerkreuz = Steuerkreuz. Der linke Stick");
+                    report.line("        steuert Mario in den Leveln stufenlos (leicht gedrückt geht er, ganz gedrückt rennt er), in");
+                    report.line("        Menüs wirkt er wie das Steuerkreuz; in F10 unter \"Stick\" auf 8 Richtungen umstellbar.");
+                    report.line("        Der rechte Stick dreht die Kamera, je weiter gedrückt, desto schneller (in F10 unter");
+                    report.line("        \"Kamera\" umkehrbar); nach oben holt er sie näher heran, nach unten schiebt er sie weiter");
+                    report.line("        weg (weit, nah, Marios Augen). Linken Stick drücken = Einstellungen (dort: Steuerkreuz");
+                    report.line("        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen.");
+                    report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
+                    report.line("        Lautstärke in Prozent, resolution=, renderer=, layout=, aspect=, map_size=, touch_scenes=,");
+                    report.line("        fullscreen=, pad=, analog=, stick_run=, camera_invert=, texture_dump=).");
+                    report.line("Texturen: Texturen-exportieren.bat (oder SM64DS-Recomp.exe --export-textures) legt alle Texturen,");
+                    report.line("        die Modelle als OBJ für Blender und die 2D-Grafik nach data\\textures\\export. Bearbeitete");
+                    report.line("        Texturen (auch größer) in data\\textures\\ersetzen ersetzen die originalen im Spiel.");
+                } else {
+                    report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
+                }
+                const bool play_now = window && !opt.yes && (opt.game_seconds <= 0 || last_run_code == 0) &&
+                                      ask(opt, "\nSpiel jetzt im Fenster starten?", true);
+                if (play_now) {
+                    std::cout << "Starte " << rc::path_text(built.exe) << " ...\n" << std::flush;
+                    const int code = run_process_console(built.exe, {});
+                    report.line("Spiel im Fenster beendet (Code " + std::to_string(code) + "); Protokoll: " +
+                                rc::path_text(logs / "game-window.log"));
+                }
             }
-            write_game_settings(built.exe, rom, extract, data, info.game_code, base, !opt.data);
-            if (window) {
-                report.title("Spielen");
-#ifdef _WIN32
-                report.line(opt.data ? "Starten: " + rc::path_text(built.exe) + " (ohne Argumente)"
-                                     : "Starten: Spielen.bat (neben SM64DS-Recomp.exe) oder " + rc::path_text(built.exe));
-#else
-                report.line("Starten: " + rc::path_text(built.exe) + " (ohne Argumente)");
-#endif
-                report.line("Bild:   Ein großes Bild in 16:9 (das 3D zeigt seitlich mehr), der Touchscreen klein in 4:3 unten");
-                report.line("        rechts, etwa 1 cm vom Rand. In Menüs und Minispielen ist der Touchscreen groß. Tab tauscht");
-                report.line("        die beiden Bilder bis zur nächsten Szene.");
-                report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
-                report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem Bild des");
-                report.line("        Touchscreens (groß oder klein) = Touchscreen.");
-                report.line("        F10 = Einstellungen: 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x oder Auto, 3D");
-                report.line("        zeichnen (Grafikkarte oder Prozessor), Anordnung (ein Bild + Karte oder zwei Bilder");
-                report.line("        übereinander), Bildformat 16:9 oder 4:3, Größe des kleinen Bildes, Vollbild, Gamepad-");
-                report.line("        Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit dem Stick, Kamera (normal oder");
-                report.line("        umgekehrt). Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
-                report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
-                report.line("        Fehlersuche, wenn das Spiel hängt.");
-                report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter");
-                report.line("        \"Gamepad\" umgestellt, nach Beschriftung wie auf Xbox-Pads und dem ROG Ally (A = A, B = B,");
-                report.line("        X = X, Y = Y). Schultertasten und Trigger = L/R, Steuerkreuz = Steuerkreuz. Der linke Stick");
-                report.line("        steuert Mario in den Leveln stufenlos (leicht gedrückt geht er, ganz gedrückt rennt er), in");
-                report.line("        Menüs wirkt er wie das Steuerkreuz; in F10 unter \"Stick\" auf 8 Richtungen umstellbar.");
-                report.line("        Der rechte Stick dreht die Kamera, je weiter gedrückt, desto schneller (in F10 unter");
-                report.line("        \"Kamera\" umkehrbar); nach oben holt er sie näher heran, nach unten schiebt er sie weiter");
-                report.line("        weg (weit, nah, Marios Augen). Linken Stick drücken = Einstellungen (dort: Steuerkreuz");
-                report.line("        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen.");
-                report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
-                report.line("        Lautstärke in Prozent, resolution=, renderer=, layout=, aspect=, map_size=, touch_scenes=,");
-                report.line("        fullscreen=, pad=, analog=, stick_run=, camera_invert=).");
-            } else {
-                report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
-            }
-            const bool play_now = window && !opt.yes && (opt.game_seconds <= 0 || last_run_code == 0) &&
-                                  ask(opt, "\nSpiel jetzt im Fenster starten?", true);
-            if (play_now) {
-                std::cout << "Starte " << rc::path_text(built.exe) << " ...\n" << std::flush;
-                const int code = run_process_console(built.exe, {});
-                report.line("Spiel im Fenster beendet (Code " + std::to_string(code) + "); Protokoll: " +
-                            rc::path_text(logs / "game-window.log"));
-            }
-        }
 
-        report.title("Wie es weitergeht");
-        report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik, Ton und Eingabe im Fenster; das");
-        report.line("3D-Bild auf Wunsch in bis zu 8-facher Auflösung und in 16:9 (F10). Der");
-        report.line("Testlauf zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens, sein Ton in");
-        report.line("data\\logs\\testlauf.wav. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht kannte,");
-        report.line("lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");
+            report.title("Wie es weitergeht");
+            report.line("Das Spiel läuft aus dem übersetzten Code, mit 2D- und 3D-Grafik, Ton und Eingabe im Fenster; das");
+            report.line("3D-Bild auf Wunsch in bis zu 8-facher Auflösung und in 16:9 (F10). Der");
+            report.line("Testlauf zeigt, wie weit es kommt; seine Bildschirmfotos liegen in data\\screens, sein Ton in");
+            report.line("data\\logs\\testlauf.wav. Ruft das Spiel Code an einer Stelle auf, die der Recompiler nicht kannte,");
+            report.line("lernt das Programm sie (data\\learned_entries.txt), baut neu und startet noch einmal.");
+        }
     } catch (const std::exception& e) {
         report.line("");
         report.line(std::string("FEHLER: ") + e.what());

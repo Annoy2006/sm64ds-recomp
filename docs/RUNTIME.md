@@ -491,6 +491,46 @@ Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenst
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut
 das in seinen letzten 15 s mit 4x und 16:9.
 
+## Texturen: Export und Ersetzen
+
+**Export** (`tools/assets/`, im Starter als `--export-textures`, im Paket `Texturen-exportieren.bat`):
+liest die Dateien des entpackten ROMs (dsd, `files_dir` aus dessen `config.yaml`) auf dem Rechner des
+Nutzers und schreibt nach `data/textures/export`; nichts davon gehört ins Repository.
+- Modelle (`*.bmd`, mit "LZ77"-Kennung gepackt oder nicht; `bmd.cpp`): Aufbau nach dem Decomp
+  (`include/BMD_File.h`, `ModelComponents.cpp`, `Model4.cpp`): Knochen, Display-Listen je Material,
+  Texturen, Paletten, Materialien, alle Verweise relativ zum Dateianfang und gegen die Dateigröße geprüft.
+- Texturen: jede Kombination aus Textur, Palette und Farbe-0-Einstellung, die ein Material nennt, über
+  `tex3d::Texture` dekodiert, also genau wie der Renderer. Texturen ohne Material bekommen die Palette
+  gleichen Namens (oder `_pl`), sonst die erste (in der Übersicht als geraten markiert). Bei 4x4-Blöcken
+  liegen die Blockindizes direkt hinter den Texeln (`LoadCompressedTextureToVram(data, size, data + size)`).
+- OBJ: die Ruhepose wie `ModelComponents` (Knochenmatrix aus Skalierung, Drehung in 1/4096 Umdrehungen und
+  Verschiebung, mal der des Elternknochens; gewichtete Matrizen in der Ruhepose Einheitsmatrizen), die
+  Matrix-Slots der Display-Listen über die Transform-Tabelle, Vertices mal 2^scaleShift, Texturkoordinaten
+  durch die Texturmatrix des Materials (Modus 1 wie `func_02044b30`), Dreiecke, Vierecke und Streifen. Nur
+  Knochen mit Bit 0 in den Flags (die `Render` zeichnet), je Knochen ein Objekt.
+- 2D: Kacheln (`_ncg`/`_icg`), Palette (`_ncl`/`_icl`) und Bildschirm (`_nsc`/`_isc`) desselben Ordners
+  nach dem längsten gemeinsamen Namensanfang gepaart, oft ohne Kennung mit LZ77 gepackt (nur entpackt, wenn
+  der Strom genau die Datei füllt). 4 oder 8 Bit nach dem Namen, sonst nach den Paletten-Nummern im
+  Bildschirm. Kacheln ohne Bildschirm als Blatt mit 16 Kacheln je Zeile.
+
+**Kennung** (`tex3d::identity`, `render3d_tex.hpp`): FNV-1a über Format, Größe, Farbe-0-Bit, die Bytes der
+Texel (bei 4x4-Blöcken mit ihren Indizes) und die Paletteneinträge vom Anfang bis zum letzten benutzten,
+unabhängig davon, wo die Textur im VRAM liegt. Export und Spiel rechnen sie mit derselben Funktion. Die
+Dateinamen enden auf `__<16 Hex-Ziffern>.png`.
+
+**Ersetzen** (`texture_pack.cpp`): `textures=` in `game_settings.txt` nennt den Ordner; Bilder in
+`ersetzen/` (mit Unterordnern) werden beim Start gefunden und beim ersten Gebrauch dekodiert (eigener
+PNG-Leser `png_codec.cpp`: alle Farbtypen, 1 bis 16 Bit, tRNS, Adam7). Der Textur-Cache fragt beim
+Dekodieren jeder Textur nach einem Ersatz. Größere Bilder werden auf das 2-, 4-, 8- oder 16-fache der
+Textur gebracht (höchstens 1024 je Seite, sonst mit Vormultiplikation des Alphas umgerechnet). Beide
+Renderer lesen sie mit der feineren Auflösung: `Texture::shift`, auf der Grafikkarte in den unteren drei
+Bits der Texturangabe am Vertex. Alpha bleibt wie das Format der Textur: Stufen bei A3I5/A5I3, sonst an
+oder aus (damit undurchsichtige Polygone im selben Durchgang bleiben). Farben, die eine 5-Bit-Farbe ergibt,
+werden wie vom DS auf 6 Bit erweitert, darum ändert ein unverändert zurückgelegtes Bild nichts. F5 im
+Fenster sucht den Ordner neu (eine Generationsnummer lässt den Cache neu dekodieren). Mit
+`texture_dump=1` schreibt das Spiel jede gezeichnete Textur einmal nach `gesehen/`, schon passend benannt.
+Noch nicht: 2D-Grafik ersetzen.
+
 ## Spiel-Host
 
 `game.cpp` (`run_game`) verbindet alles: ROM laden, Runtime zurücksetzen, Module des übersetzten Codes
@@ -557,7 +597,18 @@ neben das Spiel kopiert.
   Capture), die Tabellen des Treibers, Sequenzen mit Noten, Variablen, Schleifen und Aufrufen, Parameter
   über den FIFO in der Nummerierung von 2004, direkte Kanäle mit Timer und die Hüllkurve; eingebaute Fehler
   (vertauschte Befehlsnummern, falsche Hüllkurve) finden sie.
+  Ersatztexturen: Umrechnen der Größen und des Alphas, Cache mit Ersatz, F5 (Bild weg: wieder das
+  Original), ein Bild aus `gesehen/` unverändert zurückgelegt ergibt dieselben Texel, der Prozessor-
+  Renderer zeichnet ein 4-mal so großes Bild mit der Kante an der richtigen Stelle (1x und 2x).
   Mit SDL3 bauen: `cmake -B build -DSDL3_DIR=.../lib/cmake/SDL3`.
+- `build/assets_test`: der Export mit selbst gebauten Dateien: PNG-Dateien, die Pythons zlib erzeugt hat
+  (`tests/assets/make_png_vectors.py`: alle Filter, Paletten mit tRNS, 1 und 16 Bit, Adam7), PNG und
+  Deflate hin und zurück, LZ77 mit und ohne Kennung, ein Modell mit zwei Knochen (Texturen, Kennung gleich
+  an anderer VRAM-Stelle, 4x4-Blöcke in allen Modi, OBJ mit von Hand gerechneten Positionen), 2D-Bilder,
+  der ganze Export; je 6000 beschädigte Modelle und 20000 beschädigte PNG/zlib-Daten (auch mit
+  AddressSanitizer) stürzen nicht ab.
+- `build/render3d_gl_test`: zusätzlich Ersatztexturen auf beiden Renderern; wo sie sich unterscheiden, nur
+  um einen Nachbartexel an Texelgrenzen.
 - `tests/runtime_asm_test.py`: zwei Assemblerprogramme, recompiliert und auf der Runtime ausgeführt.
   `boot.s` macht, was ein SDK-Spiel beim Start macht (CP15, IRQ-Stack und -Handler, Warteschleife auf
   einen Zähler aus dem Handler, BIOS-Waits aus ARM und Thumb, Divider, Wurzel, DMA, Timer). `threads.s`

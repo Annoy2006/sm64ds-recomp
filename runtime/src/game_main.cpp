@@ -55,6 +55,9 @@ int usage() {
                  "            [--resolution-at SECONDS] [--input FRAME+FRAMES=WHAT,...]\n"
                  "            [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]\n"
                  "            [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0] [--camera-invert 0|1] [--renderer gpu|cpu]\n"
+                 "            [--textures DIR] [--texture-dump 0|1]\n"
+                 "  --textures: replacement textures in DIR/ersetzen (name__IDENTITY.png); F5 in the window looks again\n"
+                 "  --texture-dump: 1: each texture drawn is written to DIR/gesehen once, named for DIR/ersetzen\n"
                  "  --layout: single (one big picture, the other small at the bottom right; default) or dual (both screens)\n"
                  "  --aspect: the big picture 16:9 (the 3D wider; default) or 4:3; --map-size: the small one, 15-50%% of the height\n"
                  "  --touch-scenes: the scenes (class names, NAME* for a prefix) in which the touchscreen is big\n"
@@ -115,12 +118,12 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
         const size_t eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-        if (key == "rom" || key == "extract" || key == "save" || key == "screenshots") {
+        if (key == "rom" || key == "extract" || key == "save" || key == "screenshots" || key == "textures") {
             out.emplace_back("--" + key);
             out.push_back(utf8_path(value));
         } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
                    key == "aspect" || key == "map_size" || key == "touch_scenes" || key == "pad" || key == "analog" ||
-                   key == "stick_run" || key == "camera_invert" || key == "renderer") {
+                   key == "stick_run" || key == "camera_invert" || key == "renderer" || key == "texture_dump") {
             std::string option = "--" + key;
             for (char& c : option)
                 if (c == '_') c = '-';
@@ -140,7 +143,8 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
 int main(int argc, char** argv) {
     ds::GameOptions options;
     uint32_t dump_addr = 0, dump_count = 0;
-    bool resolution_given = false;
+    bool resolution_given = false, texture_dump = false;
+    std::filesystem::path textures;
     std::vector<std::filesystem::path> args = arguments(argc, argv);
     // Started by itself (double click, Spielen.bat): the settings the launcher wrote.
     const bool from_settings = args.empty();
@@ -192,13 +196,21 @@ int main(int argc, char** argv) {
         }
         const std::filesystem::path* p = value();
         if (!p) return usage();
-        const std::string v =
-            a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" || a == "--wav" ? std::string() : p->string();
+        const std::string v = a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" || a == "--wav" || a == "--textures"
+                                  ? std::string()
+                                  : p->string();
         if (a == "--rom") options.rom_path = *p;
         else if (a == "--extract") options.extract_dir = *p;
         else if (a == "--save") options.save_path = *p;
         else if (a == "--screenshots") options.screenshot_dir = *p;
         else if (a == "--wav") options.wav_path = *p;
+        else if (a == "--textures") textures = *p;
+        else if (a == "--texture-dump") {
+            if (!ds::parse_on_off(v, texture_dump)) {
+                std::fprintf(stderr, "--texture-dump: not \"%s\"\n", v.c_str());
+                if (!from_settings) return usage();
+            }
+        }
         else if (a == "--volume") options.frontend.volume = std::atoi(v.c_str());
         else if (a == "--shot-every") options.screenshot_every = std::strtoull(v.c_str(), nullptr, 0);
         else if (a == "--seconds") options.seconds = std::atof(v.c_str());
@@ -247,6 +259,13 @@ int main(int argc, char** argv) {
         else return usage();
     }
     if (options.rom_path.empty()) return usage();
+    // The textures folder: replacements in ersetzen/, with texture_dump each texture drawn into gesehen/.
+    if (!textures.empty()) {
+        options.textures_dir = textures / "ersetzen";
+        if (texture_dump) options.textures_seen_dir = textures / "gesehen";
+        std::error_code ec;
+        std::filesystem::create_directories(options.textures_dir, ec);
+    }
     // Without a window, high resolution only when asked for (Auto has no window to fit).
     if (!options.window && !resolution_given) options.frontend.resolution = 1;
     if (!options.window && options.frontend.resolution == 0) options.frontend.resolution = 1;
