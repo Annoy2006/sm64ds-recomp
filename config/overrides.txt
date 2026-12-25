@@ -27,3 +27,7 @@ main:func_02009e70 = hook hle_camera_before
 main:func_02009e70 = after hle_camera_after
 ov002:func_ov002_020ca940 = hook hle_zoom_before
 ov002:func_ov002_020ca940 = after hle_zoom_after
+# Replacement models (runtime/src/model_pack.hpp): the display lists the game sends, MI_SendGXCommand and
+# MI_SendGXCommandAsync (by address: the names may change in the decomp project's configuration)
+itcm:0x01ffde98 = hook hle_gx_send_hook
+main:0x0205a358 = hook hle_gx_send_hook

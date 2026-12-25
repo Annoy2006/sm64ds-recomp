@@ -55,8 +55,9 @@ int usage() {
                  "            [--resolution-at SECONDS] [--input FRAME+FRAMES=WHAT,...]\n"
                  "            [--layout single|dual] [--aspect 16:9|4:3] [--map-size PERCENT] [--touch-scenes LIST] [--wide]\n"
                  "            [--pad ds|xbox] [--analog 1|0] [--stick-run 1|0] [--camera-invert 0|1] [--renderer gpu|cpu]\n"
-                 "            [--textures DIR] [--texture-dump 0|1]\n"
+                 "            [--textures DIR] [--texture-dump 0|1] [--models DIR]\n"
                  "  --textures: replacement textures in DIR/ersetzen (name__IDENTITY.png); F5 in the window looks again\n"
+                 "  --models: replacement models, the *.smdl files the launcher made in DIR\n"
                  "  --texture-dump: 1: each texture drawn is written to DIR/gesehen once, named for DIR/ersetzen\n"
                  "  --layout: single (one big picture, the other small at the bottom right; default) or dual (both screens)\n"
                  "  --aspect: the big picture 16:9 (the 3D wider; default) or 4:3; --map-size: the small one, 15-50%% of the height\n"
@@ -118,7 +119,7 @@ std::vector<std::filesystem::path> settings_arguments(const std::filesystem::pat
         const size_t eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-        if (key == "rom" || key == "extract" || key == "save" || key == "screenshots" || key == "textures") {
+        if (key == "rom" || key == "extract" || key == "save" || key == "screenshots" || key == "textures" || key == "models") {
             out.emplace_back("--" + key);
             out.push_back(utf8_path(value));
         } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
@@ -196,7 +197,8 @@ int main(int argc, char** argv) {
         }
         const std::filesystem::path* p = value();
         if (!p) return usage();
-        const std::string v = a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" || a == "--wav" || a == "--textures"
+        const std::string v = a == "--rom" || a == "--extract" || a == "--save" || a == "--screenshots" || a == "--wav" || a == "--textures" ||
+                                          a == "--models"
                                   ? std::string()
                                   : p->string();
         if (a == "--rom") options.rom_path = *p;
@@ -205,6 +207,7 @@ int main(int argc, char** argv) {
         else if (a == "--screenshots") options.screenshot_dir = *p;
         else if (a == "--wav") options.wav_path = *p;
         else if (a == "--textures") textures = *p;
+        else if (a == "--models") options.models_dir = *p;
         else if (a == "--texture-dump") {
             if (!ds::parse_on_off(v, texture_dump)) {
                 std::fprintf(stderr, "--texture-dump: not \"%s\"\n", v.c_str());

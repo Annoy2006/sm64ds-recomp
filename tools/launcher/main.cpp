@@ -24,6 +24,7 @@
 #include "build_game.hpp"
 #include "config.hpp"
 #include "export.hpp"
+#include "replace.hpp"
 #include "platform.hpp"
 #include "program.hpp"
 #include "rom_info.hpp"
@@ -34,7 +35,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.21";
+constexpr const char* kVersion = "0.22";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -44,6 +45,7 @@ struct Options {
     bool no_build = false;  // stop after the recompilation
     bool choose_rom = false;
     bool export_textures = false;  // only export the pictures (data/textures/export), then stop
+    bool convert_models = false;   // only turn the user's models (data/modelle) into replacements, then stop
     bool yes = false;  // no questions, no pause: for tests and scripts
 };
 
@@ -396,7 +398,7 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
                                  "--seconds", std::to_string(seconds), "--status", "2",
                                  "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput,
                                  "--wav", logs / "testlauf.wav", "--resolution", std::to_string(kHiresScale),
-                                 "--resolution-at", std::to_string(hires_at), "--wide"},
+                                 "--resolution-at", std::to_string(hires_at), "--wide", "--models", data / "modelle" / "gebaut"},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -622,6 +624,8 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "# Eigene Texturen: Bilder in textures\\ersetzen ersetzen die Textur mit der Kennung in ihrem Namen\n"
       << "# (name__0123456789abcdef.png, wie der Export sie nennt); F5 im Spiel lädt sie neu.\n"
       << "textures=" << utf8(data / "textures") << "\n"
+      << "# Eigene Modelle: aus data\\modelle umgerechnet (Modelle-einbauen.bat); das Spiel liest sie beim Start.\n"
+      << "models=" << utf8(data / "modelle" / "gebaut") << "\n"
       << "# Fenstergröße beim Start: 1, 2, 3 ... (mal 342 x 192 bei single und 16:9, 256 x 192 bei 4:3,\n"
       << "# 256 x 384 bei dual), 0 = passend zum Bildschirm.\n"
       << "scale=" << kept["scale"] << "\n"
@@ -711,6 +715,35 @@ void export_textures(Report& report, const fs::path& extract, const fs::path& da
     report.line("Die Bilder stammen aus deinem ROM: nur für dich, nicht weitergeben oder hochladen.");
 }
 
+// The user's own models (data/modelle): each in place of the game's model of the same name.
+// Alone (Modelle-einbauen.bat) a missing ROM folder is an error; on the way to building the game, a note.
+void convert_models(Report& report, const fs::path& extract, const fs::path& data, bool alone) {
+    report.title("Eigene Modelle");
+    const fs::path files = rom_files_dir(extract), models = data / "modelle", out = models / "gebaut";
+    const std::string missing = "Dateien des entpackten ROMs nicht gefunden: " + rc::path_text(files);
+    if (!fs::is_directory(files)) {
+        if (alone) throw Failure(missing);
+        report.line(missing + "; übersprungen.");
+        return;
+    }
+    fs::create_directories(models);
+    const assets::ModelPackResult r = assets::build_model_packs(files, models, out);
+    if (r.sources == 0) {
+        report.line("Keine eigenen Modelle in " + rc::path_text(models) + ".");
+        report.line("Ein Modell (.dae oder .obj, z. B. aus Blender) ersetzt das Modell des Spiels mit demselben Namen:");
+        report.line("obj_star.dae ersetzt den Stern (obj_star.bmd), obj_star_kara.dae den schon gesammelten. Oder ein");
+        report.line("Ordner mit dem Namen (modelle\\obj_star\\) mit der Datei darin. Die Namen stehen im Texturen-Export");
+        report.line("unter data\\textures\\export\\3d. Danach Modelle-einbauen.bat starten, dann das Spiel.");
+        return;
+    }
+    for (const std::string& l : r.lines) report.line("  " + l);
+    report.line(std::to_string(r.built) + " von " + std::to_string(r.sources) + " Modellen umgerechnet nach " + rc::path_text(out) +
+                "; das Spiel nimmt sie beim nächsten Start.");
+    report.line("Das neue Modell bekommt Größe und Platz des Originals, dessen Material (Textur, Glanz) und dessen");
+    report.line("Bewegung. Steht es im Spiel verdreht, drehe es in Blender und rechne es neu um.");
+    report.line("Die umgerechneten Modelle bleiben bei dir: nicht weitergeben oder hochladen.");
+}
+
 Options parse(const std::vector<std::string>& args) {
     Options o;
     for (size_t i = 1; i < args.size(); ++i) {
@@ -733,12 +766,14 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--fetch-toolchain") o.fetch_toolchain = rc::path_text(value());
         else if (a == "--yes") o.yes = true;
         else if (a == "--export-textures") o.export_textures = true;
+        else if (a == "--models") o.convert_models = true;
         else if (a == "--help" || a == "-h") {
             std::cout << "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
                          "              [--decomp-config DATEI] [--extracted ORDNER] [--cxx DATEI]\n"
                          "              [--runtime ORDNER] [--sdl3 ORDNER] [--game-seconds N] [--no-build] [--yes]\n"
-                         "              [--export-textures]\n"
-                         "  --export-textures: nur die Texturen, Modelle und 2D-Grafik nach data\\textures\\export\n";
+                         "              [--export-textures] [--models]\n"
+                         "  --export-textures: nur die Texturen, Modelle und 2D-Grafik nach data\\textures\\export\n"
+                         "  --models: nur die eigenen Modelle aus data\\modelle für das Spiel umrechnen\n";
             std::exit(0);
         } else throw Failure("Unbekannte Option: " + a);
     }
@@ -788,10 +823,13 @@ int main(int argc, char** argv) {
 
         if (opt.export_textures) {
             export_textures(report, extract, data);
+        } else if (opt.convert_models) {
+            convert_models(report, extract, data, true);
         } else {
             const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
             const fs::path learned = data / "learned_entries.txt";
             recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned);
+            convert_models(report, extract, data, false);
             if (!opt.no_build) {
                 const Say say = [&](const std::string& s) { report.line(s); };
                 const Say console = [](const std::string& s) { std::cout << s << "\n"; };
@@ -879,6 +917,8 @@ int main(int argc, char** argv) {
                     report.line("Texturen: Texturen-exportieren.bat (oder SM64DS-Recomp.exe --export-textures) legt alle Texturen,");
                     report.line("        die Modelle als OBJ für Blender und die 2D-Grafik nach data\\textures\\export. Bearbeitete");
                     report.line("        Texturen (auch größer) in data\\textures\\ersetzen ersetzen die originalen im Spiel.");
+                    report.line("Modelle: eigene Modelle (.dae, .obj) in data\\modelle ersetzen die des Spiels mit demselben");
+                    report.line("        Namen (obj_star.dae den Stern); Modelle-einbauen.bat rechnet sie um (siehe oben).");
                 } else {
                     report.line("(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)");
                 }

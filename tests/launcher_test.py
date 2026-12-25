@@ -192,6 +192,20 @@ def main():
         sys.exit("export: the launcher recompiled as well")
     print(f"launcher: export ok ({pngs[0].name})")
 
+    # 5. The user's models (--models): by the name of the game's model; this one has no bones, so nothing to
+    # replace (tests/assets has the full way), one names no model, and earlier results go.
+    models = data / "modelle"
+    (models / "gebaut").mkdir(parents=True, exist_ok=True)
+    (models / "gebaut/alt.smdl").write_bytes(b"SMDL")
+    (models / "kiste.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    (models / "gibtsnicht.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    out = launcher(*common, "--models", expect=0)
+    expect_text(out, "Eigene Modelle", "kiste.obj -> data/obj/kiste.bmd: das Originalmodell zeichnet nichts",
+                "gibtsnicht.obj: kein Modell gibtsnicht.bmd im ROM", "0 von 2 Modellen umgerechnet")
+    if (models / "gebaut/alt.smdl").exists():
+        sys.exit("models: an earlier result was kept")
+    print("launcher: models ok")
+
 
 def tiny_bmd():
     """A model file with one 8 x 8 texture of 16 colors and its palette, no bones (made up)."""

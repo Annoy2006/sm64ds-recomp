@@ -162,6 +162,8 @@ struct Geometry {
 };
 
 Geometry geo;
+size_t max_polygons = 2048;
+uint32_t max_vertices = 6144;
 bool wide_on = false;  // widescreen (set by the window, on the game's thread like the geometry)
 RenderList render_list;
 std::vector<uint32_t> frame(256 * 192, 0);
@@ -553,7 +555,8 @@ void submit_polygon(const ClipVertex* in, int n) {
         geo.widened = geo.widened || widen;
         const int m = widen ? clip_polygon(v, n, geo.vw + 2 * kWideMargin, geo.vw) : clip_polygon(v, n);
         Polygon3D poly;  // in the wide frame the DS's screen starts kWideMargin pixels from the left
-        if (m > 0 && geo.wide_list.size() < 4096 && geo.wide_vertex_count + m <= 12288 && make_polygon(v, m, kWideMargin, poly)) {
+        if (m > 0 && geo.wide_list.size() < 2 * max_polygons && geo.wide_vertex_count + m <= 2 * max_vertices &&
+            make_polygon(v, m, kWideMargin, poly)) {
             geo.wide_vertex_count += static_cast<uint32_t>(m);
             geo.wide_list.push_back(poly);
         }
@@ -563,7 +566,7 @@ void submit_polygon(const ClipVertex* in, int n) {
     std::copy(in, in + n, v);
     n = clip_polygon(v, n);
     if (n == 0) return;
-    if (geo.list.size() >= 2048 || geo.vertex_count + n > 6144) {
+    if (geo.list.size() >= max_polygons || geo.vertex_count + n > max_vertices) {
         geo.overflow = true;
         return;
     }
@@ -874,7 +877,8 @@ bool gpu3d_read(uint32_t off, uint32_t& value) {
         return true;
     }
     if (off == 0x604) {
-        value = static_cast<uint32_t>(geo.list.size()) | (geo.vertex_count << 16);
+        // As the DS counts (raised limits go past what the register holds).
+        value = static_cast<uint32_t>(std::min<size_t>(geo.list.size(), 2048)) | (std::min<uint32_t>(geo.vertex_count, 6144) << 16);
         return true;
     }
     if (off >= 0x620 && off < 0x630) {
@@ -1050,6 +1054,11 @@ int gpu3d_hires_scale() { return hires.wanted.load(); }
 HiresStats gpu3d_hires_stats() {
     std::lock_guard<std::mutex> lock(hires.mutex);
     return hires_stats;
+}
+
+void gpu3d_set_raised_limits(bool raised) {
+    max_polygons = raised ? 2048 * 16 : 2048;
+    max_vertices = raised ? 6144 * 16 : 6144;
 }
 
 void gpu3d_set_wide(bool on) {

@@ -49,6 +49,8 @@ struct GameOptions {
     // Replacement textures (texture_pack.hpp): pictures in textures_dir; each texture drawn written to
     // textures_seen_dir (empty: neither).
     std::filesystem::path textures_dir, textures_seen_dir;
+    // Replacement models (model_pack.hpp): the *.smdl files the launcher made, in models_dir (empty: none).
+    std::filesystem::path models_dir;
 };
 
 // Exit codes of run_game.

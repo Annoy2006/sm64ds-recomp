@@ -538,6 +538,40 @@ Fenster sucht den Ordner neu (eine Generationsnummer lässt den Cache neu dekodi
 `texture_dump=1` schreibt das Spiel jede gezeichnete Textur einmal nach `gesehen/`, schon passend benannt.
 Noch nicht: 2D-Grafik ersetzen.
 
+## Eigene Modelle
+
+**Umrechnen** (`tools/assets/mesh.cpp`, `replace.cpp`; im Starter als `--models`, im Paket
+`Modelle-einbauen.bat`, auch bei jedem normalen Lauf): `data/modelle/<name>.dae|.obj` (oder ein Ordner
+`<name>/` mit einer solchen Datei) ersetzt das Modell `<name>.bmd`, wo es unter den Dateien des ROMs liegt
+(auch in Archiven). Ergebnis: `data/modelle/gebaut/<name>.smdl`, vorher Gebautes dort wird gelöscht.
+- Lesen: COLLADA mit eigenem kleinem XML-Leser (`triangles`, `polylist`, `polygons` als Fächer; die
+  Transformationen der Knoten: `matrix`, `translate`, `rotate`, `scale`; `instance_material` für die
+  Materialnamen; Z_UP und X_UP auf Y nach oben), OBJ (`v`, `vt`, `vn`, `f` mit negativen Indizes,
+  `usemtl`). Teile, die einen früheren genau wiederholen (gleiche Dreiecke an gleicher Stelle, in Modellen
+  anderer Konsolen oft für zwei Effekte), fallen weg. Fehlende Normalen: je Ecke aus den Dreiecken darum,
+  nach Fläche gewichtet, nach außen (nach dem Vorzeichen des Volumens).
+- Ersatz: Die Display-Listen, die das Modell zeichnet (alle Knochen, Materialien ohne Bit 31), werden ohne
+  Matrizen gelesen. Die mit den meisten Ecken bekommt das ganze neue Modell, alle anderen werden leer. Es
+  wird so skaliert, dass seine längste Seite der des Originals (über die Listen derselben Gruppe) gleicht,
+  mit der Mitte an derselben Stelle (16-Bit-Grenzen beachtet). Haben Original und neues Modell
+  entgegengesetzten Umlaufsinn (Vorzeichen des Volumens), werden die Ecken jedes Dreiecks umgedreht. Die
+  Befehle folgen dem Original: zuerst sein `MTX_RESTORE`, Normalen nur wenn es welche hat,
+  Texturkoordinaten je Ecke in Modus 0 und 1 (bei 1 durch die Umkehrung der Texturmatrix des Materials),
+  sonst einmal die erste des Originals. Teile mit "eye"/"auge" im Material kommen zuletzt, mit dunklem
+  `DIF_AMB`/`SPE_EMI`/`COLOR`, danach die Werte des Materials zurück.
+- Datei: "SMDL", Version 1, Anzahl, je Liste Kennung (FNV-1a über ihre Bytes, 8 Byte), Größe in Bytes,
+  Anzahl Wörter, die Wörter.
+
+**Im Spiel** (`model_pack.cpp`): `models=` in `game_settings.txt` nennt den Ordner. Hooks am Anfang von
+`MI_SendGXCommand` (ITCM, 0x01ffde98) und `MI_SendGXCommandAsync` (0x0205a358) in `config/overrides.txt`,
+nach Adresse, weil die Namen im Decomp noch `func_...` sind. Mit diesen beiden schickt `ModelComponents` jede
+Display-Liste (`func_0204488c`, `func_02044534` für Billboards). Ist die Größe (r2) eine, für die es einen
+Ersatz gibt, wird die Kennung der Bytes ab r1 berechnet. Passt sie, gehen die Wörter des Ersatzes an den
+GXFIFO, und r2 wird 0, womit beide Funktionen sofort zurückkehren (die asynchrone ruft vorher ihren
+Rückruf, wie bei jeder leeren Liste). Material, Matrizen und Animation hat das Spiel vorher gesetzt. Solange
+Ersatzmodelle geladen sind, nimmt die Geometrie 16-mal so viele Polygone und Ecken je Bild wie der DS
+(`gpu3d_set_raised_limits`); `RAM_COUNT` zählt wie der DS höchstens bis zu dessen Grenzen.
+
 ## Spiel-Host
 
 `game.cpp` (`run_game`) verbindet alles: ROM laden, Runtime zurücksetzen, Module des übersetzten Codes
@@ -614,7 +648,14 @@ neben das Spiel kopiert.
   an anderer VRAM-Stelle, 4x4-Blöcke in allen Modi, OBJ mit von Hand gerechneten Positionen), 2D-Bilder,
   Billboards und ausgeblendete Materialien, NARC-Archive mit und ohne Namen, der ganze Export (auch mit
   Archiven); je 6000 beschädigte Modelle und Archive und 20000 beschädigte PNG/zlib-Daten (auch mit
-  AddressSanitizer) stürzen nicht ab.
+  AddressSanitizer) stürzen nicht ab. Eigene Modelle: OBJ (Fächer, negative Indizes, Normalen nach
+  außen), COLLADA (Knoten-Transformationen, Z_UP, polylist mit Viereck, doppelte Teile), 3000 beschädigte
+  Dateien; der Ersatz (Platz und Größe, umgedrehter Umlaufsinn, `MTX_RESTORE`, Normalen, Texturkoordinaten
+  in 1/16 Texel, dunkle Augen mit dem Material danach, zweite Liste leer), die Datei, und der Ordner
+  `data/modelle` gegen ein gepacktes Modell und eines in einem Archiv.
+- `build/runtime_tests` (Ersatzmodelle): eine Liste im RAM, deren Kennung eine Datei nennt, wird als deren
+  Befehle gezeichnet (das Bild zeigt es) und die Länge der Sendung 0; eine gleich lange andere und eine
+  anders lange gehen unverändert durch; mit Ersatz passen 3000 Polygone in ein Bild, ohne 2048.
 - `tests/assets/blender_import_test.py`: die exportierten OBJ/MTL/PNG in Blenders eigenem Importer (Blender
   als Python-Modul, `pip install bpy`, über `BPY_PYTHON`): Teile, Ecken, Flächen, Material, geladene Textur,
   Texturkoordinaten. Ohne bpy übersprungen.

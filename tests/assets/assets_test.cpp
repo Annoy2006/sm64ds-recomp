@@ -1,5 +1,6 @@
 // Tests of the picture export: PNG, LZ77, the model reader, texture decoding and identity (the same in the
 // export and in VRAM), the OBJ, the 2D pictures and the whole export on made-up files.
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -10,8 +11,10 @@
 #include "bmd.hpp"
 #include "export.hpp"
 #include "lz.hpp"
+#include "mesh.hpp"
 #include "narc.hpp"
 #include "png_codec.hpp"
+#include "replace.hpp"
 #include "render3d_tex.hpp"
 #include "test.hpp"
 
@@ -782,4 +785,327 @@ TEST(damaged_pngs_do_not_crash) {
         }
     }
     CHECK(decoded >= 0);
+}
+
+// ---- Models from other programs and replacements (mesh.hpp, replace.hpp) --------------------------------
+
+namespace {
+
+// The commands of a packed list: (command, parameters) in order.
+std::vector<std::pair<uint8_t, std::vector<uint32_t>>> unpack(const std::vector<uint32_t>& w) {
+    std::vector<std::pair<uint8_t, std::vector<uint32_t>>> out;
+    for (size_t i = 0; i < w.size();) {
+        const uint32_t cmds = w[i++];
+        for (int k = 0; k < 4; ++k) {
+            const uint8_t c = static_cast<uint8_t>(cmds >> (8 * k));
+            if (c == 0 && k > 0) continue;
+            const int n = assets::gx_param_count(c);
+            std::vector<uint32_t> p;
+            for (int q = 0; q < n && i < w.size(); ++q) p.push_back(w[i++]);
+            out.push_back({c, p});
+        }
+    }
+    return out;
+}
+
+int count_of(const std::vector<std::pair<uint8_t, std::vector<uint32_t>>>& cmds, uint8_t c) {
+    int n = 0;
+    for (const auto& x : cmds) n += x.first == c;
+    return n;
+}
+
+const char* kTetraObj =
+    "# a closed shape, corners counter-clockwise seen from outside\n"
+    "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\n"
+    "vt 0 0\nvt 1 0\nvt 1 1\n"
+    "usemtl Body\n"
+    "f 1/1 3/2 2/3\nf 1/1 2/2 4/3\nf 1/1 4/2 3/3\nf 2/1 3/2 4/3\n"
+    "usemtl Eye\n"
+    "f -4/1 -3/2 -1/3\n";
+
+// A dae with Z up: a node moved and scaled, a polylist (triangle and quad) bound to the material "Shell",
+// and the same geometry a second time at the same place.
+const char* kDae = R"(<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><unit meter="0.01"/><up_axis>Z_UP</up_axis></asset>
+  <library_materials><material id="m0" name="Shell"/></library_materials>
+  <library_geometries>
+    <geometry id="g0"><mesh>
+      <source id="g0-pos"><float_array id="g0-pos-a" count="15">1 2 3  2 2 3  2 3 3  1 3 3  1 2 4</float_array>
+        <technique_common><accessor source="#g0-pos-a" count="5" stride="3"/></technique_common></source>
+      <source id="g0-uv"><float_array id="g0-uv-a" count="4">0 0 1 1</float_array>
+        <technique_common><accessor source="#g0-uv-a" count="2" stride="2"/></technique_common></source>
+      <vertices id="g0-v"><input semantic="POSITION" source="#g0-pos"/></vertices>
+      <polylist material="sym" count="2">
+        <input semantic="VERTEX" source="#g0-v" offset="0"/>
+        <input semantic="TEXCOORD" source="#g0-uv" offset="1" set="0"/>
+        <vcount>3 4</vcount>
+        <p>0 0 1 1 4 0  0 0 1 1 2 1 3 0</p>
+      </polylist>
+    </mesh></geometry>
+  </library_geometries>
+  <library_visual_scenes><visual_scene id="s">
+    <node id="n0"><translate>0 0 5</translate><scale>2 2 2</scale>
+      <instance_geometry url="#g0"><bind_material><technique_common>
+        <instance_material symbol="sym" target="#m0"/></technique_common></bind_material></instance_geometry></node>
+    <node id="n1"><matrix>1 0 0 0  0 1 0 0  0 0 1 5  0 0 0 1</matrix><node id="n2"><scale>2 2 2</scale>
+      <instance_geometry url="#g0"/></node></node>
+  </visual_scene></library_visual_scenes>
+  <scene><instance_visual_scene url="#s"/></scene>
+</COLLADA>)";
+
+bool near(double a, double b) { return std::fabs(a - b) < 1e-9; }
+
+}  // namespace
+
+TEST(mesh_files) {
+    assets::Mesh m;
+    std::string error;
+    CHECK(assets::parse_obj(kTetraObj, m, error));
+    CHECK_EQ(m.parts.size(), size_t{2});
+    CHECK_EQ(m.triangles(), size_t{5});
+    CHECK(m.parts[0].material == "Body" && m.parts[1].material == "Eye");
+    // Negative indices count back from the last corner given so far.
+    CHECK(m.parts[1].pos[0] == (std::array<int, 3>{0, 1, 3}));
+    CHECK(m.parts[1].uv[0] == (std::array<int, 3>{0, 1, 2}));
+    CHECK(assets::mesh_volume(m) > 0);
+    // Normals point out of the shape: away from its middle.
+    assets::smooth_normals(m);
+    for (const auto& part : m.parts)
+        for (size_t t = 0; t < part.pos.size(); ++t)
+            for (int q = 0; q < 3; ++q) {
+                const assets::Vec3& p = m.positions[static_cast<size_t>(part.pos[t][q])];
+                const assets::Vec3& n = m.normals[static_cast<size_t>(part.nrm[t][q])];
+                CHECK((p.x - 0.5) * n.x + (p.y - 0.5) * n.y + (p.z - 0.5) * n.z > 0);
+            }
+
+    // An OBJ polygon with four corners: two triangles, as a fan.
+    CHECK(assets::parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n", m, error));
+    CHECK_EQ(m.triangles(), size_t{2});
+    CHECK(m.parts[0].pos[1] == (std::array<int, 3>{0, 2, 3}));
+    CHECK(m.parts[0].uv[0][0] == -1);
+    CHECK(!assets::parse_obj("v 0 0 0\n# nothing to draw\n", m, error));
+
+    CHECK(assets::parse_dae(kDae, m, error));
+    CHECK_EQ(m.parts.size(), size_t{2});
+    CHECK_EQ(m.triangles(), size_t{6});
+    CHECK(m.parts[0].material == "Shell");
+    // (1,2,3): scaled by 2, moved by 5 on z, then z up turned to y up: (x, z, -y).
+    const assets::Vec3& p0 = m.positions[static_cast<size_t>(m.parts[0].pos[0][0])];
+    CHECK(near(p0.x, 2) && near(p0.y, 11) && near(p0.z, -4));
+    const assets::Vec3& q0 = m.positions[static_cast<size_t>(m.parts[1].pos[0][0])];
+    CHECK(near(q0.x, 2) && near(q0.y, 11) && near(q0.z, -4));
+    CHECK(m.parts[0].uv[0][1] >= 0 && near(m.uvs[static_cast<size_t>(m.parts[0].uv[0][1])][0], 1));
+    // The quad (0 1 2 3) as the fan (0 1 2), (0 2 3).
+    CHECK(m.parts[0].pos[2][1] == m.parts[0].pos[1][2]);
+    // The second instance repeats the first exactly: left out.
+    CHECK_EQ(assets::drop_repeated_parts(m), 1);
+    CHECK_EQ(m.parts.size(), size_t{1});
+    CHECK_EQ(m.triangles(), size_t{3});
+    assets::Vec3 lo, hi;
+    assets::mesh_bounds(m, lo, hi);
+    CHECK(near(lo.x, 2) && near(hi.x, 4) && near(lo.y, 11) && near(hi.y, 13) && near(lo.z, -6) && near(hi.z, -4));
+
+    CHECK(!assets::parse_dae("<COLLADA><library_geometries/></COLLADA>", m, error));
+    CHECK(!assets::parse_dae("just text", m, error));
+    // Damaged files: never a crash, whatever comes out.
+    uint32_t seed = 99;
+    auto next = [&seed] { return seed = seed * 1103515245u + 12345u, seed >> 8; };
+    const std::string base = kDae;
+    for (int round = 0; round < 3000; ++round) {
+        std::string t = base;
+        if (round % 3 == 0) t.resize(next() % t.size());
+        const int changes = 1 + static_cast<int>(next() % 4);
+        for (int k = 0; k < changes && !t.empty(); ++k) t[next() % t.size()] = "<>/\"= 0123456789-#abcpv"[next() % 23];
+        assets::parse_dae(t, m, error);
+        std::string o = kTetraObj;
+        for (int k = 0; k < changes; ++k) o[next() % o.size()] = "/- 0123456789\nfv"[next() % 16];
+        assets::parse_obj(o, m, error);
+    }
+}
+
+namespace {
+
+// A model made by hand: one bone drawing `dl` with one material (no texture unless `tex`).
+assets::Bmd hand_model(const std::vector<uint8_t>& dl, uint32_t teximage = 0, bool tex = false) {
+    assets::Bmd b;
+    b.bytes = dl;
+    b.groups = {{assets::BmdList{{0}, 0, static_cast<uint32_t>(dl.size())}}};
+    assets::BmdBone bone;
+    bone.materials = {0};
+    bone.lists = {0};
+    b.bones = {bone};
+    assets::BmdMaterial mat;
+    mat.teximage = teximage;
+    mat.difamb = 0x12345678 & 0x7FFF7FFF;
+    mat.speemi = 0x01230456;
+    if (tex) {
+        mat.texture = 0;
+        assets::BmdTexture t;
+        t.width = 32, t.height = 16;
+        b.textures = {t};
+    }
+    b.materials = {mat};
+    return b;
+}
+
+uint32_t vtx_z(int16_t z) { return static_cast<uint16_t>(z); }
+
+}  // namespace
+
+TEST(model_replacement) {
+    // The game's list: a tetrahedron with normals, its corners clockwise seen from outside (as some models
+    // have them), with matrix slot 2 taken first and a box from (0,0,0) to (0x800,0x800,0x800).
+    std::vector<std::pair<uint8_t, std::vector<uint32_t>>> cmds = {{0x14, {2}}, {0x40, {0}}};
+    const int16_t P[4][3] = {{0, 0, 0}, {0x800, 0, 0}, {0, 0x800, 0}, {0, 0, 0x800}};
+    const int T[4][3] = {{0, 1, 2}, {0, 3, 1}, {0, 2, 3}, {1, 3, 2}};  // the OBJ's order, turned round
+    for (const auto& t : T)
+        for (const int i : t) {
+            cmds.push_back({0x21, {0}});
+            cmds.push_back({0x23, {vtx_xy(P[i][0], P[i][1]), vtx_z(P[i][2])}});
+        }
+    cmds.push_back({0x41, {}});
+    const std::vector<uint8_t> dl = pack_commands(cmds);
+    const assets::Bmd model = hand_model(dl);
+
+    assets::Mesh mesh;
+    std::string error;
+    CHECK(assets::parse_obj(kTetraObj, mesh, error));
+    assets::ModelReplacement r;
+    CHECK(assets::build_replacement(model, mesh, r, error));
+    CHECK_EQ(r.lists.size(), size_t{1});
+    CHECK_EQ(r.lists[0].id, assets::list_identity(dl.data(), dl.size()));
+    CHECK_EQ(r.lists[0].size, static_cast<uint32_t>(dl.size()));
+    CHECK_EQ(r.triangles, 5);
+    CHECK(r.flipped);  // the new shape is counter-clockwise, the original clockwise
+    CHECK_EQ(r.dark_parts, 1);
+    CHECK(near(r.scale, 0x800 / 2.0));
+
+    const auto out = unpack(r.lists[0].words);
+    CHECK(out.size() > 2 && out[0].first == 0x14 && out[0].second[0] == 2);
+    CHECK_EQ(count_of(out, 0x23), 15);
+    CHECK_EQ(count_of(out, 0x21), 15);  // the original has normals: one per corner
+    CHECK_EQ(count_of(out, 0x22), 0);   // and no texture coordinates
+    CHECK_EQ(count_of(out, 0x40), 2);   // the body, then the eye
+    CHECK_EQ(count_of(out, 0x41), 2);
+    // The eye dark, then the material's own light back.
+    CHECK_EQ(count_of(out, 0x30), 2);
+    CHECK(out[out.size() - 2].first == 0x30 && out[out.size() - 2].second[0] == model.materials[0].difamb);
+    CHECK(out.back().first == 0x31 && out.back().second[0] == model.materials[0].speemi);
+    // Every corner in the original's box; the corners of the first triangle in the other order.
+    std::vector<std::array<int, 3>> v;
+    for (const auto& c : out)
+        if (c.first == 0x23)
+            v.push_back({static_cast<int16_t>(c.second[0]), static_cast<int16_t>(c.second[0] >> 16), static_cast<int16_t>(c.second[1])});
+    for (const auto& p : v)
+        for (int k = 0; k < 3; ++k) CHECK(p[k] >= 0 && p[k] <= 0x800);
+    CHECK(v[0] == (std::array<int, 3>{0, 0, 0}) && v[1] == (std::array<int, 3>{0x800, 0, 0}) && v[2] == (std::array<int, 3>{0, 0x800, 0}));
+
+    // A textured original (texture coordinates per corner, 32 x 16 texels): the new shape's own coordinates
+    // in 1/16 texel, v measured from the top; no normals where the original has none.
+    const std::vector<uint8_t> dl2 = pack_commands({{0x40, {0}},
+                                                    {0x22, {vtx_xy(0, 0)}},
+                                                    {0x23, {vtx_xy(0, 0), 0}},
+                                                    {0x22, {vtx_xy(16, 0)}},
+                                                    {0x23, {vtx_xy(0x1000, 0), 0}},
+                                                    {0x22, {vtx_xy(0, 16)}},
+                                                    {0x23, {vtx_xy(0, 0x1000), 0}},
+                                                    {0x41, {}}});
+    assets::Mesh quad;
+    CHECK(assets::parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n", quad, error));
+    CHECK(assets::build_replacement(hand_model(dl2, 0, true), quad, r, error));
+    CHECK(!r.flipped);  // flat: no sense of turning to compare
+    const auto out2 = unpack(r.lists[0].words);
+    CHECK_EQ(count_of(out2, 0x22), 6);
+    CHECK_EQ(count_of(out2, 0x21), 0);
+    CHECK_EQ(count_of(out2, 0x14), 0);
+    std::vector<uint32_t> tc;
+    for (const auto& c : out2)
+        if (c.first == 0x22) tc.push_back(c.second[0]);
+    CHECK_EQ(tc[0], vtx_xy(0, 16 * 16));   // (0, 0): the bottom left
+    CHECK_EQ(tc[2], vtx_xy(32 * 16, 0));   // (1, 1): the top right
+    CHECK(near(r.scale, 0x1000));
+
+    // A second list of the model draws nothing now; an empty new shape is an error.
+    assets::Bmd two = hand_model(dl2, 0, true);
+    two.bytes.insert(two.bytes.end(), dl.begin(), dl.end());
+    two.groups.push_back({assets::BmdList{{0}, static_cast<uint32_t>(dl2.size()), static_cast<uint32_t>(dl.size())}});
+    two.bones[0].materials = {0, 0};
+    two.bones[0].lists = {0, 1};
+    CHECK(assets::build_replacement(two, quad, r, error));
+    CHECK_EQ(r.lists.size(), size_t{2});
+    CHECK_EQ(r.lists[0].id, assets::list_identity(dl.data(), dl.size()));  // the larger list takes the shape
+    CHECK(r.lists[1].words.empty() && r.hidden_lists == 1);
+    const assets::ModelReplacement both = r;
+    CHECK(!assets::build_replacement(two, assets::Mesh{}, r, error));
+    CHECK(!assets::build_replacement(hand_model({}), quad, r, error));
+
+    // The file the game reads.
+    r = both;
+    const std::vector<uint8_t> pack = assets::encode_model_pack(r.lists);
+    CHECK(pack.size() == 12 + 16 + 4 * r.lists[0].words.size() + 16);
+    CHECK(std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[4] == 1 && pack[8] == 2);
+    uint64_t id = 0;
+    for (int k = 7; k >= 0; --k) id = (id << 8) | pack[12 + static_cast<size_t>(k)];
+    CHECK_EQ(id, r.lists[0].id);
+}
+
+TEST(model_folder) {
+    // The ROM's files: obj_star.bmd in a folder, kuribo.bmd in an archive.
+    const fs::path root = temp_dir("model_folder"), files = root / "files", models = root / "modelle", out = models / "gebaut";
+    ModelSpec spec;
+    spec.palette = gray_palette16();
+    spec.texels = texels16(8, 8);
+    const std::vector<uint8_t> bmd = make_bmd(spec);
+    fs::create_directories(files / "data" / "normal_obj" / "star");
+    std::vector<uint8_t> tagged = {'L', 'Z', '7', '7'};  // packed, as many of the game's models are
+    const std::vector<uint8_t> packed = assets::lz_pack(bmd.data(), bmd.size());
+    tagged.insert(tagged.end(), packed.begin(), packed.end());
+    write_file(files / "data" / "normal_obj" / "star" / "obj_star.bmd", tagged);
+    fs::create_directories(files / "ARCHIVE");
+    write_file(files / "ARCHIVE" / "arc0.narc", make_narc({{"data/enemy/kuribo/kuribo.bmd", bmd}}, true));
+    // The user's: a star by name, a Goomba in a folder of its name, one without a model, one broken.
+    fs::create_directories(models / "kuribo");
+    write_file(models / "OBJ_STAR.dae", std::vector<uint8_t>(kDae, kDae + std::strlen(kDae)));
+    write_file(models / "kuribo" / "mein_gumba.obj", std::vector<uint8_t>(kTetraObj, kTetraObj + std::strlen(kTetraObj)));
+    write_file(models / "nichts.obj", std::vector<uint8_t>(kTetraObj, kTetraObj + std::strlen(kTetraObj)));
+    write_file(models / "kaputt.dae", {'<', 'a', '>'});
+    write_file(models / "notiz.txt", {'x'});
+    fs::create_directories(out);
+    write_file(out / "alt.smdl", {'S', 'M', 'D', 'L'});
+
+    const assets::ModelPackResult r = assets::build_model_packs(files, models, out);
+    std::string all;
+    for (const std::string& l : r.lines) all += l + "\n";
+    if (std::getenv("ASSETS_SHOW")) std::fputs(all.c_str(), stdout);
+    CHECK_EQ(r.sources, 4);
+    CHECK_EQ(r.built, 2);
+    CHECK_EQ(r.failed, 2);
+    CHECK(fs::exists(out / "obj_star.smdl") && fs::exists(out / "kuribo.smdl"));
+    CHECK(!fs::exists(out / "alt.smdl") && !fs::exists(out / "nichts.smdl"));
+    CHECK(all.find("OBJ_STAR.dae -> data/normal_obj/star/obj_star.bmd: 3 Dreiecke") != std::string::npos);
+    CHECK(all.find("1 doppelter Teil weggelassen") != std::string::npos);
+    CHECK(all.find("kuribo/mein_gumba.obj -> ARCHIVE/arc0.narc/data/enemy/kuribo/kuribo.bmd: 5 Dreiecke") != std::string::npos);
+    CHECK(all.find("1 Teil dunkel (Augen)") != std::string::npos);
+    CHECK(all.find("nichts.obj: kein Modell nichts.bmd im ROM") != std::string::npos);
+    CHECK(all.find("kaputt.dae: ") != std::string::npos);
+    // The file: the original list's identity, as the game will see it in RAM.
+    const std::vector<uint8_t> pack = read_all(out / "obj_star.smdl");
+    CHECK(pack.size() > 28 && std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[8] == 1);
+    if (pack.size() < 28) return;
+    assets::Bmd parsed;
+    std::string error;
+    CHECK(assets::parse_bmd(bmd, parsed, error));
+    const assets::BmdList& l = parsed.groups[0][0];
+    uint64_t id = 0;
+    for (int k = 7; k >= 0; --k) id = (id << 8) | pack[12 + static_cast<size_t>(k)];
+    CHECK_EQ(id, assets::list_identity(parsed.at(l.data, l.size), l.size));
+
+    // An empty folder: nothing to do, and what was built before goes.
+    fs::remove_all(models / "kuribo");
+    for (const char* n : {"OBJ_STAR.dae", "nichts.obj", "kaputt.dae"}) fs::remove(models / n);
+    const assets::ModelPackResult none = assets::build_model_packs(files, models, out);
+    CHECK_EQ(none.sources, 0);
+    CHECK(!fs::exists(out / "obj_star.smdl"));
+    fs::remove_all(root);
 }

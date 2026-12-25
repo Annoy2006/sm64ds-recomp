@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,12 @@ bool decode_texture(const Bmd& m, uint32_t texture, uint32_t palette, bool color
 std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<std::string>& texture_file,
                       std::string& mtl_text, std::vector<std::string>& notes);
 
+// How many parameter words a geometry command takes (0 for unknown ones).
+int gx_param_count(uint8_t command);
+// The texture matrix a material sets in the "texture coordinates" mode (ModelComponents::func_02044b30):
+// (s, t) = (raw s, raw t, 1, 1) times tm, in 1/16 texel; the identity in the other modes.
+void texture_matrix(const BmdMaterial& mat, int tw, int th, double tm[4][2]);
+
 // 2D: a palette (15-bit colors), tiles (4 or 8 bits per pixel), a text screen (16-bit entries: tile,
 // flips, palette); color 0 of a palette is transparent.
 Picture draw_screen(const std::vector<uint8_t>& tiles, const std::vector<uint8_t>& palette,
@@ -41,6 +48,20 @@ Picture draw_tiles(const std::vector<uint8_t>& tiles, const std::vector<uint8_t>
 Picture draw_palette(const std::vector<uint8_t>& palette);  // 16 colors a row, 8 x 8 pixels each
 
 bool write_picture(const fs::path& file, const Picture& p);
+
+// A file of the extracted ROM: on its own, or in a NARC archive (then its path goes on below the archive's,
+// as if the archive were a folder).
+struct RomFile {
+    fs::path path;
+    std::shared_ptr<const std::vector<uint8_t>> archive;  // set: a file in it
+    uint32_t offset = 0, size = 0;
+    bool unnamed = false;  // the archive has no names ("0000.bin"): its files may be anything
+    std::vector<uint8_t> bytes() const;
+};
+
+// All files below `files`, those in NARC archives too, sorted by path; `archives` gets one line about
+// each archive (how many files, or why it was left out).
+std::vector<RomFile> rom_files(const fs::path& files, std::vector<std::string>& archives);
 
 struct ExportResult {
     int models = 0, textures = 0, objs = 0, screens = 0, sheets = 0, palettes = 0, failed = 0;

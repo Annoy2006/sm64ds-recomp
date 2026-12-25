@@ -130,6 +130,9 @@ int gpu3d_hires_scale();
 // frame is drawn wide (also at scale 1).
 void gpu3d_set_wide(bool on);
 bool gpu3d_wide();
+// How many polygons and vertices a frame may hold: the DS's 2048 and 6144 (`raised` off), or 16 times as
+// many for replacement models with more polygons than the game's (model_pack.hpp).
+void gpu3d_set_raised_limits(bool raised);
 // Whether a large frame is drawn at all (scale > 1 or widescreen).
 bool gpu3d_hires_active();
 // The large frame that belongs to what gpu3d_line shows now: (width * scale) x (192 * scale) pixels in the

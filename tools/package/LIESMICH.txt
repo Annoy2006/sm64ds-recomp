@@ -32,7 +32,26 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.21: Die Modelle (.obj) sind vollständig, und der Export liest auch die Archive.
+Neu in 0.22: Eigene 3D-Modelle statt der des Spiels, zum Beispiel ein anderer Stern.
+  - Lege ein Modell (.dae oder .obj, etwa aus Blender) nach data\modelle und gib ihm den Namen des
+    Modells, das es ersetzen soll: obj_star.dae ersetzt den Stern (obj_star.bmd). Oder lege einen
+    Ordner mit diesem Namen an (data\modelle\obj_star\) und die Datei mit beliebigem Namen hinein.
+    Die Namen der Modelle stehen im Texturen-Export unter data\textures\export\3d.
+  - Den schon gesammelten (durchsichtigen) Stern zeigt das Spiel mit obj_star_kara.bmd: für ihn eine
+    Kopie als obj_star_kara.dae dazulegen.
+  - Modelle-einbauen.bat (neben SM64DS-Recomp.exe) rechnet sie um, nach data\modelle\gebaut; das
+    Spiel nimmt sie beim nächsten Start. Der Bericht sagt je Modell, was daraus wurde. Das normale
+    Bauen (SM64DS-Recomp.exe) rechnet sie auch um.
+  - Das neue Modell bekommt die Größe und den Platz des Originals (seine längste Seite wie die des
+    Originals, die Mitte an derselben Stelle), dessen Material (Textur, Glanz, Durchsichtigkeit)
+    und dessen Bewegung (das Drehen des Sterns). Eigene Texturen des Modells nimmt es nicht; für die
+    gibt es weiterhin data\textures\ersetzen. Teile, deren Material "Eye" oder "Auge" im Namen hat,
+    werden dunkel gezeichnet. Steht das Modell im Spiel verdreht, drehe es in Blender und rechne neu.
+  - Neue Modelle haben oft viel mehr Dreiecke als die des DS (mehrere Tausend; der DS zeichnet
+    höchstens 2048 je Bild). Mit eigenen Modellen nimmt das Spiel 16-mal so viele.
+  - Die umgerechneten Modelle bleiben bei dir: nicht weitergeben oder hochladen.
+
+In 0.21: Die Modelle (.obj) sind vollständig, und der Export liest auch die Archive.
   - In 0.20 fehlten in den OBJ-Dateien fast alle Teile: Der Export ließ jeden Knochen weg, den das
     Spiel nicht als "Billboard" zeichnet (Teile, die sich immer zur Kamera drehen), also fast alle.
     Jetzt kommen alle Teile mit, die das Spiel zeichnet; ausgeblendete Materialien nicht.
@@ -327,6 +346,10 @@ Inhalt und Lizenzen
 SM64DS-Recomp.exe   dieses Projekt (Starterprogramm mit eingebautem Recompiler)
 runtime\            dieses Projekt: Quelltext der Runtime, aus dem das Spielprogramm gebaut wird
 Spielen.bat         wird beim ersten Bauen angelegt: startet data\build\SM64DS-Game.exe
+Texturen-exportieren.bat
+                    holt Texturen, Modelle und 2D-Grafik aus deinem ROM (data\textures\export)
+Modelle-einbauen.bat
+                    rechnet deine eigenen Modelle aus data\modelle für das Spiel um
 sdl3\               SDL {SDL3_VERSION} (Fenster, Eingabe), unverändert, zlib-Lizenz
                     https://github.com/libsdl-org/SDL
                     licenses\SDL3-LICENSE.txt

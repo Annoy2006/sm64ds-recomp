@@ -51,6 +51,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/snd_driver.cpp
   runtime/src/spu.cpp
   runtime/src/texture_pack.cpp
+  runtime/src/model_pack.cpp
   runtime/src/runtime.cpp
   runtime/src/scene.cpp
   runtime/src/sched.cpp
@@ -79,7 +80,7 @@ add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp t
   tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp
   tests/runtime/hires_test.cpp tests/runtime/wide_test.cpp tests/runtime/analog_test.cpp
   tests/runtime/camera_test.cpp
-  tests/runtime/zoom_test.cpp tests/runtime/texture_pack_test.cpp)
+  tests/runtime/zoom_test.cpp tests/runtime/texture_pack_test.cpp tests/runtime/model_pack_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 
@@ -108,7 +109,7 @@ add_executable(recomp tools/recomp/main.cpp)
 target_link_libraries(recomp PRIVATE recomp_lib)
 
 # The picture export (textures, models, 2D graphics from the user's own extracted ROM), in the launcher.
-add_library(assets_lib STATIC tools/assets/lz.cpp tools/assets/bmd.cpp tools/assets/narc.cpp tools/assets/export.cpp runtime/src/png_codec.cpp)
+add_library(assets_lib STATIC tools/assets/lz.cpp tools/assets/bmd.cpp tools/assets/narc.cpp tools/assets/mesh.cpp tools/assets/replace.cpp tools/assets/export.cpp runtime/src/png_codec.cpp)
 target_include_directories(assets_lib PUBLIC tools/assets PRIVATE runtime/src)
 add_executable(assets_test tests/runtime/main.cpp tests/assets/assets_test.cpp)
 target_include_directories(assets_test PRIVATE tests/runtime runtime/src)

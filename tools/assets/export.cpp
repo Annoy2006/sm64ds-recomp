@@ -134,7 +134,9 @@ M43 facing(const M43& a) {
 
 int sext(uint32_t v, int bits) { return static_cast<int>(v << (32 - bits)) >> (32 - bits); }
 
-int param_count(uint8_t c) {
+}  // namespace
+
+int gx_param_count(uint8_t c) {
     switch (c) {
         case 0x16: case 0x18: return 16;
         case 0x17: case 0x19: return 12;
@@ -148,6 +150,26 @@ int param_count(uint8_t c) {
         default: return 0;
     }
 }
+
+void texture_matrix(const BmdMaterial& mat, int tw, int th, double tm[4][2]) {
+    const double init[4][2] = {{1, 0}, {0, 1}, {0, 0}, {0, 0}};
+    for (int i = 0; i < 4; ++i) tm[i][0] = init[i][0], tm[i][1] = init[i][1];
+    if ((mat.teximage >> 30) != 1 || tw <= 0 || th <= 0) return;
+    const double sn = std::sin((mat.rotation & 0xFFF) * 2 * kPi / 4096) * 4096,
+                 cs = std::cos((mat.rotation & 0xFFF) * 2 * kPi / 4096) * 4096;
+    const double ss = mat.scale_s, st = mat.scale_t;
+    const double sSin = ss * sn / 4096, sCos = ss * cs / 4096, tSin = st * sn / 4096, tCos = st * cs / 4096;
+    tm[0][0] = sCos / 4096;
+    tm[0][1] = tSin * -th / tw / 4096;
+    tm[1][0] = sSin * tw / th / 4096;
+    tm[1][1] = tCos / 4096;
+    tm[3][0] = (tw * (ss - (sSin + sCos)) * 8 - tw * (ss * mat.trans_s / 256)) / 4096;
+    tm[3][1] = (th * (tSin - tCos - st + 0x2000) * 8 + th * (st * mat.trans_t / 256)) / 4096;
+}
+
+namespace {
+
+int param_count(uint8_t c) { return gx_param_count(c); }
 
 }  // namespace
 
@@ -267,19 +289,7 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
             const bool textured = tw > 0 && th > 0 && mi < texture_file.size() && !texture_file[mi].empty();
             // The texture matrix of the "texture coordinates" mode (ModelComponents::func_02044b30).
             double tm[4][2] = {{1, 0}, {0, 1}, {0, 0}, {0, 0}};
-            const bool texmtx = mat && ((mat->teximage >> 30) == 1) && tw > 0;
-            if (texmtx) {
-                const double sn = std::sin((mat->rotation & 0xFFF) * 2 * kPi / 4096) * 4096,
-                             cs = std::cos((mat->rotation & 0xFFF) * 2 * kPi / 4096) * 4096;
-                const double ss = mat->scale_s, st = mat->scale_t;
-                const double sSin = ss * sn / 4096, sCos = ss * cs / 4096, tSin = st * sn / 4096, tCos = st * cs / 4096;
-                tm[0][0] = sCos / 4096;
-                tm[0][1] = tSin * -th / tw / 4096;
-                tm[1][0] = sSin * tw / th / 4096;
-                tm[1][1] = tCos / 4096;
-                tm[3][0] = (tw * (ss - (sSin + sCos)) * 8 - tw * (ss * mat->trans_s / 256)) / 4096;
-                tm[3][1] = (th * (tSin - tCos - st + 0x2000) * 8 + th * (st * mat->trans_t / 256)) / 4096;
-            }
+            if (mat) texture_matrix(*mat, tw, th, tm);
             f << "usemtl " << (mat ? names[mi] : std::string("none")) << "\n";
             for (const BmdList& list : m.groups[gi]) {
                 std::vector<M43> slots;
@@ -657,34 +667,14 @@ size_t common_prefix(const std::string& a, const std::string& b) {
 
 }  // namespace
 
-ExportResult export_all(const fs::path& files, const fs::path& out, const Say& say) {
-    ExportResult r;
-    Overview o;
+std::vector<uint8_t> RomFile::bytes() const {
+    if (!archive) return read_file(path);
+    return std::vector<uint8_t>(archive->begin() + offset, archive->begin() + offset + size);
+}
+
+std::vector<RomFile> rom_files(const fs::path& files, std::vector<std::string>& archives) {
+    std::vector<RomFile> all;
     std::error_code ec;
-    fs::remove_all(out, ec);
-    fs::create_directories(out);
-    o.line("Aus deinem eigenen ROM exportiert (SM64DS-Recomp). Nur für dich; nicht weitergeben.");
-    o.line("");
-    o.line("3D: je Modell ein Ordner mit seinen Texturen und dem Modell als OBJ (für Blender: Datei,");
-    o.line("Importieren, Wavefront (.obj)). Der Teil nach \"__\" im Namen einer Textur ist ihre Kennung:");
-    o.line("Eine bearbeitete Kopie mit derselben Kennung im Namen ersetzt sie im Spiel (Ordner");
-    o.line("data\\textures\\ersetzen; F5 im Spiel lädt neu). Dateien aus Archiven (.narc) liegen in einem");
-    o.line("Ordner, der wie das Archiv heißt.");
-    o.line("2D: Bilder aus Kacheln, Palette und Bildschirm-Datei, sonst Kachelblätter (16 Kacheln je Zeile).");
-    o.line("");
-    // The files, those in NARC archives too (as folders named after the archive).
-    struct Source {
-        fs::path path;
-        std::shared_ptr<const std::vector<uint8_t>> archive;  // set: a file in it
-        uint32_t offset = 0, size = 0;
-        bool unnamed = false;  // the archive has no names: its files are tried as models
-    };
-    auto load = [](const Source& s) {
-        if (!s.archive) return read_file(s.path);
-        return std::vector<uint8_t>(s.archive->begin() + s.offset, s.archive->begin() + s.offset + s.size);
-    };
-    std::vector<Source> all;
-    std::vector<std::string> archives;
     for (fs::recursive_directory_iterator it(files, ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file()) continue;
         const fs::path p = it->path();
@@ -703,7 +693,30 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
         }
         all.push_back({p, nullptr, 0, 0, false});
     }
-    std::sort(all.begin(), all.end(), [](const Source& a, const Source& b) { return a.path < b.path; });
+    std::sort(all.begin(), all.end(), [](const RomFile& a, const RomFile& b) { return a.path < b.path; });
+    return all;
+}
+
+ExportResult export_all(const fs::path& files, const fs::path& out, const Say& say) {
+    ExportResult r;
+    Overview o;
+    std::error_code ec;
+    fs::remove_all(out, ec);
+    fs::create_directories(out);
+    o.line("Aus deinem eigenen ROM exportiert (SM64DS-Recomp). Nur für dich; nicht weitergeben.");
+    o.line("");
+    o.line("3D: je Modell ein Ordner mit seinen Texturen und dem Modell als OBJ (für Blender: Datei,");
+    o.line("Importieren, Wavefront (.obj)). Der Teil nach \"__\" im Namen einer Textur ist ihre Kennung:");
+    o.line("Eine bearbeitete Kopie mit derselben Kennung im Namen ersetzt sie im Spiel (Ordner");
+    o.line("data\\textures\\ersetzen; F5 im Spiel lädt neu). Dateien aus Archiven (.narc) liegen in einem");
+    o.line("Ordner, der wie das Archiv heißt.");
+    o.line("2D: Bilder aus Kacheln, Palette und Bildschirm-Datei, sonst Kachelblätter (16 Kacheln je Zeile).");
+    o.line("");
+    // The files, those in NARC archives too (as folders named after the archive).
+    using Source = RomFile;
+    auto load = [](const Source& s) { return s.bytes(); };
+    std::vector<std::string> archives;
+    const std::vector<Source> all = rom_files(files, archives);
     if (!archives.empty()) {
         o.line("== Archive (NARC) ==");
         for (const std::string& a : archives) o.line(a);
