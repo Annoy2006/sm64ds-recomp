@@ -22,6 +22,7 @@
 #include "hw.hpp"
 #include "scene.hpp"
 #include "test.hpp"
+#include "top_view.hpp"
 
 #ifdef RECOMP_HAVE_SDL3
 #include <SDL3/SDL.h>
@@ -179,6 +180,15 @@ TEST(pad_settings) {
     CHECK(ss.str() == "# first line\n# second line\npad=xbox\n");
     in.close();
     std::filesystem::remove(file);
+}
+
+TEST(top_view_settings) {
+    CHECK_EQ(ds::parse_top_zoom("nah"), 0);
+    CHECK_EQ(ds::parse_top_zoom(" Mittel "), 1);
+    CHECK_EQ(ds::parse_top_zoom("far"), 2);
+    CHECK_EQ(ds::parse_top_zoom("2"), 2);
+    CHECK_EQ(ds::parse_top_zoom("3"), -1);
+    CHECK_EQ(ds::parse_top_zoom("ganz weit"), -1);
 }
 
 #ifdef RECOMP_HAVE_SDL3
@@ -997,6 +1007,148 @@ TEST(window_gamepad) {
     }
     std::filesystem::remove(file);
     ds::apply_input({});    ds::set_camera_invert(false);
+}
+
+// The top view in the small picture: V switches it, the touchscreen stays until the game's camera was
+// seen, then the top view's picture shows there and the mouse touches nothing on it; the panel's three
+// rows (what the small picture shows, how far, its up), R3 held (briefly it swaps as before); the
+// settings saved.
+TEST(window_top_view) {
+    recomp::Cpu cpu = fresh();
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_top_view_test.txt";
+    std::ofstream(file, std::ios::binary) << "scale=2\n";
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    ds::screens.a_top = true;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.top_view && !v.top_shown);
+    CHECK(!ds::gpu3d_top_view());
+    CHECK_EQ(v.top_zoom, 1);
+    CHECK(v.top_turn);
+    push_key(SDL_SCANCODE_V, true);
+    push_key(SDL_SCANCODE_V, false);
+    ds::screens.bottom.fill(0xFF0000FBu);
+    ds::screens.frame = 40;
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.top_view);
+    CHECK(ds::gpu3d_top_view());
+    CHECK(!v.top_shown);  // the game's camera not seen yet: the touchscreen
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // V is no DS button
+    const int sx = static_cast<int>(v.small[0] + v.small[2] / 2), sy = static_cast<int>(v.small[1] + v.small[3] / 2);
+    int w = 0, h = 0;
+    std::vector<uint32_t> px = ds::frontend_capture(w, h);
+    if (w == 684 && h == 384) CHECK_EQ(px[sy * 684 + sx], 0xFF0000FBu);
+
+    // The game's camera (Camera::Render, then its view matrix installed) and the top view's picture.
+    constexpr uint32_t kCam = 0x02200000;
+    const int32_t view[12] = {0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000, 0, 0, 0};
+    for (uint32_t i = 0; i < 12; ++i) recomp::write32(cpu, kCam + 0x50 + 4 * i, static_cast<uint32_t>(view[i]));
+    recomp::write32(cpu, kCam + 0x80 + 8, static_cast<uint32_t>(-0x100000));  // looking down -Z
+    cpu.r[0] = kCam;
+    hle_top_camera(cpu);
+    cpu.r[0] = kCam + 0x50;
+    hle_top_view_matrix(cpu);
+    CHECK(ds::top_view_ready());
+    ds::top_screen.pixels.assign(256 * 192, 0xFF00FB00u);
+    ds::top_screen.scale = 1;  // the small picture is 115 pixels high: 1x
+    ds::screens.frame = ds::top_screen.frame = 41;
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.top_shown);
+    px = ds::frontend_capture(w, h);
+    if (w == 684 && h == 384) CHECK_EQ(px[sy * 684 + sx], 0xFF00FB00u);
+    push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, static_cast<float>(sx), static_cast<float>(sy));
+    CHECK(update());
+    CHECK(!ds::arm7_input.touching);
+    push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, static_cast<float>(sx), static_cast<float>(sy));
+    CHECK(update());
+
+    // The panel: up from the first row is the top view's up (fixed), then its reach (far), then the small
+    // picture (the touchscreen again).
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.panel);
+    CHECK(v.rows[12][1] + v.rows[12][3] < v.big[1] + v.big[3]);  // the last row in the picture
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 11);
+    CHECK(!v.top_turn);
+    CHECK_EQ(v.top_zoom, 2);
+    push_key(SDL_SCANCODE_UP, true);
+    push_key(SDL_SCANCODE_UP, false);
+    push_key(SDL_SCANCODE_LEFT, true);
+    push_key(SDL_SCANCODE_LEFT, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 10);
+    CHECK(!v.top_view && !v.top_shown);
+    CHECK(!ds::gpu3d_top_view());
+    push_key(SDL_SCANCODE_ESCAPE, true);
+    push_key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(update());
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        CHECK(text.find("\ntop_view=0\n") != std::string::npos);
+        CHECK(text.find("\ntop_zoom=weit\n") != std::string::npos);
+        CHECK(text.find("\ntop_turn=0\n") != std::string::npos);
+    }
+
+    // The gamepad: R3 held switches it on, briefly it swaps the pictures (the top view waits meanwhile).
+    {
+        VirtualPad pad;
+        CHECK(update());
+        pad.button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
+        CHECK(update());
+        std::this_thread::sleep_for(std::chrono::milliseconds(550));
+        CHECK(update());
+        CHECK(ds::frontend_view(v));
+        CHECK(v.top_view);
+        pad.button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, false);
+        CHECK(update());
+        CHECK(ds::frontend_view(v));
+        CHECK(!v.touch_big);  // held: no swap
+        CHECK(ds::gpu3d_top_view());
+        pad.press(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        CHECK(ds::frontend_view(v));
+        CHECK(v.touch_big);
+        CHECK(!v.top_shown);
+        CHECK(!ds::gpu3d_top_view());
+        pad.press(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        CHECK(ds::frontend_view(v));
+        CHECK(!v.touch_big);
+        CHECK(ds::gpu3d_top_view());
+    }
+    ds::frontend_close();
+    CHECK(!ds::gpu3d_top_view());
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        CHECK(ss.str().find("\ntop_view=1\n") != std::string::npos);
+    }
+    std::filesystem::remove(file);
+    ds::top_screen.scale = 0;
+    ds::apply_input({});
+    ds::scene_reset();
 }
 
 #endif

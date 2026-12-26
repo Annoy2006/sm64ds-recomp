@@ -35,7 +35,7 @@ using namespace launcher;
 
 namespace {
 
-constexpr const char* kVersion = "0.22";
+constexpr const char* kVersion = "0.23";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -603,7 +603,8 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
                                                {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""},
                                                {"pad", "ds"},        {"analog", "1"},     {"stick_run", "1"},
-                                               {"camera_invert", "0"}, {"renderer", "gpu"}, {"texture_dump", "0"}};
+                                               {"camera_invert", "0"}, {"renderer", "gpu"}, {"texture_dump", "0"},
+                                               {"top_view", "0"},      {"top_zoom", "mittel"}, {"top_turn", "1"}};
     {
         std::istringstream in(read_text(file));
         for (std::string l; std::getline(in, l);) {
@@ -659,6 +660,13 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "# Rechter Stick dreht die Kamera: 0 = nach rechts gedrückt schaut Mario nach rechts, 1 = umgekehrt;\n"
       << "# im Spiel mit F10.\n"
       << "camera_invert=" << kept["camera_invert"] << "\n"
+      << "# Kleines Bild: 1 = Draufsicht (die 3D-Welt von oben um Mario), 0 = Touchscreen mit der Karte des Spiels;\n"
+      << "# im Spiel mit V, R3 lang gedrückt oder F10.\n"
+      << "top_view=" << kept["top_view"] << "\n"
+      << "# Wie weit die Draufsicht reicht: nah, mittel oder weit; im Spiel mit F10.\n"
+      << "top_zoom=" << kept["top_zoom"] << "\n"
+      << "# Draufsicht: 1 = oben ist, wohin die Kamera schaut (dreht mit), 0 = fest; im Spiel mit F10.\n"
+      << "top_turn=" << kept["top_turn"] << "\n"
       << "# 1 = jede Textur, die das Spiel zeichnet, einmal nach textures\\gesehen schreiben (schon passend zum\n"
       << "# Ersetzen benannt), für Texturen, die der Export nicht findet; 0 = aus.\n"
       << "texture_dump=" << kept["texture_dump"] << "\n";
@@ -891,7 +899,9 @@ int main(int argc, char** argv) {
     #endif
                     report.line("Bild:   Ein großes Bild in 16:9 (das 3D zeigt seitlich mehr), der Touchscreen klein in 4:3 unten");
                     report.line("        rechts, etwa 1 cm vom Rand. In Menüs und Minispielen ist der Touchscreen groß. Tab tauscht");
-                    report.line("        die beiden Bilder bis zur nächsten Szene.");
+                    report.line("        die beiden Bilder bis zur nächsten Szene. V (oder R3 lang gedrückt) zeigt im kleinen Bild");
+                    report.line("        statt des Touchscreens die Draufsicht: die 3D-Welt von oben um Mario (Reichweite und");
+                    report.line("        Ausrichtung in F10). Der Touchscreen ist dann in den Leveln nicht zu bedienen.");
                     report.line("Tasten: Pfeiltasten = Steuerkreuz, D = A, S = B, W = X, A = Y, Q = L, E = R,");
                     report.line("        Enter = Start, Rücktaste = Select, F11 = Vollbild, M = Ton aus/an. Maus auf dem Bild des");
                     report.line("        Touchscreens (groß oder klein) = Touchscreen.");
@@ -899,7 +909,8 @@ int main(int argc, char** argv) {
                     report.line("        zeichnen (Grafikkarte oder Prozessor), Anordnung (ein Bild + Karte oder zwei Bilder");
                     report.line("        übereinander), Bildformat 16:9 oder 4:3, Größe des kleinen Bildes, Vollbild, Gamepad-");
                     report.line("        Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit dem Stick, Kamera (normal oder");
-                    report.line("        umgekehrt). Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
+                    report.line("        umgekehrt), kleines Bild (Touchscreen oder Draufsicht) mit Reichweite und Ausrichtung.");
+                    report.line("        Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert.");
                     report.line("        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur");
                     report.line("        Fehlersuche, wenn das Spiel hängt. F5 = eigene Texturen neu laden (siehe unten).");
                     report.line("Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter");
@@ -910,10 +921,12 @@ int main(int argc, char** argv) {
                     report.line("        Der rechte Stick dreht die Kamera, je weiter gedrückt, desto schneller (in F10 unter");
                     report.line("        \"Kamera\" umkehrbar); nach oben holt er sie näher heran, nach unten schiebt er sie weiter");
                     report.line("        weg (weit, nah, Marios Augen). Linken Stick drücken = Einstellungen (dort: Steuerkreuz");
-                    report.line("        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen.");
+                    report.line("        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen, rechten Stick eine");
+                    report.line("        halbe Sekunde halten = Draufsicht an/aus.");
                     report.line("Einstellungen: " + rc::path_text(built.exe.parent_path() / "game_settings.txt") + " (volume= für die");
                     report.line("        Lautstärke in Prozent, resolution=, renderer=, layout=, aspect=, map_size=, touch_scenes=,");
-                    report.line("        fullscreen=, pad=, analog=, stick_run=, camera_invert=, texture_dump=).");
+                    report.line("        fullscreen=, pad=, analog=, stick_run=, camera_invert=, top_view=, top_zoom=, top_turn=,");
+                    report.line("        texture_dump=).");
                     report.line("Texturen: Texturen-exportieren.bat (oder SM64DS-Recomp.exe --export-textures) legt alle Texturen,");
                     report.line("        die Modelle als OBJ für Blender und die 2D-Grafik nach data\\textures\\export. Bearbeitete");
                     report.line("        Texturen (auch größer) in data\\textures\\ersetzen ersetzen die originalen im Spiel.");

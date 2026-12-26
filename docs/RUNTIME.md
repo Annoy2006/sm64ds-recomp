@@ -485,11 +485,58 @@ Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit
 
 Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
 und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
-`touch_scenes`, `pad`, `analog`, `stick_run` und `camera_invert`), öffnet das Fenster und schreibt sein
+`touch_scenes`, `pad`, `analog`, `stick_run`, `camera_invert`, `renderer`, `texture_dump`, `top_view`,
+`top_zoom` und `top_turn`), öffnet das Fenster und schreibt sein
 Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut
 das in seinen letzten 15 s mit 4x und 16:9.
+
+### Draufsicht im kleinen Bild
+
+Seit 0.23 kann das kleine Bild statt des Touchscreens die 3D-Welt von oben zeigen, Mario in der Mitte
+(V, R3 eine halbe Sekunde, F10: „Bild klein“, „Draufsicht“ nah/mittel/weit, „Ausrichtung“ dreht mit/fest;
+`top_view=`, `top_zoom=`, `top_turn=`). Das Spiel zeichnet nichts doppelt: Die Geometrie-Engine rechnet
+jeden Vertex ein zweites Mal für eine Kamera über Mario und baut daraus eine zweite Polygonliste
+(`runtime/src/gpu3d.cpp`, `runtime/src/top_view.cpp`):
+
+- Die Vertices kommen im Blickraum der Kamera des Spiels an: Die Modellmatrizen, die das Spiel schickt,
+  enthalten schon dessen Blickmatrix (`gViewMtx`, die `CopyToViewMat` setzt). Die Matrix der Draufsicht
+  macht diese Blickmatrix rückgängig (Inverse der 3x3-Drehung und der Verschiebung, in 1/8 der
+  Welteinheiten wie `ToCameraUnits`) und schaut dann orthografisch von oben: Mario in der Mitte, die
+  halbe Höhe 600, 1200 oder 2400 Welteinheiten (die Breite 4:3), oben auf dem Bild die Richtung von
+  der Kamera zu ihrem Blickpunkt (waagerecht; „fest“: −Z der Welt), alles mehr als 400 Einheiten über
+  Mario abgeschnitten (Decken), bis 8000 Einheiten unter ihm. Rechts ist oben im Uhrzeigersinn gedreht,
+  so ist das Bild nicht gespiegelt und Vorder- und Rückseiten bleiben, was sie sind.
+- In `update_clip` entsteht aus der Positionsmatrix mal dieser Matrix die Clip-Matrix der Draufsicht,
+  nur bei perspektivischer Projektion (die W-Spalte der Projektion nicht (0, 0, 0, 1)): 2D-artige
+  Zeichnungen gehören nicht hinein. Jeder Vertex bekommt seine Lage dort (in Gleitkomma, W = 1). Jedes
+  Polygon geht vor der Prüfung gegen die Kamera des Spiels auch in die Liste der Draufsicht, wenn der
+  Viewport der ganze Bildschirm ist: mit eigener Vorder-/Rückseite, gegen deren Sicht geklippt, bis zum
+  Doppelten der Grenzen des DS. Beim Tausch der Puffer wird sie sortiert wie die des Spiels.
+- `BOX_TEST` antwortet „innen“, wenn die Draufsicht die Kiste sieht, auch wo die Kamera des Spiels es
+  nicht tut: So schickt das Spiel auch Modelle, die es sonst wegließe (`top_boxes` in der Statistik).
+- Hooks (`config/overrides.txt`, mit der Lage aus dem Decomp von tangosdev): am Anfang von
+  `dCamera_c::Render` (0x0200da04; in der Decomp-Konfiguration `Camera::Render`) die Kamera, ihr
+  Blickpunkt (+0x80), ihre Lage (+0x8c) und Marios (+0x98, `mTargetPos`); am Anfang von `CopyToViewMat`
+  (0x0200f470) die Matrix, die das Spiel nun nimmt. Nur die der Kamera (r0 = Kamera + 0x50, `viewMat`,
+  die `Render` gerade aus diesen Punkten gebaut hat) setzt die Matrix der Draufsicht; jede andere setzt
+  sie ungültig, bis zur nächsten der Kamera. Das Fenster zeigt die Draufsicht, solange die Kamera in
+  dieser Szene in der letzten halben Sekunde gesehen wurde.
+- Um `dActor_c::BeforeRender` (0x02010f78): Gibt sie 0 zurück, nur weil die Figur außerhalb der Kamera
+  steht (`mFlags` +0xb0 mit 0x08 und 0x02, nicht 0x20; `shouldBeKilled` +0x0f null, `pauseFlags` +0x13
+  ohne 8) und steht sie im Bereich der Draufsicht (waagerecht bis 1,5 mal die halbe Breite, senkrecht
+  wie oben), gibt der Hook 1 zurück: Die Figur wird gezeichnet, das Spiel klippt sie aus seinem Bild,
+  die Draufsicht sieht sie. Ihr Verhalten bleibt, wie das Spiel es will (das prüft `BeforeBehavior`).
+- Der Thread der großen Bilder zeichnet die Liste mit dem Prozessor (`render3d_top`, eigene Puffer,
+  ohne Nebel und ohne hintere Ebene) in der Größe des kleinen Bildes (1x bis 3x), auch ohne HD und auch,
+  wenn die Grafikkarte das große Bild zeichnet. `gpu2d_vblank` legt sie über ein dunkles Grau
+  (`top_screen`), das Fenster zeigt sie, solange der Touchscreen das kleine Bild ist; Berührungen auf
+  ihr gehen nicht an den DS.
+
+Nicht dabei: was das Spiel weiter weg gar nicht zeichnet; Billboards und Partikel drehen sich weiter zur
+Kamera des Spiels; die Karte des Spiels und Berührungen im kleinen Bild, solange die Draufsicht zu sehen
+ist. Am Ende eines Laufs stehen zwei Zeilen „3D top view: …“ im Protokoll.
 
 ## Texturen: Export und Ersetzen
 
@@ -656,6 +703,14 @@ neben das Spiel kopiert.
 - `build/runtime_tests` (Ersatzmodelle): eine Liste im RAM, deren Kennung eine Datei nennt, wird als deren
   Befehle gezeichnet (das Bild zeigt es) und die Länge der Sendung 0; eine gleich lange andere und eine
   anders lange gehen unverändert durch; mit Ersatz passen 3000 Polygone in ein Bild, ohne 2048.
+- `build/runtime_tests` (Draufsicht): die Matrix mit einer Blickmatrix wie `G3i_LookAt_` (Mario in der Mitte,
+  oben die Blickrichtung, rechts im Uhrzeigersinn, nicht gespiegelt, Schnitt über Mario und Tiefe darunter,
+  „fest“, senkrecht nach unten, nicht umkehrbar); die zweite Liste nur aus perspektivischen Zeichnungen
+  über den ganzen Bildschirm, ihr Bild von Hand berechnet, vom Thread der großen Bilder und über dem
+  Hintergrund; ohne gültige Matrix und ausgeschaltet keine; `BOX_TEST` für sie; die Hooks mit einer
+  Kamera und einer Figur im RAM (jede Bedingung von `BeforeRender`, außer Reichweite, nach einer halben
+  Sekunde ohne Kamera); im Fenster V, das Bild erst nach der Kamera, keine Berührung darauf, die drei
+  Zeilen in F10, R3 lang und kurz, gespeichert.
 - `tests/assets/blender_import_test.py`: die exportierten OBJ/MTL/PNG in Blenders eigenem Importer (Blender
   als Python-Modul, `pip install bpy`, über `BPY_PYTHON`): Teile, Ecken, Flächen, Material, geladene Textur,
   Texturkoordinaten. Ohne bpy übersprungen.

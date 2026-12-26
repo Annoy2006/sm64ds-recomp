@@ -52,6 +52,7 @@ add_library(recomp_runtime_core STATIC
   runtime/src/spu.cpp
   runtime/src/texture_pack.cpp
   runtime/src/model_pack.cpp
+  runtime/src/top_view.cpp
   runtime/src/runtime.cpp
   runtime/src/scene.cpp
   runtime/src/sched.cpp
@@ -80,7 +81,8 @@ add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp t
   tests/runtime/frontend_test.cpp tests/runtime/rom_files_test.cpp tests/runtime/sound_test.cpp
   tests/runtime/hires_test.cpp tests/runtime/wide_test.cpp tests/runtime/analog_test.cpp
   tests/runtime/camera_test.cpp
-  tests/runtime/zoom_test.cpp tests/runtime/texture_pack_test.cpp tests/runtime/model_pack_test.cpp)
+  tests/runtime/zoom_test.cpp tests/runtime/texture_pack_test.cpp tests/runtime/model_pack_test.cpp
+  tests/runtime/top_view_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

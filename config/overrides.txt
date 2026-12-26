@@ -31,3 +31,12 @@ ov002:func_ov002_020ca940 = after hle_zoom_after
 # MI_SendGXCommandAsync (by address: the names may change in the decomp project's configuration)
 itcm:0x01ffde98 = hook hle_gx_send_hook
 main:0x0205a358 = hook hle_gx_send_hook
+
+# The top view (runtime/src/top_view.hpp): the touchscreen's small picture shows the 3D world from above.
+# The camera's look-at point, position and Mario's position at the start of Camera::Render (dCamera_c::Render
+# in the decomp), the view matrix it then installs (CopyToViewMat), and actors drawn although out of the
+# camera's sight (dActor_c::BeforeRender). By address, as above.
+main:0x0200da04 = hook hle_top_camera
+main:0x0200f470 = hook hle_top_view_matrix
+main:0x02010f78 = hook hle_top_actor_before
+main:0x02010f78 = after hle_top_actor_after

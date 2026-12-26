@@ -32,7 +32,32 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.22: Eigene 3D-Modelle statt der des Spiels, zum Beispiel ein anderer Stern.
+Neu in 0.23: Die Draufsicht. Das kleine Bild unten rechts kann statt des Touchscreens die 3D-Welt
+von oben zeigen, mit Mario in der Mitte.
+  - Umschalten: V (Tastatur), den rechten Stick eine halbe Sekunde gedrückt halten (Gamepad, kurz
+    gedrückt tauscht er weiter die Bilder) oder in F10 die Zeile "Bild klein": "Touchscreen" oder
+    "Draufsicht". Bleibt gespeichert (top_view= in game_settings.txt).
+  - In F10 außerdem: "Draufsicht" nah, mittel oder weit (wie viel um Mario zu sehen ist) und
+    "Ausrichtung": "dreht mit" (oben ist, wohin die Kamera schaut) oder "fest" (immer dieselbe
+    Richtung oben).
+  - Was über Mario liegt (Decken, Dächer, Baumkronen), schneidet die Draufsicht ab einer gewissen
+    Höhe weg, damit man ihn auch in Räumen sieht.
+  - Die Draufsicht zeigt sich nur in den Leveln, mit der Kamera des Spiels. In Menüs, im Titelbild,
+    in Minispielen (dort ist der Touchscreen groß) und solange die Kamera des Spiels noch nicht
+    gesehen wurde, bleibt das kleine Bild der Touchscreen.
+  - Solange sie zu sehen ist, ist der Touchscreen im kleinen Bild nicht zu bedienen und die Karte
+    des Spiels nicht zu sehen. Tab bzw. R3 kurz holt den Touchscreen groß, wie bisher.
+  - Das Spiel zeichnet seine Welt einmal; das Programm sieht jedem Dreieck noch einmal von oben zu.
+    Figuren, die das Spiel weglässt, weil sie außerhalb seiner Kamera stehen, zeichnet es in der Nähe
+    von Mario trotzdem. Was das Spiel weiter weg ganz weglässt, fehlt auch von oben. Partikel und
+    Dinge, die sich immer zur Kamera drehen (Bäume, Münzen), schauen weiter zur Kamera des Spiels.
+  - Gezeichnet wird die Draufsicht immer vom Prozessor, in der Größe des kleinen Bildes (1x bis 3x),
+    auch wenn das große Bild von der Grafikkarte kommt. Das kostet etwas Rechenzeit; ist das Spiel
+    damit zu langsam, schalte sie aus.
+  - Neu ausprobiert und nur mit Testdaten geprüft, nicht mit deinem Spiel: sag mir, was du siehst.
+    Im Protokoll (data\logs\game-window.log) stehen am Ende Zeilen "3D top view: ...".
+
+In 0.22: Eigene 3D-Modelle statt der des Spiels, zum Beispiel ein anderer Stern.
   - Lege ein Modell (.dae oder .obj, etwa aus Blender) nach data\modelle und gib ihm den Namen des
     Modells, das es ersetzen soll: obj_star.dae ersetzt den Stern (obj_star.bmd). Oder lege einen
     Ordner mit diesem Namen an (data\modelle\obj_star\) und die Datei mit beliebigem Namen hinein.
@@ -269,10 +294,12 @@ Tastatur (nach Lage der Tasten):
   Enter               Start
   Rücktaste           Select
   Tab                 großes und kleines Bild tauschen (bis zur nächsten Szene)
+  V                   kleines Bild: Touchscreen oder Draufsicht (die 3D-Welt von oben)
   F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), 3D zeichnen (Grafikkarte
                       oder Prozessor), Anordnung, 16:9 oder 4:3, Größe des kleinen Bildes,
                       Vollbild, Gamepad-Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit
-                      dem Stick, Kamera (normal oder umgekehrt).
+                      dem Stick, Kamera (normal oder umgekehrt), kleines Bild (Touchscreen
+                      oder Draufsicht), Reichweite und Ausrichtung der Draufsicht.
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
   F5                  eigene Texturen aus data\textures\ersetzen neu laden
@@ -289,7 +316,7 @@ Gamepad (XInput wie Xbox-Pads und der ROG Ally, PlayStation, Switch und andere, 
   drückt Y dazu). Rechter Stick: zur Seite Kamera drehen, je weiter, desto schneller (F10:
   "Kamera"); nach oben näher heran, nach unten weiter weg (nah, weit, Marios Augen).
   Linken Stick drücken = Einstellungen (Steuerkreuz wählt, A oder B schließt), rechten Stick
-  drücken = Bilder tauschen.
+  drücken = Bilder tauschen, rechten Stick eine halbe Sekunde halten = Draufsicht an/aus.
 Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu
 (bitte offen lassen); das Protokoll steht in data\logs\game-window.log.
 

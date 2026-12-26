@@ -63,6 +63,14 @@ bool parse_pad(const std::string& text, PadLayout& pad) {
     return true;
 }
 
+int parse_top_zoom(const std::string& text) {
+    const std::string t = lower_trimmed(text);
+    if (t == "nah" || t == "near" || t == "0") return 0;
+    if (t == "mittel" || t == "middle" || t == "1") return 1;
+    if (t == "weit" || t == "far" || t == "2") return 2;
+    return -1;
+}
+
 bool parse_renderer(const std::string& text, bool& gpu) {
     const std::string t = lower_trimmed(text);
     if (t == "gpu" || t == "grafikkarte" || t == "opengl") gpu = true;

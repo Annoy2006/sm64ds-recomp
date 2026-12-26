@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -65,6 +66,8 @@ struct ClipVertex {
     std::array<int32_t, 4> pos{};
     std::array<int32_t, 3> color{};  // 9 bits per channel
     int32_t s = 0, t = 0;
+    std::array<int32_t, 4> top{};  // the top view's clip position (gpu3d_set_top_view), if top_ok
+    bool top_ok = false;
 };
 
 int32_t color9(int c5) { return c5 ? (c5 << 4) | 0xF : 0; }
@@ -145,6 +148,12 @@ struct Geometry {
     uint32_t wide_vertex_count = 0;
     bool wide_complete = false;
     bool widened = false;  // a polygon of the wide list since the last swap was clipped with the wider view
+    // The top view: the list seen from above, made since the last swap; the position matrix times the
+    // matrix to the top view's clip space (top_clip_ok: the projection now is a perspective one).
+    std::vector<Polygon3D> top_list;
+    uint32_t top_vertex_count = 0;
+    std::array<double, 16> top_clip{};
+    bool top_clip_ok = false;
     bool swap_pending = false;
     uint32_t swap_flags = 0;
     std::deque<std::pair<uint8_t, uint32_t>> queue;  // commands waiting for the swap
@@ -165,6 +174,11 @@ Geometry geo;
 size_t max_polygons = 2048;
 uint32_t max_vertices = 6144;
 bool wide_on = false;  // widescreen (set by the window, on the game's thread like the geometry)
+// The top view (set by the window and by the game's camera, on the game's thread too).
+bool top_on = false;
+int top_scale = 2;
+std::array<double, 16> top_matrix{};
+bool top_matrix_ok = false;
 RenderList render_list;
 std::vector<uint32_t> frame(256 * 192, 0);
 std::array<uint32_t, 64> render_key{};  // the 3D registers the last frame was rendered with
@@ -191,17 +205,20 @@ struct Hires {
     void (*task)() = nullptr;    // gpu3d_on_hires_thread
     std::atomic<int> wanted{1};  // set by the window
     bool busy = false;           // a job is being drawn
-    int job_scale = 0;
+    int job_scale = 0;           // 0: no large frame, only the top view
     bool job_wide = false;
     bool job_empty = false;      // the 3D engine is off: a transparent frame
+    int job_top = 0;             // the top view's scale, 0: none
     std::vector<uint32_t> pixels;
     int scale = 0;               // of `pixels` once done (0: nothing there)
     bool wide = false;           // `pixels` are kWideWidth (not 256) times scale wide
+    std::vector<uint32_t> top_pixels;
+    int top_scale = 0;           // of `top_pixels` once done (0: nothing there)
     bool started = false;
 
     void run() {
         for (;;) {
-            int s;
+            int s, top;
             bool empty, w;
             void (*t)() = nullptr;
             {
@@ -211,6 +228,7 @@ struct Hires {
                 s = job_scale;
                 w = job_wide;
                 empty = job_empty;
+                top = job_top;
             }
             if (t) {
                 t();
@@ -220,27 +238,37 @@ struct Hires {
                 continue;
             }
             const auto t0 = std::chrono::steady_clock::now();
-            pixels.resize(static_cast<size_t>((w ? kWideWidth : 256) * s) * 192 * s);
             bool other = false;
-            if (empty) {
-                std::fill(pixels.begin(), pixels.end(), 0u);
-            } else {
-                const HiresRenderer r = hires_renderer.load();
-                other = r && r(render_input, s, pixels.data(), w);
-                if (r) other_works = other;
-                if (!other) render3d(render_input, s, pixels.data(), w);
+            if (s > 0) {
+                pixels.resize(static_cast<size_t>((w ? kWideWidth : 256) * s) * 192 * s);
+                if (empty) {
+                    std::fill(pixels.begin(), pixels.end(), 0u);
+                } else {
+                    const HiresRenderer r = hires_renderer.load();
+                    other = r && r(render_input, s, pixels.data(), w);
+                    if (r) other_works = other;
+                    if (!other) render3d(render_input, s, pixels.data(), w);
+                }
+            }
+            if (top > 0) {  // the top view, by the processor (its frame is small)
+                top_pixels.resize(static_cast<size_t>(256 * top) * 192 * top);
+                if (empty || !render_input.has_top) std::fill(top_pixels.begin(), top_pixels.end(), 0u);
+                else render3d_top(render_input, top, top_pixels.data());
             }
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lock(mutex);
             scale = s;
             wide = w;
+            top_scale = top;
             busy = false;
-            hires_stats.scale = s;
-            hires_stats.width = w ? kWideWidth : 256;
-            ++hires_stats.frames;
-            if (other) ++hires_stats.gpu_frames;
-            hires_stats.draw_ms += ms;
-            hires_stats.max_ms = std::max(hires_stats.max_ms, ms);
+            if (s > 0) {  // the times count for the large frames (the top view's time with them)
+                hires_stats.scale = s;
+                hires_stats.width = w ? kWideWidth : 256;
+                ++hires_stats.frames;
+                if (other) ++hires_stats.gpu_frames;
+                hires_stats.draw_ms += ms;
+                hires_stats.max_ms = std::max(hires_stats.max_ms, ms);
+            }
             done.notify_all();
         }
     }
@@ -269,7 +297,8 @@ struct Hires {
         wake.notify_all();
         done.wait(lock, [&] { return task == nullptr; });
     }
-    void start(int s, bool w, bool empty) {
+    // `s` 0: only the top view (`top` > 0).
+    void start(int s, bool w, bool empty, int top) {
         wait();
         std::lock_guard<std::mutex> lock(mutex);
         if (!started) {
@@ -279,7 +308,9 @@ struct Hires {
         job_scale = s;
         job_wide = w;
         job_empty = empty;
+        job_top = top;
         scale = 0;
+        top_scale = 0;
         busy = true;
         wake.notify_all();
     }
@@ -292,6 +323,15 @@ void update_clip() {
     if (!geo.clip_dirty) return;
     geo.clip = mul(geo.pos, geo.proj);
     geo.clip_dirty = false;
+    // The top view: only for a perspective projection (the game's 3D world, not a 2D-like layer).
+    geo.top_clip_ok = top_on && top_matrix_ok && (geo.proj[3] != 0 || geo.proj[7] != 0 || geo.proj[11] != 0);
+    if (!geo.top_clip_ok) return;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            double sum = 0;
+            for (int k = 0; k < 4; ++k) sum += geo.pos[static_cast<size_t>(i * 4 + k)] * top_matrix[static_cast<size_t>(k * 4 + j)];
+            geo.top_clip[static_cast<size_t>(i * 4 + j)] = sum / 4096.0;
+        }
 }
 
 Mat param_4x4(const uint32_t* p) {
@@ -492,9 +532,9 @@ int facing(const ClipVertex& a, const ClipVertex& b, const ClipVertex& c) {
     return det > 0 ? 1 : det < 0 ? -1 : 0;
 }
 
-// The polygon `v` (n vertices, clipped) on the screen, with the viewport moved right by `shift` pixels.
-// False if it is left out (a 1-dot polygon too far away, W out of range).
-bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly) {
+// The polygon `v` (n vertices, clipped) on the screen in the viewport (vx, vy, vw, vh), moved right by
+// `shift` pixels. False if it is left out (a 1-dot polygon too far away, W out of range).
+bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly, int vx, int vy, int vw, int vh) {
     const uint32_t attr = geo.attr;
     poly.count = n;
     poly.attr = attr;
@@ -512,10 +552,10 @@ bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly) {
         if (w <= 0) return false;
         o.w = static_cast<int32_t>(w);
         // The shift inside the division: x may lie left of the viewport (wider view), the sum not.
-        o.x = static_cast<int32_t>(((int64_t{c.pos[0]} + w) * geo.vw + 2 * w * shift) / (2 * w)) + geo.vx;
-        o.y = static_cast<int32_t>((w - int64_t{c.pos[1]}) * geo.vh / (2 * w)) + geo.vy;
-        o.xf = static_cast<int32_t>(((int64_t{c.pos[0]} + w) * geo.vw * 256 + 2 * w * shift * 256) / (2 * w)) + geo.vx * 256;
-        o.yf = static_cast<int32_t>((w - int64_t{c.pos[1]}) * geo.vh * 256 / (2 * w)) + geo.vy * 256;
+        o.x = static_cast<int32_t>(((int64_t{c.pos[0]} + w) * vw + 2 * w * shift) / (2 * w)) + vx;
+        o.y = static_cast<int32_t>((w - int64_t{c.pos[1]}) * vh / (2 * w)) + vy;
+        o.xf = static_cast<int32_t>(((int64_t{c.pos[0]} + w) * vw * 256 + 2 * w * shift * 256) / (2 * w)) + vx * 256;
+        o.yf = static_cast<int32_t>((w - int64_t{c.pos[1]}) * vh * 256 / (2 * w)) + vy * 256;
         o.z = static_cast<int32_t>(std::clamp<int64_t>((int64_t{c.pos[2]} * 0x4000 / w + 0x3FFF) * 0x200, 0, 0xFFFFFF));
         o.r = c.color[0];
         o.g = c.color[1];
@@ -526,6 +566,44 @@ bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly) {
         if (w <= dot_limit) all_far = false;
     }
     return (attr & 0x2000) || !same_dot || !all_far;  // not a 1-dot polygon too far away
+}
+
+bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly) {
+    return make_polygon(v, n, shift, poly, geo.vx, geo.vy, geo.vw, geo.vh);
+}
+
+// A vertex (4.12) in the top view's clip space, 4.12 (W is 1.0 there); geo.top_clip_ok must hold.
+std::array<int32_t, 4> top_position(int64_t x, int64_t y, int64_t z) {
+    const auto& t = geo.top_clip;
+    const double xr = x / 4096.0, yr = y / 4096.0, zr = z / 4096.0;
+    std::array<int32_t, 4> out;
+    for (size_t j = 0; j < 4; ++j) {
+        const double c = (xr * t[j] + yr * t[4 + j] + zr * t[8 + j] + t[12 + j]) * 4096.0;
+        out[j] = static_cast<int32_t>(std::clamp(std::llround(c), -(1ll << 28), 1ll << 28));
+    }
+    return out;
+}
+
+// The top view: the polygon once more, seen from above (its own front and back, clipped to its view),
+// into the whole 256 x 192 frame. Only what the game draws over the whole screen.
+void add_top_polygon(const ClipVertex* in, int n) {
+    if (geo.vx != 0 || geo.vw != 256 || geo.vy != 0 || geo.vh != 192) return;
+    ClipVertex v[12];
+    for (int i = 0; i < n; ++i) {
+        if (!in[i].top_ok) return;
+        v[i] = in[i];
+        v[i].pos = in[i].top;
+    }
+    const uint32_t attr = geo.attr;
+    const int side = facing(v[0], v[1], v[2]);
+    if (side > 0 && !(attr & 0x80)) return;
+    if (side < 0 && !(attr & 0x40)) return;
+    n = clip_polygon(v, n);
+    if (n == 0 || geo.top_list.size() >= 2 * max_polygons || geo.top_vertex_count + n > 2 * max_vertices) return;
+    Polygon3D poly;
+    if (!make_polygon(v, n, 0, poly, 0, 0, 256, 192)) return;
+    geo.top_vertex_count += static_cast<uint32_t>(n);
+    geo.top_list.push_back(poly);
 }
 
 // Widescreen: whether the view now reaches the wider sides. Only a perspective projection (W from the
@@ -539,6 +617,7 @@ bool view_widens() {
 }
 
 void submit_polygon(const ClipVertex* in, int n) {
+    if (top_on) add_top_polygon(in, n);  // before the game's view leaves it out: from above it may show
     const uint32_t attr = geo.attr;
     const int side = facing(in[0], in[1], in[2]);
     if (side > 0 && !(attr & 0x80)) return;  // front side not drawn
@@ -583,6 +662,10 @@ void submit_vertex() {
     ClipVertex cv;
     for (int j = 0; j < 4; ++j) cv.pos[j] = static_cast<int32_t>((x * m[j] + y * m[4 + j] + z * m[8 + j] + 0x1000 * int64_t{m[12 + j]}) >> 12);
     for (int c = 0; c < 3; ++c) cv.color[c] = color9(geo.color[c]);
+    if (geo.top_clip_ok) {  // the top view's clip position (W is 1.0 there)
+        cv.top = top_position(x, y, z);
+        cv.top_ok = true;
+    }
     if (texcoord_mode() == 3) {  // texture coordinates from the vertex position
         const Mat& t = geo.tex;
         cv.s = s16(static_cast<uint32_t>(((x * t[0] + y * t[4] + z * t[8]) >> 24) + geo.raw_s));
@@ -655,6 +738,17 @@ void box_test(const uint32_t* p) {
         ClipVertex face[12] = {corner[f[0]], corner[f[1]], corner[f[2]], corner[f[3]]};
         if ((widen ? clip_polygon(face, 4, geo.vw + 2 * kWideMargin, geo.vw) : clip_polygon(face, 4)) > 0) {
             geo.box_result = true;
+            return;
+        }
+    }
+    // The top view: inside if it sees the box, so that the game draws what only the view from above shows.
+    if (!geo.top_clip_ok || geo.vx != 0 || geo.vw != 256 || geo.vy != 0 || geo.vh != 192) return;
+    for (int i = 0; i < 8; ++i) corner[i].pos = top_position((i & 1) ? x1 : x0, (i & 2) ? y1 : y0, (i & 4) ? z1 : z0);
+    for (const auto& f : kFaces) {
+        ClipVertex face[12] = {corner[f[0]], corner[f[1]], corner[f[2]], corner[f[3]]};
+        if (clip_polygon(face, 4) > 0) {
+            geo.box_result = true;
+            ++gpu3d_stats.top_boxes;
             return;
         }
     }
@@ -833,6 +927,8 @@ void gpu3d_reset() {
     hires.scale = 0;
     render_input_valid = false;
     render_input.has_wide = false;
+    render_input.has_top = false;
+    hires.top_scale = 0;
     native_stale = false;
     native_wanted = 0;
     other_works = true;
@@ -967,6 +1063,16 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
         geo.wide_list.clear();
         geo.wide_vertex_count = 0;
         geo.wide_complete = wide_on;
+        // The top view's list in the same order.
+        render_list.has_top = top_on && !geo.top_list.empty();
+        render_list.top.clear();
+        if (render_list.has_top) {
+            sort_for_drawing(geo.top_list, render_list.top, geo.swap_flags & 1);
+            ++gpu3d_stats.top_lists;
+            gpu3d_stats.top_polygons += geo.top_list.size();
+        }
+        geo.top_list.clear();
+        geo.top_vertex_count = 0;
         gpu3d_stats.polygons = static_cast<uint32_t>(geo.list.size());
         gpu3d_stats.vertices = geo.vertex_count;
         gpu3d_stats.overflow = gpu3d_stats.overflow || geo.overflow;
@@ -982,8 +1088,11 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
     // skipped here when nothing it depends on changed). The high-resolution frame is started after it.
     auto key = current_render_key();
     key[63] = wide_on;
+    key[62] = top_on ? static_cast<uint32_t>(top_scale) : 0;
     const int wanted = hires.wanted.load();
-    const bool active = wanted > 1 || wide_on;
+    const bool big = wanted > 1 || wide_on;  // a large frame for the window
+    const int top = top_on ? top_scale : 0;
+    const bool active = big || top > 0;
     if (render_dirty || key != render_key) {
         render_dirty = false;
         render_key = key;
@@ -993,7 +1102,7 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
         if (render_input_valid) {
             render3d_input(render_list, render_input);
             // With the graphics card drawing the large frame, the small one waits until it is read.
-            if (active && native_wanted == 0 && hires_renderer.load() && other_works.load()) {
+            if (big && native_wanted == 0 && hires_renderer.load() && other_works.load()) {
                 native_stale = true;
                 ++gpu3d_stats.native_skipped;
             } else {
@@ -1004,12 +1113,17 @@ void gpu3d_vblank(recomp::Cpu& cpu) {
             std::fill(frame.begin(), frame.end(), 0u);
             render_input.has_wide = wide_on;  // a transparent frame of either width
         }
-        if (active) hires.start(wanted, wide_on && render_input.has_wide, !render_input_valid);
-        else hires.scale = 0;  // what it has is of an older frame now
+        if (active) {
+            hires.start(big ? wanted : 0, wide_on && render_input.has_wide, !render_input_valid, top);
+        } else {  // what it has is of an older frame now
+            hires.scale = 0;
+            hires.top_scale = 0;
+        }
     } else if (active) {
         hires.wait();
         const bool wide = wide_on && render_input.has_wide;
-        if (hires.scale != wanted || hires.wide != wide) hires.start(wanted, wide, !render_input_valid);  // turned on or changed
+        if ((big && (hires.scale != wanted || hires.wide != wide)) || (!big && hires.scale != 0) || hires.top_scale != top)
+            hires.start(big ? wanted : 0, wide, !render_input_valid, top);  // turned on or changed
     }
 
     while (!geo.swap_pending && !geo.queue.empty()) {
@@ -1073,6 +1187,26 @@ const uint32_t* gpu3d_hires_frame(int& scale, int& width) {
     scale = gpu3d_hires_active() ? hires.scale : 0;
     width = hires.wide ? kWideWidth : 256;
     return scale ? hires.pixels.data() : nullptr;
+}
+
+void gpu3d_set_top_view(bool on, int scale) {
+    top_on = on;
+    top_scale = std::clamp(scale, 1, kMaxRenderScale);
+    geo.clip_dirty = true;
+    if (!on) geo.top_list.clear();
+}
+bool gpu3d_top_view() { return top_on; }
+
+void gpu3d_set_top_matrix(const double (&view_to_top)[16], bool valid) {
+    std::copy(std::begin(view_to_top), std::end(view_to_top), top_matrix.begin());
+    top_matrix_ok = valid;
+    geo.clip_dirty = true;
+}
+
+const uint32_t* gpu3d_top_frame(int& scale) {
+    hires.wait();
+    scale = top_on ? hires.top_scale : 0;
+    return scale ? hires.top_pixels.data() : nullptr;
 }
 
 }  // namespace ds

@@ -40,6 +40,16 @@ struct HiresScreen {
 };
 extern HiresScreen hires_screen;
 
+// With the top view on (gpu3d_set_top_view): its frame of the same 3D frame, (256 * scale) x (192 * scale)
+// pixels as 0xAARRGGBB, opaque, laid over kTopBackground where it is transparent. scale 0: none.
+struct TopScreen {
+    std::vector<uint32_t> pixels;
+    int scale = 0;
+    uint64_t frame = 0;  // as Screens::frame
+};
+extern TopScreen top_screen;
+constexpr uint32_t kTopBackground = 0xFF1C2026;
+
 // Display captures done (DISPCAPCNT), and those that wrote nothing: the bank was not mapped to the CPU.
 struct CaptureStats {
     uint64_t captures = 0, not_lcdc = 0;

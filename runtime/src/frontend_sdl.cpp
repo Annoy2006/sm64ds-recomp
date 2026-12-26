@@ -29,6 +29,7 @@
 #include "scene.hpp"
 #include "spu.hpp"
 #include "texture_pack.hpp"
+#include "top_view.hpp"
 #include "workers.hpp"
 
 namespace ds {
@@ -43,6 +44,9 @@ struct Pad {
     int16_t axis_x = 0, axis_y = 0, trigger_l = 0, trigger_r = 0;
     int16_t axis_rx = 0, axis_ry = 0;  // the right stick: the camera
     int nav = -1;  // the left stick's direction for the panel (kNavUp..kNavRight), -1 in the middle
+    // The right stick's button: pressed briefly it swaps the pictures, held it switches the top view.
+    bool r3_held = false, r3_long = false;
+    std::chrono::steady_clock::time_point r3_down{};
 };
 enum Nav { kNavUp, kNavDown, kNavLeft, kNavRight };
 
@@ -62,11 +66,29 @@ Rect middle43(const Rect& r) {
 }
 
 // The panel's rows: the 3D resolution, the layout, 16:9 or 4:3, the small picture's size, fullscreen, the
-// gamepad's buttons, the left stick, running with it, the right stick's way for the camera.
-enum Row { kRowResolution, kRowRenderer, kRowLayout, kRowAspect, kRowMap, kRowFullscreen, kRowPad, kRowAnalog, kRowRun, kRowCamera, kRows };
+// gamepad's buttons, the left stick, running with it, the right stick's way for the camera, what the small
+// picture shows (the touchscreen or the top view), how far the top view reaches, its up.
+enum Row {
+    kRowResolution,
+    kRowRenderer,
+    kRowLayout,
+    kRowAspect,
+    kRowMap,
+    kRowFullscreen,
+    kRowPad,
+    kRowAnalog,
+    kRowRun,
+    kRowCamera,
+    kRowSmall,
+    kRowTopZoom,
+    kRowTopTurn,
+    kRows
+};
 static_assert(kRows == kPanelRows);
 constexpr int kResolutionStops = kMaxRenderScale + 1;  // Auto, then 1x to 8x
 constexpr int kMapStops = (kMapSizeMax - kMapSizeMin) / kMapSizeStep + 1;
+constexpr int kMaxChoices = 3;
+constexpr auto kLongPress = std::chrono::milliseconds(500);  // R3 held that long: the top view
 
 struct Slider {
     float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
@@ -92,6 +114,13 @@ struct Window {
     bool analog = true;
     bool stick_run = true;
     bool camera_invert = false;
+    // The top view (top_view.hpp): the setting, how far (0-2), its up with the camera; on now (top_active:
+    // Single, the touchscreen small) at top_scale; its picture, uploaded for the frame shown (top_fresh).
+    bool top_view = false, top_turn = true, top_active = false, top_fresh = false;
+    int top_zoom = 1, top_scale = 0;
+    SDL_Texture* top_tex = nullptr;
+    int top_tex_size = 0;
+    uint64_t top_logs = 0;
     bool gpu = true;          // the setting: the large 3D frames on the graphics card
     bool fullscreen = false;  // asked for: F11, Escape, the panel
     Rect big, small, touch;
@@ -114,7 +143,7 @@ struct Window {
     float panel_x = 0, panel_y = 0, panel_w = 0, panel_h = 0, text_size = 1, line = 12, pad = 8;
     Slider sliders[kRows];
     Rect rows[kRows];
-    Rect choices[kRows][2];
+    Rect choices[kRows][kMaxChoices];
     Clock::time_point hint_until{};
     std::string notice;  // shown instead of the hint while it lasts (F5's answer); empty: the hint
     // The drawing time of the large 3D frames over the last second, for the panel.
@@ -358,6 +387,16 @@ void save_changed() {
             value = win->camera_invert ? "1" : "0";
             comment = "Rechter Stick dreht die Kamera: 0 = nach rechts gedrückt schaut Mario nach rechts, 1 = umgekehrt;\n"
                       "# im Spiel mit F10.";
+        } else if (key == "top_view") {
+            value = win->top_view ? "1" : "0";
+            comment = "Kleines Bild: 1 = Draufsicht (die 3D-Welt von oben um Mario), 0 = Touchscreen mit der Karte des Spiels;\n"
+                      "# im Spiel mit V, R3 lang gedrückt oder F10.";
+        } else if (key == "top_zoom") {
+            value = win->top_zoom == 0 ? "nah" : win->top_zoom == 2 ? "weit" : "mittel";
+            comment = "Wie weit die Draufsicht reicht: nah, mittel oder weit; im Spiel mit F10.";
+        } else if (key == "top_turn") {
+            value = win->top_turn ? "1" : "0";
+            comment = "Draufsicht: 1 = oben ist, wohin die Kamera schaut (dreht mit), 0 = fest; im Spiel mit F10.";
         } else {
             continue;
         }
@@ -446,6 +485,56 @@ void set_gpu(bool on) {
         (on && !gl_usable() ? " (not usable: the processor draws)" : ""));
 }
 
+// The top view in the small picture: Single with the setting on and the touchscreen small. Its scale for
+// the small picture's height (the processor draws it, at most 3x).
+void apply_top() {
+    const bool on = win->top_view && win->layout == Layout::Single && !win->touch_big;
+    const int s = std::clamp(static_cast<int>(std::ceil(win->small.h / kScreenHeight - 0.15f)), 1, 3);
+    if (on == win->top_active && (!on || s == win->top_scale)) return;
+    win->top_active = on;
+    win->top_scale = on ? s : 0;
+    win->top_fresh = false;
+    gpu3d_set_top_view(on, s);
+    top_view_configure(on, static_cast<TopZoom>(win->top_zoom), win->top_turn);
+    if (win->top_logs++ < 100)
+        log(on ? "window: the small picture shows the top view (" + std::to_string(s) + "x)" : std::string("window: top view off"));
+    win->redraw = true;
+}
+
+// V, R3 held, the panel: the small picture shows the top view or the touchscreen. `notice`: say so.
+void set_top_view(bool on, bool notice) {
+    if (on != win->top_view) {
+        win->top_view = on;
+        mark_changed("top_view");
+    }
+    apply_top();
+    if (!notice) return;
+    win->notice = !on ? "Kleines Bild: Touchscreen"
+                  : win->layout != Layout::Single ? "Draufsicht: nur mit \"Ein Bild + Karte\""
+                  : win->touch_big               ? "Draufsicht an: im kleinen Bild, wenn es der Touchscreen waere"
+                                                 : "Kleines Bild: Draufsicht";
+    win->hint_until = Clock::now() + std::chrono::seconds(3);
+    win->redraw = true;
+}
+
+void set_top_zoom(int z) {
+    z = std::clamp(z, 0, 2);
+    if (z == win->top_zoom) return;
+    win->top_zoom = z;
+    mark_changed("top_zoom");
+    if (win->top_active) top_view_configure(true, static_cast<TopZoom>(z), win->top_turn);
+}
+
+void set_top_turn(bool on) {
+    if (on == win->top_turn) return;
+    win->top_turn = on;
+    mark_changed("top_turn");
+    if (win->top_active) top_view_configure(true, static_cast<TopZoom>(win->top_zoom), on);
+}
+
+// The top view's picture is there for the frame shown.
+bool top_shown() { return win->top_active && win->top_tex && win->top_fresh && top_view_ready(); }
+
 void set_stick_run(bool on) {
     if (on == win->stick_run) return;
     win->stick_run = on;
@@ -465,11 +554,15 @@ int row_value(int row) {
         case kRowAnalog: return win->analog ? 0 : 1;
         case kRowRun: return win->stick_run ? 0 : 1;
         case kRowCamera: return win->camera_invert ? 1 : 0;
+        case kRowSmall: return win->top_view ? 1 : 0;
+        case kRowTopZoom: return win->top_zoom;
+        case kRowTopTurn: return win->top_turn ? 0 : 1;
         default: return 0;
     }
 }
 
-int row_stops(int row) { return row == kRowResolution ? kResolutionStops : row == kRowMap ? kMapStops : 2; }
+int choice_count(int row) { return row == kRowTopZoom ? 3 : 2; }
+int row_stops(int row) { return row == kRowResolution ? kResolutionStops : row == kRowMap ? kMapStops : choice_count(row); }
 
 void set_row_value(int row, int v) {
     v = std::clamp(v, 0, row_stops(row) - 1);
@@ -484,16 +577,20 @@ void set_row_value(int row, int v) {
         case kRowAnalog: set_analog(v == 0); break;
         case kRowRun: set_stick_run(v == 0); break;
         case kRowCamera: set_cam_invert(v == 1); break;
+        case kRowSmall: set_top_view(v == 1, false); break;
+        case kRowTopZoom: set_top_zoom(v); break;
+        case kRowTopTurn: set_top_turn(v == 0); break;
         default: break;
     }
 }
 
 // The rows of the small picture and the aspect mean something in the Single layout only, running with the
-// stick only when it has eight directions.
+// stick only when it has eight directions, the top view's reach and up only with it on.
 bool row_active(int row) {
     if (row == kRowRun) return !win->analog;
     if (row == kRowRenderer) return gl_usable();
-    return win->layout == Layout::Single || (row != kRowAspect && row != kRowMap);
+    if (row == kRowTopZoom || row == kRowTopTurn) return win->layout == Layout::Single && win->top_view;
+    return win->layout == Layout::Single || (row != kRowAspect && row != kRowMap && row != kRowSmall);
 }
 
 void set_panel(bool open) {
@@ -552,28 +649,34 @@ std::string scale_text(int s) {
 }
 
 constexpr int kPanelChars = 46;  // the longest line
-const char* const kChoiceText[kRows][2] = {{"", ""},
-                                           {"Grafikkarte", "Prozessor"},
-                                           {"Ein Bild + Karte", "Zwei Bilder"},
-                                           {"16:9 Breitbild", "4:3"},
-                                           {"", ""},
-                                           {"an", "aus"},
-                                           {"wie DS (Lage)", "Xbox (A = A)"},
-                                           {"stufenlos", "8 Richtungen"},
-                                           {"Stick ganz", "nur mit Y"},
-                                           {"normal", "umgekehrt"}};
-const char* const kRowLabel[kRows] = {"",         "3D zeichnen:", "Anordnung:", "Bildformat:", "",
-                                      "Vollbild:", "Gamepad:",     "Stick:",     "Rennen:",     "Kamera:"};
+const char* const kChoiceText[kRows][kMaxChoices] = {{"", "", ""},
+                                                     {"Grafikkarte", "Prozessor", ""},
+                                                     {"Ein Bild + Karte", "Zwei Bilder", ""},
+                                                     {"16:9 Breitbild", "4:3", ""},
+                                                     {"", "", ""},
+                                                     {"an", "aus", ""},
+                                                     {"wie DS (Lage)", "Xbox (A = A)", ""},
+                                                     {"stufenlos", "8 Richtungen", ""},
+                                                     {"Stick ganz", "nur mit Y", ""},
+                                                     {"normal", "umgekehrt", ""},
+                                                     {"Touchscreen", "Draufsicht", ""},
+                                                     {"nah", "mittel", "weit"},
+                                                     {"dreht mit", "fest", ""}};
+const char* const kRowLabel[kRows] = {"",         "3D zeichnen:", "Anordnung:", "Bildformat:", "",           "Vollbild:", "Gamepad:",
+                                      "Stick:",   "Rennen:",      "Kamera:",    "Bild klein:", "Draufsicht:", "Ausrichtung:"};
+// The panel's height in lines: two slider rows, the choice rows, the six lines below them.
+constexpr float kPanelLines = 1.4f + 2 * 3.2f + (kRows - 2) * 1.2f + 0.05f + 5 + 0.625f + 0.125f;  // 26.8
 
 // Where the panel and its rows go: centered over (sx, sy, sw, sh), its text as large as fits.
 void panel_layout(float sx, float sy, float sw, float sh) {
-    const float size = std::max(1.0f, std::floor(sw * 0.94f / (kPanelChars * 8.0f)));
+    const float by_width = std::floor(sw * 0.94f / (kPanelChars * 8.0f)), by_height = std::floor(sh / (kPanelLines * 8 * 1.6f + 16));
+    const float size = std::max(1.0f, std::min(by_width, by_height));
     const float line = 8 * size * 1.6f, pad = 8 * size, ch = 8 * size;
     win->text_size = size;
     win->line = line;
     win->pad = pad;
     win->panel_w = kPanelChars * ch + 2 * pad;
-    win->panel_h = 22.2f * line + 2 * pad;
+    win->panel_h = kPanelLines * line + 2 * pad;
     win->panel_x = sx + (sw - win->panel_w) / 2;
     win->panel_y = sy + std::max(0.0f, (sh - win->panel_h) / 2);
     const float x = win->panel_x, w = win->panel_w;
@@ -590,7 +693,7 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     auto choice_row = [&](int row) {
         win->rows[row] = {x, y - line * 0.25f, w, line * 1.1f};
         float cx = x + pad + 13 * ch;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < choice_count(row); ++i) {
             const float cw = (std::strlen(kChoiceText[row][i]) + 2) * ch;
             win->choices[row][i] = {cx, y - line * 0.2f, cw, line * 0.9f};
             cx += cw + 2 * ch;
@@ -607,6 +710,9 @@ void panel_layout(float sx, float sy, float sw, float sh) {
     choice_row(kRowAnalog);
     choice_row(kRowRun);
     choice_row(kRowCamera);
+    choice_row(kRowSmall);
+    choice_row(kRowTopZoom);
+    choice_row(kRowTopTurn);
 }
 
 void draw_slider(int row, const std::string* names, int stops, bool active) {
@@ -653,7 +759,7 @@ void draw_panel() {
         if (!is_choice_row(row)) continue;
         const bool active = row_active(row);
         text(x + pad, win->rows[row].y + line * 0.25f, kRowLabel[row], size, active ? SDL_Color{235, 235, 235, 255} : off);
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < choice_count(row); ++i) {
             const Rect& c = win->choices[row][i];
             const bool chosen = row_value(row) == i;
             if (chosen) fill(c.x, c.y, c.w, c.h, active ? SDL_Color{70, 110, 200, 255} : SDL_Color{60, 62, 70, 255});
@@ -668,13 +774,15 @@ void draw_panel() {
          row_active(kRowMap) ? SDL_Color{235, 235, 235, 255} : off);
     draw_slider(kRowMap, map_names, kMapStops, row_active(kRowMap));
 
-    float ty = win->rows[kRowCamera].y + win->rows[kRowCamera].h + line * 0.4f;
+    float ty = win->rows[kRows - 1].y + win->rows[kRows - 1].h + line * 0.4f;
     text(x + pad, ty, "Tastatur: Pfeile waehlen und aendern, F10 zu", size, dim);
     ty += line;
     text(x + pad, ty, "Gamepad: Steuerkreuz, A oder B schliesst", size, dim);
     ty += line;
     text(x + pad, ty, win->layout == Layout::Single ? "Tab / R3: grosses und kleines Bild tauschen" : "Maus auf dem unteren Bild: Touchscreen",
          size, dim);
+    ty += line;
+    if (win->layout == Layout::Single) text(x + pad, ty, "V / R3 lang: Touchscreen oder Draufsicht", size, dim);
     ty += line;
     char buf[96];
     if (win->scale <= 1) {
@@ -727,7 +835,8 @@ void draw_hint() {
     // With a gamepad (a handheld like the ROG Ally has no keyboard): its buttons.
     const bool pad = !win->pads.empty();
     const std::string hint = !win->notice.empty()           ? win->notice
-                             : win->layout == Layout::Single ? (pad ? "L3: Einstellungen   R3: Bilder tauschen" : "F10: Einstellungen   Tab: Bilder tauschen")
+                             : win->layout == Layout::Single ? (pad ? "L3: Einstellungen   R3: tauschen (lang: Draufsicht)"
+                                                                    : "F10: Einstellungen   Tab: tauschen   V: Draufsicht")
                                                            : (pad ? "L3: Einstellungen" : "F10: Einstellungen");
     const float w = (hint.size() + 2) * 8 * size, h = 8 * size * 2;
     const Rect m = middle43(win->big);
@@ -750,7 +859,14 @@ void draw_window() {
         const float b = std::max(1.0f, std::round(SDL_GetWindowDisplayScale(win->window)));
         SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
         fill(win->small.x - b, win->small.y - b, win->small.w + 2 * b, win->small.h + 2 * b, {200, 200, 210, 160});
-        draw_screen(win->touch_big ? 0 : 1, win->small);
+        if (!win->touch_big && top_shown()) {
+            // The top view, Mario in the middle: smooth when shown smaller than it is drawn.
+            const SDL_FRect dst = middle43(win->small).f();
+            SDL_SetTextureScaleMode(win->top_tex, win->top_scale * kScreenHeight >= dst.h ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+            SDL_RenderTexture(r, win->top_tex, nullptr, &dst);
+        } else {
+            draw_screen(win->touch_big ? 0 : 1, win->small);
+        }
     }
     if (win->panel) draw_panel();
     else if (Clock::now() < win->hint_until) draw_hint();
@@ -787,6 +903,7 @@ void layout() {
     }
     apply_scale();
     apply_wide();
+    apply_top();
 }
 
 void handle(SDL_Event& e) {
@@ -831,6 +948,8 @@ void handle(SDL_Event& e) {
                 win->notice = "Texturen neu geladen: " + std::to_string(n) + (n == 1 ? " Bild" : " Bilder");
                 win->hint_until = Clock::now() + std::chrono::seconds(3);
                 win->redraw = true;
+            } else if (down && k == SDL_SCANCODE_V && !e.key.repeat) {
+                set_top_view(!win->top_view, true);
             } else if (down && k == SDL_SCANCODE_M && !e.key.repeat) {
                 win->muted = !win->muted;
                 if (win->audio) SDL_SetAudioStreamGain(win->audio, win->muted ? 0.0f : win->gain);
@@ -860,7 +979,7 @@ void handle(SDL_Event& e) {
                         win->dragging = row;
                         slide_to(row, x);
                     }
-                    for (int i = 0; i < 2 && is_choice_row(row); ++i)
+                    for (int i = 0; i < choice_count(row) && is_choice_row(row); ++i)
                         if (win->choices[row][i].contains(x, y)) {
                             win->row = row;
                             set_row_value(row, i);
@@ -870,7 +989,8 @@ void handle(SDL_Event& e) {
                 break;  // the panel takes the click
             }
             win->mouse_down = down;
-            win->touch_press = down && win->touch.contains(x, y);
+            // Not on the small picture while it shows the top view: the touchscreen is not there.
+            win->touch_press = down && win->touch.contains(x, y) && (win->touch_big || !top_shown());
             win->mouse_x = x;
             win->mouse_y = y;
             break;
@@ -907,8 +1027,16 @@ void handle(SDL_Event& e) {
                 if (down) set_panel(!win->panel);
                 break;
             }
-            if (gb == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
-                if (down) swap_pictures();
+            if (gb == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {  // briefly: swap; held (frontend_update): the top view
+                Pad& p = win->pads[e.gbutton.which];
+                if (down) {
+                    p.r3_held = true;
+                    p.r3_long = false;
+                    p.r3_down = Clock::now();
+                } else if (p.r3_held) {
+                    p.r3_held = false;
+                    if (!p.r3_long) swap_pictures();
+                }
                 break;
             }
             if (win->panel) {  // the panel takes the gamepad: D-pad to choose, A or B (either place) to close
@@ -1032,6 +1160,21 @@ void show_frame() {
         }
         if (win->hires) SDL_UpdateTexture(win->hires, nullptr, hires_screen.pixels.data(), w * 4);
     }
+    win->top_fresh = false;
+    if (win->top_active && top_screen.scale > 0 && top_screen.frame == screens.frame) {
+        const int s = top_screen.scale;
+        if (!win->top_tex || win->top_tex_size != s) {
+            if (win->top_tex) SDL_DestroyTexture(win->top_tex);
+            win->top_tex = SDL_CreateTexture(win->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kScreenWidth * s,
+                                             kScreenHeight * s);
+            win->top_tex_size = s;
+            if (!win->top_tex) log(std::string("window: no texture for the top view: ") + SDL_GetError());
+        }
+        if (win->top_tex) {
+            SDL_UpdateTexture(win->top_tex, nullptr, top_screen.pixels.data(), kScreenWidth * s * 4);
+            win->top_fresh = true;
+        }
+    }
     draw_window();
     SDL_RenderPresent(win->renderer);
     win->redraw = false;
@@ -1128,6 +1271,9 @@ bool frontend_open(const FrontendOptions& options) {
     win->stick_run = options.stick_run;
     win->camera_invert = options.camera_invert;
     set_camera_invert(options.camera_invert);
+    win->top_view = options.top_view;
+    win->top_zoom = std::clamp(options.top_zoom, 0, 2);
+    win->top_turn = options.top_turn;
     win->gpu = options.gpu;
     gl_open(options.gpu);
     win->fps_start = std::chrono::steady_clock::now();
@@ -1146,6 +1292,9 @@ bool frontend_open(const FrontendOptions& options) {
         (single ? ", small picture " + map_text(win->map_size) + " of the height" : "") + ", gamepad " +
         (win->pad_layout == PadLayout::Xbox ? "xbox" : "ds") + (win->analog ? ", stick analog" : ", stick 8 directions") +
         (!win->analog && win->stick_run ? ", stick runs" : "") + (win->camera_invert ? ", camera inverted" : "") +
+        (win->top_view ? std::string(", top view ") + (win->top_zoom == 0 ? "near" : win->top_zoom == 2 ? "far" : "middle") +
+                             (win->top_turn ? " turning" : " fixed")
+                       : "") +
         (!win->gpu ? ", 3D by the processor" : gl_context ? ", 3D by the graphics card" : ", 3D by the processor (no OpenGL)"));
     if (options.volume > 0) open_audio(options.volume);
     show_frame();
@@ -1190,6 +1339,11 @@ bool frontend_update() {
         win->last_events = now;
         SDL_Event e;
         while (SDL_PollEvent(&e)) handle(e);
+        for (auto& [id, p] : win->pads)
+            if (p.r3_held && !p.r3_long && now - p.r3_down >= kLongPress) {
+                p.r3_long = true;
+                set_top_view(!win->top_view, true);
+            }
         apply_input(gather());
     }
     if (screens.frame != win->shown_frame) {
@@ -1262,6 +1416,10 @@ bool frontend_view(FrontendView& v) {
     v.analog = win->analog;
     v.stick_run = win->stick_run;
     v.camera_invert = win->camera_invert;
+    v.top_view = win->top_view;
+    v.top_zoom = win->top_zoom;
+    v.top_turn = win->top_turn;
+    v.top_shown = win->layout == Layout::Single && !win->touch_big && top_shown();
     v.gpu = win->gpu;
     v.gpu_usable = gl_usable();
     v.fullscreen = win->fullscreen;
@@ -1281,9 +1439,16 @@ void frontend_close() {
     gl_close();
     gpu3d_set_hires_scale(1);
     gpu3d_set_wide(false);
+    gpu3d_set_top_view(false, 1);
+    top_view_configure(false, TopZoom::Middle, true);
+    const TopViewStats ts = top_view_stats();
+    if (ts.cameras)
+        log("top view: " + std::to_string(ts.cameras) + " camera frames, " + std::to_string(ts.matrices) + " views from above, " +
+            std::to_string(ts.other_views) + " other views, " + std::to_string(ts.drawn_anyway) + " actors drawn although out of sight");
     for (auto& [id, p] : win->pads)
         if (p.handle) SDL_CloseGamepad(p.handle);
     if (win->hires) SDL_DestroyTexture(win->hires);
+    if (win->top_tex) SDL_DestroyTexture(win->top_tex);
     if (win->texture) SDL_DestroyTexture(win->texture);
     if (win->renderer) SDL_DestroyRenderer(win->renderer);
     if (win->window) SDL_DestroyWindow(win->window);

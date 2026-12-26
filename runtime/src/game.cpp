@@ -29,6 +29,7 @@
 #include "spu.hpp"
 #include "texture_pack.hpp"
 #include "threads.hpp"
+#include "top_view.hpp"
 
 namespace ds {
 
@@ -588,6 +589,19 @@ std::string game_report(recomp::Cpu& cpu) {
     if (gpu3d_stats.wide_lists) {
         std::snprintf(buf, sizeof buf, "3D widescreen: %llu lists made 16:9, %llu of them with the view widened at the sides\n",
                       static_cast<unsigned long long>(gpu3d_stats.wide_lists), static_cast<unsigned long long>(gpu3d_stats.widened_lists));
+        s += buf;
+    }
+    if (gpu3d_stats.top_lists) {
+        const TopViewStats ts = top_view_stats();
+        std::snprintf(buf, sizeof buf, "3D top view: %llu lists (%.0f polygons each), %llu box tests inside only for it\n",
+                      static_cast<unsigned long long>(gpu3d_stats.top_lists),
+                      static_cast<double>(gpu3d_stats.top_polygons) / static_cast<double>(gpu3d_stats.top_lists),
+                      static_cast<unsigned long long>(gpu3d_stats.top_boxes));
+        s += buf;
+        std::snprintf(buf, sizeof buf,
+                      "3D top view: %llu camera frames, %llu views from above, %llu other views, %llu actors drawn out of sight\n",
+                      static_cast<unsigned long long>(ts.cameras), static_cast<unsigned long long>(ts.matrices),
+                      static_cast<unsigned long long>(ts.other_views), static_cast<unsigned long long>(ts.drawn_anyway));
         s += buf;
     }
     const CameraStats& cs = camera_stats();
