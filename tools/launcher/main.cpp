@@ -23,6 +23,7 @@
 
 #include "build_game.hpp"
 #include "config.hpp"
+#include "config_json.hpp"
 #include "export.hpp"
 #include "replace.hpp"
 #include "platform.hpp"
@@ -37,19 +38,21 @@ using toollang::tr;
 
 namespace {
 
-constexpr const char* kVersion = "0.24";
+constexpr const char* kVersion = "0.25";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
     std::optional<fs::path> rom, data, dsd, decomp_config, extracted, cxx, runtime, sdl3;
+    std::optional<fs::path> config;  // --config; otherwise config.json next to the program (with --data: in that folder)
     std::optional<std::string> fetch_toolchain;  // test hook: only download and unpack llvm-mingw from this URL
     double game_seconds = 60;
+    bool game_seconds_given = false;  // --game-seconds; otherwise test_run_seconds in config.json
     bool no_build = false;  // stop after the recompilation
     bool choose_rom = false;
     bool export_textures = false;  // only export the pictures (data/textures/export), then stop
     bool convert_models = false;   // only turn the user's models (data/modelle) into replacements, then stop
     bool yes = false;  // no questions, no pause: for tests and scripts
-    std::optional<toollang::Lang> language;  // --language; otherwise language= in the game's settings, else English
+    std::optional<toollang::Lang> language;  // --language; otherwise "language" in config.json, else English
 };
 
 struct Failure : std::runtime_error {
@@ -126,48 +129,157 @@ bool ask(const Options& opt, const std::string& question, bool default_yes) {
     return answer[0] == 'j' || answer[0] == 'J' || answer[0] == 'y' || answer[0] == 'Y';
 }
 
-// ---- Settings: the chosen ROM is remembered in data/settings.txt ------------------------------------
+// ---- config.json: the player's paths and settings -----------------------------------------------------
+// Next to SM64DS-Recomp.exe (with --data in that folder, with --config where it says). The launcher takes
+// the ROM, the data folder, the ARM7 BIOS, the test run and its language from it; the game everything F10
+// shows (game_settings.txt points it to the file), and F10 writes its changes back into it.
 
-std::map<std::string, std::string> load_settings(const fs::path& data) {
-    std::map<std::string, std::string> s;
-    std::istringstream in(read_text(data / "settings.txt"));
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const size_t eq = line.find('=');
-        if (eq != std::string::npos) s[line.substr(0, eq)] = line.substr(eq + 1);
-    }
+std::string utf8_of(const fs::path& p) { return rc::path_text(fs::absolute(p)); }
+
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(0, 1);
     return s;
 }
 
-void save_settings(const fs::path& data, const std::map<std::string, std::string>& s) {
-    std::ofstream out(data / "settings.txt", std::ios::binary);
-    for (const auto& [k, v] : s) out << k << "=" << v << "\n";
+constexpr const char* kConfigInfo =
+    "SM64DS-Recomp: the ROM's path and all settings. Every key: README.txt (LIESMICH.txt), section config.json. "
+    "Paths with / or \\, e.g. \"C:/Games/Mario.nds\". Alle Schlüssel: LIESMICH.txt, Abschnitt config.json.";
+
+struct PlayerConfig {
+    fs::path file;
+    std::map<std::string, std::string> values;  // every key of ds::config_keys(): the file's, else the default
+    bool made = false;                          // made now
+    std::vector<std::string> unknown, nested;   // keys it does not know; lists or objects where a value belongs
+
+    std::string get(const std::string& key) const {
+        const auto it = values.find(key);
+        return it == values.end() ? std::string() : it->second;
+    }
+    // A path: a relative one from config.json's folder. Empty if not set.
+    fs::path path(const std::string& key) const {
+        const std::string v = get(key);
+        if (v.empty()) return {};
+        const fs::path p = path_from_utf8(v);
+        return p.is_absolute() ? p : file.parent_path() / p;
+    }
+    // Into the file as well; false if it could not be written (it is then as it was).
+    bool set(const std::string& key, const std::string& value) {
+        values[key] = value;
+        return ds::save_config_setting(file, key, value);
+    }
+};
+
+// A data folder from before 0.25: data/settings.txt with the ROM, data/build/game_settings.txt with the
+// window's settings (since 0.25 it names config.json and holds paths only). Its settings go into config.json
+// once, where it still has the default; the launcher writes game_settings.txt anew afterwards. True if
+// something was taken over.
+bool take_over_old_settings(PlayerConfig& cfg, const fs::path& data) {
+    std::vector<std::pair<std::string, std::string>> old;
+    for (const fs::path& file : {data / "settings.txt", data / "build" / "game_settings.txt"}) {
+        std::istringstream in(read_text(file));
+        std::vector<std::pair<std::string, std::string>> lines;
+        bool new_format = false;
+        for (std::string l; std::getline(in, l);) {
+            if (!l.empty() && l.back() == '\r') l.pop_back();
+            const size_t eq = l.find('=');
+            if (l.empty() || l[0] == '#' || eq == std::string::npos) continue;
+            const std::string key = l.substr(0, eq);
+            new_format |= key == "config";
+            const ds::ConfigKey* k = ds::config_key(key);
+            if (k && (k->game || key == "rom")) lines.emplace_back(key, l.substr(eq + 1));
+        }
+        if (!new_format) old.insert(old.end(), lines.begin(), lines.end());
+    }
+    std::map<std::string, std::string> wanted;
+    for (const auto& [key, value] : old) {
+        const ds::ConfigKey* k = ds::config_key(key);
+        if (cfg.get(key) == k->default_value && value != k->default_value) wanted[key] = value;
+    }
+    if (wanted.empty()) return false;
+    std::vector<std::pair<std::string, std::string>> values(wanted.begin(), wanted.end());
+    if (!ds::save_config_settings(cfg.file, values)) return false;
+    for (const auto& [key, value] : values) cfg.values[key] = value;
+    return true;
 }
 
-fs::path pick_rom(const Options& opt, const fs::path& data) {
-    if (opt.rom) return *opt.rom;
-    const auto settings = load_settings(data);
-    if (auto it = settings.find("rom"); it != settings.end() && !opt.choose_rom) {
-        const fs::path saved = path_from_utf8(it->second);
-        if (fs::exists(saved) && ask(opt, tr("ROM chosen last time: ", "Zuletzt gewähltes ROM: ") + rc::path_text(saved) +
-                                              tr("\nUse it?", "\nDieses verwenden?"),
-                                     true))
-            return saved;
+PlayerConfig load_player_config(const Options& opt, const fs::path& base) {
+    PlayerConfig c;
+    c.file = opt.config ? *opt.config : opt.data ? *opt.data / "config.json" : base / "config.json";
+    for (const ds::ConfigKey& k : ds::config_keys()) c.values[k.name] = k.default_value;
+    std::error_code ec;
+    if (!fs::exists(c.file, ec)) {
+#ifdef _WIN32
+        const char* newline = "\r\n";  // for every editor
+#else
+        const char* newline = "\n";
+#endif
+        if (c.file.has_parent_path()) fs::create_directories(c.file.parent_path(), ec);
+        std::ofstream out(c.file, std::ios::binary);
+        out << ds::new_config_text({}, kConfigInfo, newline);
+        if (!out) throw Failure(tr("Could not write ", "Konnte ") + rc::path_text(c.file) + tr(".", " nicht schreiben."));
+        c.made = true;
+    }
+    std::vector<ds::ConfigValue> members;
+    ds::ConfigError error;
+    if (!ds::read_config(c.file, members, error)) {
+        // The language is in the file: both, unless --language chose one.
+        const std::string en = "config.json cannot be read: " + ds::config_error_text(c.file, error, false) +
+                               "\nPlease correct it (README.txt, section config.json) or delete it: the program then makes a new one "
+                               "with the defaults.";
+        const std::string de = "config.json lässt sich nicht lesen: " + ds::config_error_text(c.file, error, true) +
+                               "\nBitte korrigieren (LIESMICH.txt, Abschnitt config.json) oder löschen: dann legt das Programm eine "
+                               "neue mit den Voreinstellungen an.";
+        throw Failure(!opt.language ? en + "\n\n" + de : *opt.language == toollang::Lang::De ? de : en);
+    }
+    for (const ds::ConfigValue& m : members) {
+        if (!m.key.empty() && m.key[0] == '_') continue;  // "_info", the player's own notes
+        if (!ds::config_key(m.key)) c.unknown.push_back(m.key);
+        else if (m.nested) c.nested.push_back(m.key);
+        else c.values[m.key] = m.text;
+    }
+    return c;
+}
+
+std::optional<toollang::Lang> parse_lang(const std::string& text) {
+    const std::string v = lower(text);
+    if (v == "de" || v == "deutsch" || v == "german") return toollang::Lang::De;
+    if (v == "en" || v == "english" || v == "englisch" || v.empty()) return toollang::Lang::En;
+    return std::nullopt;
+}
+
+struct RomChoice {
+    fs::path path;
+    bool from_config = false;  // "rom" in config.json
+    bool chosen = false;       // in the file dialog now: goes into config.json once it is the right game
+};
+
+RomChoice pick_rom(const Options& opt, const PlayerConfig& cfg) {
+    if (opt.rom) return {*opt.rom};
+    const fs::path saved = cfg.path("rom");
+    if (!saved.empty() && !opt.choose_rom) {
+        std::error_code ec;
+        if (fs::is_regular_file(saved, ec)) return {saved, true};
+        std::cout << tr("The ROM in config.json (\"rom\") was not found: ", "Das ROM aus config.json (\"rom\") wurde nicht gefunden: ")
+                  << rc::path_text(saved) << "\n";
     }
     std::cout << tr("Please choose your dump of Super Mario 64 DS (.nds) ...\n", "Bitte wähle deinen Dump von Super Mario 64 DS (.nds) aus ...\n")
               << std::flush;
     const auto chosen = choose_file(tr("Super Mario 64 DS: choose your own ROM dump", "Super Mario 64 DS: eigenen ROM-Dump wählen"),
                                     "DS-ROM", "*.nds");
-    if (!chosen) throw Failure(tr("No ROM chosen.", "Kein ROM gewählt."));
-    return *chosen;
+    if (!chosen)
+        throw Failure(tr("No ROM chosen. You can also enter its path in config.json (\"rom\"): ",
+                         "Kein ROM gewählt. Du kannst seinen Pfad auch in config.json eintragen (\"rom\"): ") +
+                      rc::path_text(cfg.file));
+    return {*chosen, false, true};
 }
 
 // ---- Steps -----------------------------------------------------------------------------------------
 
-void describe_rom(Report& r, const fs::path& rom, const RomInfo& info) {
+void describe_rom(Report& r, const fs::path& rom, const RomInfo& info, bool from_config) {
     r.title("ROM");
-    r.line(tr("File:            ", "Datei:           ") + rc::path_text(rom));
+    r.line(tr("File:            ", "Datei:           ") + rc::path_text(rom) + (from_config ? tr(" (from config.json)", " (aus config.json)") : ""));
     r.line(tr("Title:           ", "Titel:           ") + info.title);
     r.line(tr("Game code:       ", "Spielcode:       ") + info.game_code + " (" + info.region() + "), Revision " +
            std::to_string(info.revision));
@@ -187,7 +299,7 @@ void describe_rom(Report& r, const fs::path& rom, const RomInfo& info) {
                   "genauso."));
 }
 
-void extract_rom(Report& r, const Options& opt, const fs::path& dsd, const fs::path& rom, const RomInfo& info,
+void extract_rom(Report& r, const Options& opt, PlayerConfig& cfg, const fs::path& dsd, const fs::path& rom, const RomInfo& info,
                  const fs::path& extract, const fs::path& logs) {
     r.title(tr("Extracting", "Entpacken"));
     const std::string stamp = std::to_string(info.size) + " " + upper_hex(info.crc32, 8);
@@ -206,14 +318,26 @@ void extract_rom(Report& r, const Options& opt, const fs::path& dsd, const fs::p
     if (code != 0 && read_text(log).find("ARM7 BIOS") != std::string::npos) {
         r.line(tr("The ROM is encrypted (secure area). To decrypt it, dsd needs the ARM7 BIOS of your console.",
                   "Das ROM ist verschlüsselt (Secure Area). Zum Entschlüsseln braucht dsd das ARM7-BIOS deiner Konsole."));
-        const auto bios = opt.yes ? std::nullopt
-                                  : choose_file(tr("Choose the ARM7 BIOS of your own console (biosnds7.rom)",
-                                                   "ARM7-BIOS deiner eigenen Konsole wählen (biosnds7.rom)"),
-                                                "BIOS", "*.*");
-        if (!bios) throw Failure(tr("Without the ARM7 BIOS this ROM cannot be extracted.", "Ohne ARM7-BIOS lässt sich dieses ROM nicht entpacken."));
+        // From config.json ("arm7_bios"), else chosen now and then kept there.
+        std::optional<fs::path> bios;
+        const fs::path saved = cfg.path("arm7_bios");
+        std::error_code ec;
+        const bool from_config = !saved.empty() && fs::is_regular_file(saved, ec);
+        if (from_config) {
+            bios = saved;
+            r.line(tr("ARM7 BIOS from config.json: ", "ARM7-BIOS aus config.json: ") + rc::path_text(saved));
+        } else if (!opt.yes) {
+            bios = choose_file(tr("Choose the ARM7 BIOS of your own console (biosnds7.rom)", "ARM7-BIOS deiner eigenen Konsole wählen (biosnds7.rom)"),
+                               "BIOS", "*.*");
+        }
+        if (!bios)
+            throw Failure(tr("Without the ARM7 BIOS this ROM cannot be extracted. Its path can also go into config.json (\"arm7_bios\").",
+                             "Ohne ARM7-BIOS lässt sich dieses ROM nicht entpacken. Sein Pfad kann auch in config.json stehen (\"arm7_bios\")."));
         fs::remove_all(extract);
         args.insert(args.end(), {"-7", *bios});
         code = run_process(dsd, args, log);
+        if (code == 0 && !from_config && cfg.set("arm7_bios", utf8_of(*bios)))
+            r.line(tr("The BIOS's path is now in config.json (\"arm7_bios\").", "Der Pfad des BIOS steht jetzt in config.json (\"arm7_bios\")."));
     }
     if (code != 0)
         throw Failure(tr("dsd could not extract the ROM (code ", "dsd konnte das ROM nicht entpacken (Code ") + std::to_string(code) +
@@ -647,133 +771,39 @@ void report_run(Report& r, const GameRun& run, const fs::path& logs) {
 }
 
 // What the game needs to start by itself (game_main.cpp reads game_settings.txt next to it when it has no
-// arguments), and on Windows Spielen.bat next to the launcher, which starts it.
+// arguments): the paths of this build and where config.json is, which holds the settings. On Windows also
+// Spielen.bat next to the launcher, which starts it.
 void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs::path& extract, const fs::path& data,
-                         const std::string& game_code, const fs::path& base, bool default_data) {
-    auto utf8 = [](const fs::path& p) {
-        const std::u8string u = fs::absolute(p).u8string();
-        return std::string(u.begin(), u.end());
-    };
+                         const std::string& game_code, const fs::path& base, bool write_bat, const fs::path& config) {
     const fs::path file = game_exe.parent_path() / "game_settings.txt";
-    // What the player chose stays (in the file or with F10 in the window); the paths are written anew.
-    std::map<std::string, std::string> kept = {{"scale", "0"},      {"fullscreen", "0"}, {"volume", "100"}, {"resolution", "auto"},
-                                               {"layout", "single"}, {"aspect", "16:9"}, {"map_size", "30"}, {"touch_scenes", ""},
-                                               {"pad", "ds"},        {"analog", "1"},     {"stick_run", "1"},
-                                               {"camera_invert", "0"}, {"renderer", "gpu"}, {"texture_dump", "0"},
-                                               {"top_view", "0"},      {"top_zoom", tr("middle", "mittel")}, {"top_turn", "1"},
-                                               {"language", toollang::current == toollang::Lang::De ? "de" : "en"},
-                                               {"game_language", "en"}};
-    {
-        std::istringstream in(read_text(file));
-        for (std::string l; std::getline(in, l);) {
-            if (!l.empty() && l.back() == '\r') l.pop_back();
-            const size_t eq = l.find('=');
-            if (l.empty() || l[0] == '#' || eq == std::string::npos) continue;
-            const auto it = kept.find(l.substr(0, eq));
-            if (it != kept.end() && (eq + 1 < l.size() || it->first == "touch_scenes")) it->second = l.substr(eq + 1);
-        }
-    }
-    // The comments in the program's language (the window writes its changes with the same ones).
-    auto note = [&](const char* en, const char* de) { return std::string("# ") + tr(en, de) + "\n"; };
     std::ofstream f(file, std::ios::binary);
-    f << note("Written by SM64DS-Recomp: what SM64DS-Game starts with when it has no arguments.",
-              "Von SM64DS-Recomp geschrieben: womit SM64DS-Game ohne Argumente startet.")
-      << "rom=" << utf8(rom) << "\n"
-      << "extract=" << utf8(extract) << "\n"
-      << "save=" << utf8(data / "saves" / (game_code + ".sav")) << "\n"
-      << "log=" << utf8(data / "logs" / "game-window.log") << "\n"
-      << "screenshots=" << utf8(data / "screens" / "fenster") << "\n"
-      << note("Own textures: pictures in textures\\ersetzen replace the texture with the identity in their name\n"
-              "# (name__0123456789abcdef.png, as the export names them); F5 in the game loads them again.",
-              "Eigene Texturen: Bilder in textures\\ersetzen ersetzen die Textur mit der Kennung in ihrem Namen\n"
-              "# (name__0123456789abcdef.png, wie der Export sie nennt); F5 im Spiel lädt sie neu.")
-      << "textures=" << utf8(data / "textures") << "\n"
-      << note("Own models: converted from data\\modelle (Modelle-einbauen.bat); the game reads them at the start.",
-              "Eigene Modelle: aus data\\modelle umgerechnet (Modelle-einbauen.bat); das Spiel liest sie beim Start.")
-      << "models=" << utf8(data / "modelle" / "gebaut") << "\n"
-      << note("The program's language: en = English, de = Deutsch (German); in the game with F10.",
-              "Sprache des Programms: en = English (Englisch), de = Deutsch; im Spiel mit F10.")
-      << "language=" << kept["language"] << "\n"
-      << note("The game's language: en, fr, de, it or es; in the game with F10 (the game starts again).",
-              "Sprache des Spiels: en, fr, de, it oder es; im Spiel mit F10 (das Spiel startet neu).")
-      << "game_language=" << kept["game_language"] << "\n"
-      << note("Window size at the start: 1, 2, 3 ... (times 342 x 192 with single and 16:9, 256 x 192 with 4:3,\n"
-              "# 256 x 384 with dual), 0 = to fit the screen.",
-              "Fenstergröße beim Start: 1, 2, 3 ... (mal 342 x 192 bei single und 16:9, 256 x 192 bei 4:3,\n"
-              "# 256 x 384 bei dual), 0 = passend zum Bildschirm.")
-      << "scale=" << kept["scale"] << "\n"
-      << note("Fullscreen: 1 = on, 0 = off; in the game with F10 (F11 switches until the end only).",
-              "Vollbild: 1 = an, 0 = aus; im Spiel mit F10 (F11 schaltet nur bis zum Ende um).")
-      << "fullscreen=" << kept["fullscreen"] << "\n"
-      << note("Volume in percent (0 = no sound, up to 400); in the game M switches the sound off and on.",
-              "Lautstärke in Prozent (0 = ohne Ton, bis 400); im Spiel schaltet M den Ton aus und an.")
-      << "volume=" << kept["volume"] << "\n"
-      << note("3D resolution: 1 to 8 (times the DS's) or auto (to fit the window); in the game with F10.",
-              "3D-Auflösung: 1 bis 8 (mal die des DS) oder auto (passend zum Fenster); im Spiel mit F10 einstellbar.")
-      << "resolution=" << kept["resolution"] << "\n"
-      << note("3D drawn by: gpu = the graphics card (fast, also at a high resolution; without OpenGL 3.3 the\n"
-              "# processor draws), cpu = the processor; in the game with F10.",
-              "3D zeichnen: gpu = auf der Grafikkarte (schnell, auch in hoher Auflösung; ohne OpenGL 3.3 zeichnet der\n"
-              "# Prozessor), cpu = mit dem Prozessor; im Spiel mit F10.")
-      << "renderer=" << kept["renderer"] << "\n"
-      << note("Layout: single (one big picture, the other small at the bottom right) or dual (both, one above the\n"
-              "# other); in the game with F10.",
-              "Bildaufteilung: single (ein großes Bild, das andere klein unten rechts) oder dual (beide übereinander); im Spiel mit F10.")
-      << "layout=" << kept["layout"] << "\n"
-      << note("The big picture: 16:9 (widescreen, the 3D shows more at the sides) or 4:3; in the game with F10.",
-              "Format des großen Bildes: 16:9 (Breitbild, das 3D zeigt seitlich mehr) oder 4:3; im Spiel mit F10.")
-      << "aspect=" << kept["aspect"] << "\n"
-      << note("The small picture's height in percent of the window's (15 to 50); in the game with F10.",
-              "Höhe des kleinen Bildes in Prozent der Fensterhöhe (15 bis 50); im Spiel mit F10.")
-      << "map_size=" << kept["map_size"] << "\n"
-      << note("Scenes in which the touchscreen is big (class names from the decomp, separated by commas, * at the end\n"
-              "# for all that start so). Empty = the default: dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c",
-              "Szenen, in denen der Touchscreen groß ist (Klassennamen aus dem Decomp, mit Komma getrennt, * am Ende\n"
-              "# für alle, die so anfangen). Leer = Voreinstellung: dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c")
-      << "touch_scenes=" << kept["touch_scenes"] << "\n"
-      << note("Gamepad buttons: ds (by their place as on the DS: right A, bottom B, top X, left Y) or xbox\n"
-              "# (by their letters: A at the bottom = A, B right = B, X left = X, Y top = Y); in the game with F10.",
-              "Gamepad-Tasten: ds (nach Lage wie beim DS: rechts A, unten B, oben X, links Y) oder xbox\n"
-              "# (nach Beschriftung: A unten = A, B rechts = B, X links = X, Y oben = Y); im Spiel mit F10.")
-      << "pad=" << kept["pad"] << "\n"
-      << note("Left stick: 1 = stepless (direction and strength, in the courses like the game's touch stick),\n"
-              "# 0 = eight directions like the D-pad; in the game with F10.",
-              "Linker Stick: 1 = stufenlos (Richtung und Stärke, in den Leveln wie der Touch-Stick des Spiels),\n"
-              "# 0 = acht Richtungen wie das Steuerkreuz; im Spiel mit F10.")
-      << "analog=" << kept["analog"] << "\n"
-      << note("With analog=0: 1 = the left stick pushed all the way runs (holds Y as well, not in menus and\n"
-              "# minigames); 0 = running only with Y; in the game with F10.",
-              "Bei analog=0: 1 = linker Stick ganz gedrückt rennt (drückt Y dazu, nicht in Menüs und\n"
-              "# Minispielen); 0 = rennen nur mit Y; im Spiel mit F10.")
-      << "stick_run=" << kept["stick_run"] << "\n"
-      << note("The right stick turns the camera: 0 = pushed right, Mario looks to the right, 1 = the other way;\n"
-              "# in the game with F10.",
-              "Rechter Stick dreht die Kamera: 0 = nach rechts gedrückt schaut Mario nach rechts, 1 = umgekehrt;\n"
-              "# im Spiel mit F10.")
-      << "camera_invert=" << kept["camera_invert"] << "\n"
-      << note("Small picture: 1 = top view (the 3D world from above around Mario), 0 = the touchscreen with the\n"
-              "# game's map; in the game with V, R3 held or F10.",
-              "Kleines Bild: 1 = Draufsicht (die 3D-Welt von oben um Mario), 0 = Touchscreen mit der Karte des Spiels;\n"
-              "# im Spiel mit V, R3 lang gedrückt oder F10.")
-      << "top_view=" << kept["top_view"] << "\n"
-      << note("How far the top view reaches: near, middle or far; in the game with F10.",
-              "Wie weit die Draufsicht reicht: nah, mittel oder weit; im Spiel mit F10.")
-      << "top_zoom=" << kept["top_zoom"] << "\n"
-      << note("Top view: 1 = up is where the camera looks (turns with it), 0 = fixed; in the game with F10.",
-              "Draufsicht: 1 = oben ist, wohin die Kamera schaut (dreht mit), 0 = fest; im Spiel mit F10.")
-      << "top_turn=" << kept["top_turn"] << "\n"
-      << note("1 = write every texture the game draws once to textures\\gesehen (named to fit replacing already),\n"
-              "# for textures the export does not find; 0 = off.",
-              "1 = jede Textur, die das Spiel zeichnet, einmal nach textures\\gesehen schreiben (schon passend zum\n"
-              "# Ersetzen benannt), für Texturen, die der Export nicht findet; 0 = aus.")
-      << "texture_dump=" << kept["texture_dump"] << "\n";
+    f << "# " << tr("Written by SM64DS-Recomp: the paths SM64DS-Game starts with when it has no arguments.",
+                    "Von SM64DS-Recomp geschrieben: die Pfade, mit denen SM64DS-Game ohne Argumente startet.")
+      << "\n# "
+      << tr("The settings are in config.json (config=); the game reads them at its start, F10 writes them there.",
+            "Die Einstellungen stehen in config.json (config=); das Spiel liest sie beim Start, F10 schreibt sie dorthin.")
+      << "\n"
+      << "rom=" << utf8_of(rom) << "\n"
+      << "extract=" << utf8_of(extract) << "\n"
+      << "save=" << utf8_of(data / "saves" / (game_code + ".sav")) << "\n"
+      << "log=" << utf8_of(data / "logs" / "game-window.log") << "\n"
+      << "screenshots=" << utf8_of(data / "screens" / "fenster") << "\n"
+      << "textures=" << utf8_of(data / "textures") << "\n"
+      << "models=" << utf8_of(data / "modelle" / "gebaut") << "\n"
+      << "config=" << utf8_of(config) << "\n";
     if (!f) throw Failure(tr("Could not write ", "Konnte ") + rc::path_text(file) + tr(".", " nicht schreiben."));
 #ifdef _WIN32
-    if (default_data && game_exe.extension() == ".exe")  // relative to the .bat: works wherever the folder is
-        std::ofstream(base / "Spielen.bat", std::ios::binary) << "@echo off\r\n\"%~dp0data\\build\\SM64DS-Game.exe\"\r\n";
+    if (write_bat && game_exe.extension() == ".exe") {
+        // With the data folder next to it: relative to the .bat, so it works wherever the folder is moved.
+        const bool next_to = (base / "data").lexically_normal() == fs::absolute(data).lexically_normal();
+        std::ofstream bat(base / "Spielen.bat", std::ios::binary);
+        bat << "@echo off\r\n";
+        if (next_to) bat << "\"%~dp0data\\build\\SM64DS-Game.exe\"\r\n";
+        else bat << "chcp 65001 >nul\r\n\"" << utf8_of(game_exe) << "\"\r\n";
+    }
 #else
     (void)base;
-    (void)default_data;
+    (void)write_bat;
 #endif
 }
 
@@ -867,22 +897,6 @@ void convert_models(Report& report, const fs::path& extract, const fs::path& dat
                    "Die umgerechneten Modelle bleiben bei dir: nicht weitergeben oder hochladen."));
 }
 
-// The program's language as the player chose it in the game's window (language= in the game's settings,
-// next to the game in data/build); English if there is none.
-toollang::Lang chosen_language(const fs::path& data) {
-    std::istringstream in(read_text(data / "build" / "game_settings.txt"));
-    toollang::Lang lang = toollang::Lang::En;
-    for (std::string l; std::getline(in, l);) {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
-        if (l.rfind("language=", 0) != 0) continue;
-        std::string v = l.substr(9);
-        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
-        for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        lang = v == "de" || v == "deutsch" || v == "german" ? toollang::Lang::De : toollang::Lang::En;
-    }
-    return lang;
-}
-
 Options parse(const std::vector<std::string>& args) {
     Options o;
     for (size_t i = 1; i < args.size(); ++i) {
@@ -900,7 +914,10 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--cxx") o.cxx = value();
         else if (a == "--runtime") o.runtime = value();
         else if (a == "--sdl3") o.sdl3 = value();
-        else if (a == "--game-seconds") o.game_seconds = std::atof(rc::path_text(value()).c_str());
+        else if (a == "--game-seconds") {
+            o.game_seconds = std::atof(rc::path_text(value()).c_str());
+            o.game_seconds_given = true;
+        } else if (a == "--config") o.config = value();
         else if (a == "--no-build") o.no_build = true;
         else if (a == "--fetch-toolchain") o.fetch_toolchain = rc::path_text(value());
         else if (a == "--yes") o.yes = true;
@@ -916,19 +933,27 @@ Options parse(const std::vector<std::string>& args) {
             std::cout << tr("SM64DS-Recomp [--rom FILE] [--choose-rom] [--data FOLDER] [--dsd FILE]\n"
                             "              [--decomp-config FILE] [--extracted FOLDER] [--cxx FILE]\n"
                             "              [--runtime FOLDER] [--sdl3 FOLDER] [--game-seconds N] [--no-build] [--yes]\n"
-                            "              [--export-textures] [--models] [--language en|de]\n"
+                            "              [--export-textures] [--models] [--language en|de] [--config FILE]\n"
+                            "  Without options it takes the ROM and all settings from config.json next to it (made at\n"
+                            "  the first start; see README.txt). Options given here count for this start only.\n"
+                            "  --choose-rom: choose the ROM again (its path then goes into config.json)\n"
                             "  --export-textures: only the textures, models and 2D graphics to data\\textures\\export\n"
                             "  --models: only convert the own models from data\\modelle for the game\n"
-                            "  --language: the program's language (otherwise as language= in data\\build\\game_settings.txt,\n"
-                            "              set with F10 in the game; English if there is none)\n",
+                            "  --language: the program's language (otherwise \"language\" in config.json, also set with\n"
+                            "              F10 in the game; English if there is none)\n"
+                            "  --config: another config.json (with --data: the default is config.json in that folder)\n",
                             "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
                             "              [--decomp-config DATEI] [--extracted ORDNER] [--cxx DATEI]\n"
                             "              [--runtime ORDNER] [--sdl3 ORDNER] [--game-seconds N] [--no-build] [--yes]\n"
-                            "              [--export-textures] [--models] [--language en|de]\n"
+                            "              [--export-textures] [--models] [--language en|de] [--config DATEI]\n"
+                            "  Ohne Optionen nimmt es das ROM und alle Einstellungen aus config.json daneben (beim ersten\n"
+                            "  Start angelegt; siehe LIESMICH.txt). Hier angegebene Optionen gelten nur für diesen Start.\n"
+                            "  --choose-rom: das ROM neu wählen (sein Pfad kommt dann in config.json)\n"
                             "  --export-textures: nur die Texturen, Modelle und 2D-Grafik nach data\\textures\\export\n"
                             "  --models: nur die eigenen Modelle aus data\\modelle für das Spiel umrechnen\n"
-                            "  --language: Sprache des Programms (sonst wie language= in data\\build\\game_settings.txt,\n"
-                            "              im Spiel mit F10 eingestellt; ohne die Englisch)\n");
+                            "  --language: Sprache des Programms (sonst \"language\" in config.json, auch im Spiel mit\n"
+                            "              F10 eingestellt; ohne die Englisch)\n"
+                            "  --config: eine andere config.json (mit --data: sonst config.json in diesem Ordner)\n");
             std::exit(0);
         } else throw Failure(tr("Unknown option: ", "Unbekannte Option: ") + a);
     }
@@ -947,8 +972,19 @@ int main(int argc, char** argv) {
     try {
         opt = parse(utf8_args(argc, argv));
         const fs::path base = executable_dir();
-        data = opt.data.value_or(base / "data");
-        toollang::current = opt.language.value_or(chosen_language(data));
+        PlayerConfig cfg = load_player_config(opt, base);
+        data = opt.data ? *opt.data : cfg.get("data").empty() ? base / "data" : cfg.path("data");
+        const bool took_over = take_over_old_settings(cfg, data);
+        const std::optional<toollang::Lang> config_lang = parse_lang(cfg.get("language"));
+        toollang::current = opt.language.value_or(config_lang.value_or(toollang::Lang::En));
+        const std::string seconds_text = cfg.get("test_run_seconds");
+        char* seconds_end = nullptr;
+        const double config_seconds = std::strtod(seconds_text.c_str(), &seconds_end);
+        const bool seconds_ok = !seconds_text.empty() && *seconds_end == '\0' && config_seconds >= 0;
+        if (!opt.game_seconds_given) opt.game_seconds = seconds_ok ? config_seconds : 60;
+        const std::string start_text = lower(cfg.get("start_game"));
+        const bool start_yes = start_text == "yes" || start_text == "ja" || start_text == "1" || start_text == "true";
+        const bool start_no = start_text == "no" || start_text == "nein" || start_text == "0" || start_text == "false";
         const fs::path logs = data / "logs";
         fs::create_directories(logs);
 #ifdef _WIN32
@@ -963,19 +999,54 @@ int main(int argc, char** argv) {
         }
         report.line(std::string("SM64DS-Recomp ") + kVersion + " - " + now_text());
         report.line(tr("Everything made from the ROM stays in ", "Alles, was aus dem ROM entsteht, bleibt in ") + rc::path_text(data) + ".");
-        report.line(tr("Language: English (German: F10 in the game, \"Language\", or --language de).",
-                       "Sprache: Deutsch (Englisch: F10 im Spiel, \"Sprache\", oder --language en)."));
+        report.line(tr("Language: English (German: \"language\": \"de\" in config.json, F10 in the game, \"Language\", or --language de).",
+                       "Sprache: Deutsch (Englisch: \"language\": \"en\" in config.json, F10 im Spiel, \"Sprache\", oder --language en)."));
+        report.line(tr("Settings: ", "Einstellungen: ") + rc::path_text(cfg.file) +
+                    (cfg.made ? tr(" (made now: the ROM's path and all settings, see README.txt)",
+                                   " (eben angelegt: Pfad des ROMs und alle Einstellungen, siehe LIESMICH.txt)")
+                              : ""));
+        if (took_over)
+            report.line(tr("  The settings of an older version (data\\build\\game_settings.txt) are now in config.json.",
+                           "  Die Einstellungen einer älteren Version (data\\build\\game_settings.txt) stehen jetzt in config.json."));
+        for (const std::string& key : cfg.unknown)
+            report.line(tr("  config.json: \"", "  config.json: \"") + key +
+                        tr("\" is not a known setting, it is left out (misspelt?).", "\" ist keine bekannte Einstellung, sie wird übergangen (vertippt?)."));
+        for (const std::string& key : cfg.nested)
+            report.line(tr("  config.json: \"", "  config.json: \"") + key +
+                        tr("\" has a list or {...} where a value belongs, it is left out.",
+                           "\" hat eine Liste oder {...}, wo ein Wert hingehört, sie wird übergangen."));
+        if (!config_lang)
+            report.line(tr("  config.json: \"language\" is en or de, not \"", "  config.json: \"language\" ist en oder de, nicht \"") +
+                        cfg.get("language") + tr("\"; English.", "\"; Englisch."));
+        if (!seconds_ok)
+            report.line(tr("  config.json: \"test_run_seconds\" is a number of seconds (0 = no test run), not \"",
+                           "  config.json: \"test_run_seconds\" ist eine Zahl von Sekunden (0 = kein Testlauf), nicht \"") +
+                        seconds_text + tr("\"; 60.", "\"; 60."));
+        if (!start_text.empty() && !start_yes && !start_no && start_text != "ask" && start_text != "fragen")
+            report.line(tr("  config.json: \"start_game\" is ask, yes or no, not \"", "  config.json: \"start_game\" ist ask, yes oder no, nicht \"") +
+                        cfg.get("start_game") + tr("\"; ask.", "\"; ask (fragen)."));
 
-        const fs::path rom = pick_rom(opt, data);
-        const RomInfo info = read_rom_info(rom);
-        describe_rom(report, rom, info);
-        auto settings = load_settings(data);
-        const std::u8string rom_u8 = rom.u8string();
-        settings["rom"] = std::string(rom_u8.begin(), rom_u8.end());
-        save_settings(data, settings);
+        const RomChoice choice = pick_rom(opt, cfg);
+        const fs::path rom = choice.path;
+        RomInfo info;
+        try {
+            info = read_rom_info(rom);
+        } catch (const std::exception& e) {
+            if (!choice.from_config) throw;
+            throw Failure(std::string(e.what()) + tr("\n(The ROM's path comes from config.json, \"rom\": correct it there, or start with --choose-rom.)",
+                                        "\n(Der Pfad des ROMs kommt aus config.json, \"rom\": dort korrigieren oder mit --choose-rom starten.)"));
+        }
+        describe_rom(report, rom, info, choice.from_config);
+        if (choice.chosen) {
+            if (cfg.set("rom", utf8_of(rom)))
+                report.line(tr("The ROM's path is now in config.json: the next start takes it without asking.",
+                               "Der Pfad des ROMs steht jetzt in config.json: der nächste Start nimmt es ohne zu fragen."));
+            else
+                report.line(tr("Could not write the ROM's path into config.json.", "Konnte den Pfad des ROMs nicht in config.json schreiben."));
+        }
 
         const fs::path extract = opt.extracted.value_or(data / "extract");
-        if (!opt.extracted) extract_rom(report, opt, dsd, rom, info, extract, logs);
+        if (!opt.extracted) extract_rom(report, opt, cfg, dsd, rom, info, extract, logs);
         const fs::path rom_config = extract / "config.yaml";
         if (!fs::exists(rom_config)) throw Failure(tr("The extracted ROM was not found: ", "Entpacktes ROM nicht gefunden: ") + rc::path_text(rom_config));
 
@@ -1048,7 +1119,7 @@ int main(int argc, char** argv) {
                     report_run(report, run, logs);
                     last_run_code = run.code;
                 }
-                write_game_settings(built.exe, rom, extract, data, info.game_code, base, !opt.data);
+                write_game_settings(built.exe, rom, extract, data, info.game_code, base, !opt.data, cfg.file);
                 if (window) {
                     report.title(tr("Playing", "Spielen"));
     #ifdef _WIN32
@@ -1116,12 +1187,13 @@ int main(int argc, char** argv) {
                         {"        on/off.", "        halbe Sekunde halten = Draufsicht an/aus."},
                     };
                     for (const auto& [en, de] : help) report.line(tr(en, de));
-                    report.line(tr("Settings: ", "Einstellungen: ") + rc::path_text(built.exe.parent_path() / "game_settings.txt") +
-                                tr(" (volume= for the", " (volume= für die"));
-                    report.line(tr("        volume in percent, language=, game_language=, resolution=, renderer=, layout=, aspect=,",
-                                   "        Lautstärke in Prozent, language=, game_language=, resolution=, renderer=, layout=, aspect=,"));
-                    report.line("        map_size=, touch_scenes=, fullscreen=, pad=, analog=, stick_run=, camera_invert=, top_view=,");
-                    report.line("        top_zoom=, top_turn=, texture_dump=).");
+                    report.line(tr("Settings: ", "Einstellungen: ") + rc::path_text(cfg.file) +
+                                tr(" (rom, data, volume in percent, language, game_language,", " (rom, data, volume = Lautstärke in Prozent, language, game_language,"));
+                    report.line("        resolution, renderer, layout, aspect, map_size, touch_scenes, fullscreen, pad, analog, stick_run,");
+                    report.line(tr("        camera_invert, top_view, top_zoom, top_turn, texture_dump, start_game; see README.txt). The game",
+                                   "        camera_invert, top_view, top_zoom, top_turn, texture_dump, start_game; siehe LIESMICH.txt). Das Spiel"));
+                    report.line(tr("        reads it at its start; F10 in the game writes its changes into it.",
+                                   "        liest sie beim Start; F10 im Spiel schreibt seine Änderungen hinein."));
                     report.line(tr("Textures: Texturen-exportieren.bat (or SM64DS-Recomp.exe --export-textures) puts all textures,",
                                    "Texturen: Texturen-exportieren.bat (oder SM64DS-Recomp.exe --export-textures) legt alle Texturen,"));
                     report.line(tr("        the models as OBJ for Blender and the 2D graphics into data\\textures\\export. Edited",
@@ -1136,8 +1208,9 @@ int main(int argc, char** argv) {
                     report.line(tr("(Built without SDL3: no window. The folder sdl3 next to the program is missing.)",
                                    "(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)"));
                 }
-                const bool play_now = window && !opt.yes && (opt.game_seconds <= 0 || last_run_code == 0) &&
-                                      ask(opt, tr("\nStart the game in the window now?", "\nSpiel jetzt im Fenster starten?"), true);
+                // start_game in config.json: ask, yes (without asking) or no.
+                const bool play_now = window && !opt.yes && (opt.game_seconds <= 0 || last_run_code == 0) && !start_no &&
+                                      (start_yes || ask(opt, tr("\nStart the game in the window now?", "\nSpiel jetzt im Fenster starten?"), true));
                 if (play_now) {
                     std::cout << tr("Starting ", "Starte ") << rc::path_text(built.exe) << " ...\n" << std::flush;
                     const int code = run_process_console(built.exe, {});

@@ -4,6 +4,7 @@
 // large 3D frames.
 
 #include "frontend.hpp"
+#include "config_json.hpp"
 
 #include "log.hpp"
 
@@ -357,6 +358,8 @@ void save_changed() {
         win->changed.clear();
         return;
     }
+    const bool json = win->settings_file.extension() == ".json";
+    std::vector<std::pair<std::string, std::string>> values;
     for (const auto& [key, yes] : win->changed) {
         std::string value, comment;
         if (key == "resolution") {
@@ -417,7 +420,7 @@ void save_changed() {
                          "Kleines Bild: 1 = Draufsicht (die 3D-Welt von oben um Mario), 0 = Touchscreen mit der Karte des Spiels;\n"
                          "# im Spiel mit V, R3 lang gedrückt oder F10.");
         } else if (key == "top_zoom") {
-            value = win->top_zoom == 0 ? tr("near", "nah") : win->top_zoom == 2 ? tr("far", "weit") : tr("middle", "mittel");
+            value = win->top_zoom == 0 ? "near" : win->top_zoom == 2 ? "far" : "middle";
             comment = tr("How far the top view reaches: near, middle or far; in the game with F10.",
                          "Wie weit die Draufsicht reicht: nah, mittel oder weit; im Spiel mit F10.");
         } else if (key == "top_turn") {
@@ -435,12 +438,32 @@ void save_changed() {
         } else {
             continue;
         }
+        if (json) {
+            values.emplace_back(key, value);
+            continue;
+        }
         if (save_setting(win->settings_file, key, value, comment))
-            log("window: " + key + "=" + value + " saved in " + win->settings_file.string());
+            log("window: " + key + "=" + value + " saved in " + path_text(win->settings_file));
         else
-            log("window: could not save " + key + " in " + win->settings_file.string());
+            log("window: could not save " + key + " in " + path_text(win->settings_file));
     }
     win->changed.clear();
+    if (!json || values.empty()) return;
+    // config.json: all at once; a file the player broke by hand stays as it is.
+    ConfigError error;
+    std::string keys;
+    for (const auto& [key, value] : values) keys += (keys.empty() ? "" : ", ") + key + "=" + value;
+    if (save_config_settings(win->settings_file, values, &error)) {
+        log("window: " + keys + " saved in " + path_text(win->settings_file));
+        return;
+    }
+    log("window: could not save " + keys + " in " + path_text(win->settings_file) +
+        (error.line > 0 ? ": " + config_error_text(win->settings_file, error, false) : std::string()));
+    win->notice = error.line > 0 ? tr("config.json has an error in line ", "config.json hat einen Fehler in Zeile ") + std::to_string(error.line) +
+                                       tr(": not saved", ": nicht gespeichert")
+                                 : std::string(tr("config.json could not be written: not saved", "config.json nicht schreibbar: nicht gespeichert"));
+    win->hint_until = Clock::now() + std::chrono::seconds(6);
+    win->redraw = true;
 }
 
 void set_resolution(int r) {
@@ -1422,6 +1445,7 @@ bool frontend_open(const FrontendOptions& options) {
     win->scene_seen = scene_changes();
     win->a_top = screens.a_top;
     win->hint_until = Clock::now() + std::chrono::seconds(8);
+    win->notice = options.start_notice;
     const char* name = SDL_GetRendererName(win->renderer);
     log(std::string("window: ") + std::to_string(base_w * scale) + "x" + std::to_string(base_h * scale) + ", renderer " +
         (name ? name : "?") + ", layout " + (single ? "single" : "dual") + (single ? (win->widescreen ? " 16:9" : " 4:3") : "") +
@@ -1572,6 +1596,7 @@ bool frontend_view(FrontendView& v) {
     v.fullscreen = win->fullscreen;
     v.panel = win->panel;
     v.row = win->row;
+    v.notice = Clock::now() < win->hint_until ? win->notice : std::string();
     for (int row = 0; row < kRows; ++row) put(v.rows[row], win->panel ? win->rows[row] : Rect{});
     return true;
 }

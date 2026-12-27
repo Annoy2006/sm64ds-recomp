@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <initializer_list>
 #include <sstream>
 #include <thread>
@@ -15,6 +16,7 @@
 #include "camera_stick.hpp"
 #include "arm7.hpp"
 #include "fixtures.hpp"
+#include "config_json.hpp"
 #include "frontend.hpp"
 #include "game.hpp"
 #include "gpu2d.hpp"
@@ -1262,6 +1264,82 @@ TEST(window_languages) {
     CHECK(ds::frontend_view(v));
     CHECK(!v.panel);
     CHECK(!ds::frontend_restart_requested(language));
+    ds::frontend_close();
+    std::filesystem::remove(file);
+    ds::set_ui_lang(ds::UiLang::En);
+    ds::apply_input({});
+    ds::scene_reset();
+}
+
+// F10 into config.json: the values that change in place, the others after the last one; the player's
+// comments, layout and paths with single backslashes stay. A file with an error stays as it is, with a
+// notice in the window, as one at the start (config.json could not be read).
+TEST(window_saves_into_config_json) {
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_window_config.json";
+    const std::string mine = "{\n  // mine\n  \"rom\": \"C:\\Spiele\\Mario.nds\",\n  \"volume\": 80,\n  \"top_zoom\": \"nah\"\n}\n";
+    std::ofstream(file, std::ios::binary) << mine;
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    options.start_notice = "config.json: test";
+    options.top_view = true;  // its rows only change with it on
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    CHECK(ds::frontend_view(v));
+    CHECK(v.notice == "config.json: test");
+    // Up from the first row: the program's language (German), the top view's up (fixed), its reach (far).
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP,
+                           SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK(v.ui_lang == ds::UiLang::De);
+    auto read = [&] {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    std::string text = read();
+    CHECK(text.find("  // mine\n  \"rom\": \"C:\\Spiele\\Mario.nds\",\n  \"volume\": 80,\n  \"top_zoom\": \"far\",\n") != std::string::npos);
+    std::vector<ds::ConfigValue> values;
+    ds::ConfigError error;
+    CHECK(ds::parse_config(text, values, error));
+    std::map<std::string, std::string> got;
+    for (const ds::ConfigValue& m : values) got[m.key] = m.text;
+    CHECK(got["rom"] == "C:\\Spiele\\Mario.nds");
+    CHECK(got["language"] == "de");
+    CHECK(got["top_turn"] == "0");
+    CHECK(got["top_zoom"] == "far");
+    CHECK(got["volume"] == "80");
+    CHECK(text.find("\"top_turn\": false") != std::string::npos);  // as JSON's true/false
+
+    // Broken by hand (the comma after 80 is missing): nothing is written, the window says so. The panel
+    // opens on the row it closed on (the reach): two down is the program's language, English again.
+    const std::string broken = "{\n  \"volume\": 80\n  \"pad\": \"ds\"\n}\n";
+    std::ofstream(file, std::ios::binary) << broken;
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_DOWN, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_ESCAPE}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.ui_lang == ds::UiLang::En);
+    CHECK(read() == broken);
+    CHECK(v.notice.find("config.json has an error in line 3") != std::string::npos);
     ds::frontend_close();
     std::filesystem::remove(file);
     ds::set_ui_lang(ds::UiLang::En);

@@ -327,8 +327,8 @@ IMA-ADPCM mit Kopfwort und Zustand am Schleifenanfang, PSG mit Tastgrad, Rausche
 
 Der Spiel-Host holt die Samples einmal pro Bild ab: in das Fenster (SDL3-Audiostrom; die Warteschlange
 wird bei etwa 60 ms gehalten, indem bis zu 1 % schneller oder langsamer abgespielt wird; über 250 ms wird
-verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `volume=` in
-`game_settings.txt`) stellt die Lautstärke, 0 öffnet kein Gerät. Der Bericht enthält `sound driver:`
+verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `"volume"` in
+`config.json`) stellt die Lautstärke, 0 öffnet kein Gerät. Der Bericht enthält `sound driver:`
 (Sequenzen, Noten, Noten ohne Instrument/Welle/Kanal) und `sound output:` (Sekunden, davon hörbar, Spitze).
 
 ## Fenster und Eingabe
@@ -363,8 +363,9 @@ der Zahl der Pixel). Wird es kurz danach (15 s) wieder zu langsam, wartet der n�
 lange, bis 5 Minuten. Die ersten 3 Sekunden zählen nicht. Das Protokoll schreibt jede Änderung
 (`window: Auto lowered to 3x at most (...)`), F10 zeigt „Auto: Geraet am Limit, darum 3x statt 5x“. Wer
 Auto neu wählt, setzt die Grenze zurück. Beim Schließen schreibt es die geänderten
-Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `analog=`, `stick_run=`, `camera_invert=`) in
-`game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben).
+Einstellungen (`resolution`, `layout`, `aspect`, `map_size`, `fullscreen`, `pad`, `analog`, `stick_run`, `camera_invert`
+und die übrigen von F10) in die Einstellungsdatei: seit 0.25 `config.json` (`save_config_settings` in
+`config_json.cpp`, siehe „config.json“), sonst Zeilen `name=wert` (`save_setting` in `settings.cpp`).
 
 **Szenen** (`scene.cpp`, 0.13): Der Recompiler kennt eine zweite Art Eintrag in `config/overrides.txt`,
 `modul:funktion = hook name`: die Runtime-Funktion läuft am Anfang der Spielfunktion, danach deren eigener
@@ -377,7 +378,7 @@ vtable-Symbolen des Decomp-Projekts (`_ZTV...`) schreibt der Recompiler je Modul
 im gerade geladenen. Ein Wechsel kommt ins Protokoll („scene: dScDSMT_c in ov007 from frame 1234
 (touchscreen big)“) und in den Bericht. Die Voreinstellung für den großen Touchscreen ist
 `dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c` (Hauptmenü, Minispiele, Download-Spiel, Mehrspieler);
-`touch_scenes=` in `game_settings.txt` ersetzt sie. Es läuft im
+`"touch_scenes"` in `config.json` ersetzt sie. Es läuft im
 Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
 Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
 KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchscreen des ARM7; Links und
@@ -484,11 +485,11 @@ Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
-Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
-und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
-`touch_scenes`, `pad`, `analog`, `stick_run`, `camera_invert`, `renderer`, `texture_dump`, `top_view`,
-`top_zoom`, `top_turn`, `language` und `game_language`), öffnet das Fenster und schreibt sein
-Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
+Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich: die Pfade, die das Starterprogramm
+für diesen Bau schreibt (`rom`, `extract`, `save`, `log`, `screenshots`, `textures`, `models`) und mit
+`config=` die `config.json` des Spielers, deren Einstellungen danach kommen und damit gelten (siehe
+„config.json“). Es öffnet das Fenster und schreibt sein Protokoll nach `data/logs/game-window.log`;
+`Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut
 das in seinen letzten 15 s mit 4x und 16:9.
@@ -544,12 +545,11 @@ ist. Am Ende eines Laufs stehen zwei Zeilen „3D top view: …“ im Protokoll.
 Seit 0.24 starten Programm und Spiel auf Englisch; beides ist umstellbar.
 
 - **Programm** (Englisch oder Deutsch): `runtime/src/lang.hpp` hat `tr(en, de)`, das nach `ui_lang()` wählt;
-  alle Texte des Fensters (F10, Hinweise, Titel), die Kommentare, die das Fenster in `game_settings.txt`
-  schreibt, und die Meldungen von `game_main.cpp` gehen dadurch. Die Schrift des Fensters (SDLs
+  alle Texte des Fensters (F10, Hinweise, Titel) und die Meldungen von `game_main.cpp` gehen dadurch. Die Schrift des Fensters (SDLs
   Debug-Schrift) kennt nur ASCII, darum stehen dort keine Umlaute. F10 „Language“/„Sprache“ wirkt sofort
   und speichert `language=en|de`; ohne Fenster `--ui-language`. Das Starterprogramm hat dasselbe für sich
-  (`tools/common/tool_lang.hpp`, auch für Export und Modelle) und liest `language=` aus
-  `data/build/game_settings.txt`, oder `--language en|de`. Protokolle bleiben Englisch.
+  (`tools/common/tool_lang.hpp`, auch für Export und Modelle) und liest `"language"` aus `config.json`,
+  oder `--language en|de`. Protokolle bleiben Englisch.
 - **Spiel** (EN FR DE IT ES): Das Spiel liest die Sprache aus den Benutzereinstellungen der Firmware
   (+0x64: `Sprache | 3 << 4`, Firmware-Nummern 1 Englisch, 2 Französisch, 3 Deutsch, 4 Italienisch,
   5 Spanisch) nur beim Start: `OS_GetOwnerInfo` in `data_020a0f00`, `Message::LoadText` lädt einmal
@@ -561,6 +561,41 @@ Seit 0.24 starten Programm und Spiel auf Englisch; beides ist umstellbar.
   das Fenster, setzt nur zurück, was zu einem Lauf gehört (Szenen, Tausch, Draufsicht, gehaltene Tasten),
   und zeigt „Game text: …“. Der Spielstand ist schon gespeichert: der Kartenbus schreibt jede Änderung
   sofort in die Datei. Zum Testen: `--restart-at BILD:SPRACHE`.
+
+### config.json
+
+Seit 0.25 stehen der Pfad des ROMs und alle Einstellungen in `config.json` neben `SM64DS-Recomp.exe`
+(liegt im Paket, `tools/package_kit.py` erzeugt sie aus derselben Tabelle; fehlt sie, legt der Starter sie
+an; mit `--data ORDNER` liegt sie dort, mit `--config DATEI` woanders). Ein flaches JSON-Objekt:
+`runtime/src/config_json.cpp` hat die Tabelle der Schlüssel (`config_keys`: Name, Typ, Voreinstellung, ob
+das Spiel ihn liest), den Leser und den Schreiber; Starter und Spiel nutzen dieselbe Datei.
+
+- **Leser** (`parse_config`, `read_config`): nachsichtig mit Dateien von Hand: `//`- und `/* */`-Kommentare,
+  ein Komma vor `}`, Byte-Order-Mark, Latin-1 (Notepads „ANSI“, wird UTF-8). Einfache Backslashes in
+  Windows-Pfaden bleiben, wie sie dastehen: als Escape gelten nur `\\`, `\"`, `\/` und `\uXXXX`
+  (`\n`, `\t` usw. nicht, `C:\neu` bleibt `C:\neu`), und `\"` vor dem Ende eines Werts ist ein Pfad, der mit
+  `\` endet. Fehler mit Zeile, Spalte und Text in beiden Sprachen (`ConfigError`). Werte als Text: Zahlen wie
+  geschrieben, `true`/`false` als `1`/`0`, `null` leer; Listen und Objekte werden übergangen.
+- **Schreiber** (`save_config_settings`): ersetzt nur die Bytes des Werts (jedes Mitglied kennt seinen
+  Bereich), ein neuer Schlüssel kommt hinter den letzten (mit dessen Einrückung, Zeilenende und Komma, auch
+  hinter einen Kommentar am Zeilenende). Kommentare, Anordnung und von Hand geschriebene Pfade bleiben. Eine
+  Datei, die sich nicht lesen lässt, bleibt unverändert (Rückgabe false mit dem Fehler), geschrieben wird über
+  eine `.new`-Datei. Werte nach Typ des Schlüssels (`config_json_value`): an/aus als `true`/`false`, Zahlen
+  ohne Anführungszeichen.
+- **Starter**: liest sie bei jedem Start (`load_player_config`): `rom` (relativ zum Ordner der Datei; im
+  Dateidialog gewählt wird er eingetragen, sobald das ROM als Super Mario 64 DS erkannt ist), `data`,
+  `arm7_bios` (ebenso), `test_run_seconds`, `start_game` (ask/yes/no), `language`. Unbekannte Schlüssel und
+  falsche Werte nennt der Bericht; Schlüssel mit `_` am Anfang sind Notizen. Eine kaputte Datei bricht mit
+  Zeile und Spalte ab, ohne sie anzufassen. Ein `data`-Ordner von vor 0.25 (dessen `game_settings.txt` noch
+  `volume=` usw. hat und kein `config=`): seine Werte kommen einmal in `config.json`, wo dort noch die
+  Voreinstellung steht. Der Starter schreibt `config.json` sonst nicht.
+- **Spiel**: `game_main.cpp` liest `game_settings.txt` und dann die genannte `config.json`; jeder Schlüssel
+  des Spiels wird zur Option wie auf der Kommandozeile. `rom` aus `config.json` nimmt es nur, wenn das ROM
+  aus `game_settings.txt` nicht mehr da ist. Lässt sich die Datei nicht lesen, startet es mit den
+  Voreinstellungen und zeigt das im Fenster („config.json: error in line N“); F10 schreibt dann nicht.
+- Tests: `config_json_*` (Leser, Fehler, Schreiber, neue Datei), `window_saves_into_config_json`,
+  `launcher_test.py` (Sprache, alte Einstellungen), `launcher_build_test.py` (Datei des Starters gleich der
+  des Pakets, von Hand geändert, vom Spiel gelesen, ROM aus der Datei, kaputte Datei).
 
 ## Texturen: Export und Ersetzen
 
@@ -761,9 +796,10 @@ neben das Spiel kopiert.
   mitten im Lauf neu, im selben Fenster, und das Spiel sieht danach Deutsch in der Firmware (vorher
   Englisch); den Spielstand liest es wieder.
 - `tests/launcher_build_test.py`: das Starterprogramm baut dasselbe Spiel und startet es (zweiter Lauf
-  verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` im Fenster; mit `MINGW_CXX`
-  zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster. Erst auf Englisch; mit `language=de`
-  in `game_settings.txt` spricht der zweite Lauf Deutsch und behält `language` und `game_language`.
+  verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` und `config.json` im Fenster; mit
+  `MINGW_CXX` zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster. Erst auf Englisch; mit
+  `"language": "de"` in der von Hand geänderten `config.json` spricht der zweite Lauf Deutsch und lässt die
+  Datei, wie sie ist. Dazu das ROM aus `config.json` und eine kaputte Datei.
 - `tests/launcher_test.py`: Prüfung, Recompilation, Fehlerwege, Export und Modelle auf Englisch, dazu
   `--language de` und `language=de` aus der Datei des Spiels.
 

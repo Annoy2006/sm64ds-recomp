@@ -22,7 +22,7 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 - **Differenztests:** zufällige ARM- und Thumb-Befehlsfolgen, handgeschriebene Kontrollfluss-Tests und
   ein kleines Overlay-Projekt laufen recompiliert und im Emulator Unicorn (ARM926, ebenfalls ARMv5TE);
   Register, Flags und Speicher müssen übereinstimmen. Ein Standardlauf hat rund 5.600 Fälle, alle identisch.
-- **Starterprogramm (`SM64DS-Recomp.exe`):** fragt per Dateidialog nach dem ROM, prüft den Header,
+- **Starterprogramm (`SM64DS-Recomp.exe`):** nimmt das ROM aus `config.json` oder fragt per Dateidialog, prüft den Header,
   entpackt mit dsd, vergleicht die Prüfsummen der Decomp-Konfiguration mit dem ROM (sonst `dsd init`),
   recompiliert alles nach C++, baut daraus das Spielprogramm (unter Windows mit llvm-mingw, das es einmalig
   lädt und per SHA-256 prüft), startet es für einen Testlauf und schreibt einen Bericht. Ruft das Spiel
@@ -36,7 +36,8 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
   16:9), Ton, Tastatur, Maus und Gamepad (auch ROG Ally) mit stufenlosem Stick und Kamera am rechten Stick,
   ein großes Bild mit kleinem Touchscreen oder einer Draufsicht, Texturen exportieren und ersetzen, eigene
   Modelle. Programm (Englisch/Deutsch) und Spiel (EN FR DE IT ES) starten auf Englisch und sind in F10
-  umstellbar; die Spielsprache startet das Spiel im selben Fenster neu.
+  umstellbar; die Spielsprache startet das Spiel im selben Fenster neu. Pfad des ROMs und alle
+  Einstellungen stehen in `config.json` neben dem Programm (Starter und Spiel lesen sie, F10 schreibt hinein).
 - **Noch offen:** siehe [docs/RUNTIME.md](docs/RUNTIME.md), Abschnitt „Noch offen“.
 
 ## Bauen und testen

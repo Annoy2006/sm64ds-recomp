@@ -6,12 +6,17 @@ This package contains NO game. It only works with your own dump of your own cart
 
 Language: the program and the game start in English. To switch, press F10 in the game's
 window: "Language" (the program: English or Deutsch) and "Game text" (the game: EN FR DE IT ES).
-The German version of this file is LIESMICH.txt; it also lists what changed in earlier versions.
+Or in config.json: "language": "de" and "game_language": "de". The German version of this file is
+LIESMICH.txt; it also lists what changed in earlier versions.
+
+Paths and settings: config.json next to SM64DS-Recomp.exe (section "config.json" below).
 
 
 What the program does
 ---------------------
-1. It asks for your dump of Super Mario 64 DS (.nds).
+1. It reads config.json next to it (in the package; if it is missing, it makes it). If the path of your dump of
+   Super Mario 64 DS (.nds, "rom") is in it, it takes it without asking; otherwise it asks with
+   a file dialog and puts the path in.
 2. It checks the dump: game code, region, revision, header checksum.
 3. It extracts it with dsd (tools\dsd.exe).
 4. It checks whether the configuration of the SM64DS decomp project (function boundaries and
@@ -30,20 +35,36 @@ What the program does
    again (only changed files) and starts once more, up to 40 times.
 8. It writes a report to data\report.txt: how far the game got in the test run, with a rough
    text picture of the screens.
-9. It asks whether to start the game in the window now. Later you start it directly with
-   Spielen.bat ("play", next to SM64DS-Recomp.exe), without translating and building.
+9. It asks whether to start the game in the window now ("start_game" in config.json: also without
+   asking, or not at all). Later you start it directly with Spielen.bat ("play", next to
+   SM64DS-Recomp.exe), without translating and building.
 
-New in 0.24: languages. The program and the game start in English now; both can be switched.
+New in 0.25: config.json. All paths and settings are now in one file next to SM64DS-Recomp.exe
+(section "config.json" below). It is in the package already; any text editor can change it.
+  - Put the path of your dump in ("rom"), and SM64DS-Recomp.exe starts without questions. If you
+    choose it in the file dialog, the program puts it in by itself.
+  - "start_game": "yes" starts the game after building without asking; with "test_run_seconds": 0
+    there is no test run either. Only what changed is built.
+  - The game (also through Spielen.bat) reads its settings from config.json at its start, and F10
+    saves into it. Your comments (// ...) and your layout stay as they are.
+  - If the file has an error, SM64DS-Recomp.exe says in which line and column and changes nothing.
+    The game then starts with the defaults and says so in the window.
+  - The settings used to be in data\build\game_settings.txt. It is still there, but only with the
+    paths the program writes itself. If you start 0.25 with a data\ folder of an older version,
+    it takes that folder's settings into config.json once (those still at their default there).
+  - New and only checked with test data, not with your game and not on Windows itself.
+
+In 0.24: languages. The program and the game start in English now; both can be switched.
   - The program's language: English or German. In F10 the row "Language" ("Sprache" in German).
     It applies at once to the settings panel, the notes in the window and the window title, and
-    from the next start to SM64DS-Recomp.exe as well (questions, report, the comments in
-    game_settings.txt). For one run:  SM64DS-Recomp.exe --language de
+    from the next start to SM64DS-Recomp.exe as well (questions, report).
+    For one run:  SM64DS-Recomp.exe --language de
   - The game's language: English, French, German, Italian or Spanish (texts, menus, star names).
     In F10 the row "Game text" ("Spieltext"): EN FR DE IT ES. The game reads its language only
     when it starts, as on the DS. So it starts again when you close F10: in the same window, from
     the beginning as when switched on. What you did in the game since you last saved is lost then;
     the save file itself stays. While the restart is pending, F10 says so in orange.
-  - In game_settings.txt: language=en or de, game_language=en, fr, de, it or es.
+  - In config.json: "language": "en" or "de", "game_language": "en", "fr", "de", "it" or "es".
   - The folders in the package and in data\ keep their German names (Spielen.bat, data\modelle,
     data\textures\ersetzen ...).
   - New and only checked with test data, not with your game: whether the game's texts really
@@ -83,7 +104,7 @@ Keyboard (by the keys' places):
   F5                  load own textures from data\textures\ersetzen again
   F11                 fullscreen on/off (Esc: fullscreen off)
   F12                 write the game's state to the log, with a screenshot (to find faults)
-  M                   sound off/on (volume: "volume=" in data\build\game_settings.txt)
+  M                   sound off/on (volume: "volume" in config.json)
 Mouse: left button on the touchscreen's picture (small at the bottom right or big) = touchscreen.
 Gamepad (XInput like Xbox pads and the ROG Ally, PlayStation, Switch and others SDL knows):
   the four buttons on the right by their place as on the DS (right A, bottom B, top X, left Y)
@@ -106,14 +127,16 @@ Use
 2. Double-click SM64DS-Recomp.exe.
    Windows SmartScreen may say "Windows protected your PC" because the program is not signed:
    "More info", then "Run anyway".
-3. Choose your dump in the file dialog.
-4. At the next start the program asks whether to use the same dump again.
-   You choose another dump with:  SM64DS-Recomp.exe --choose-rom
+3. Choose your dump in the file dialog. Or put its path into config.json first ("rom", see
+   below).
+4. At the next start the program takes the dump from config.json without asking.
+   You choose another dump with:  SM64DS-Recomp.exe --choose-rom  (or in config.json)
 
 Moving from an older version: move the folder tools\{LLVM_MINGW}\ from the old folder into the
 new version's tools\ folder, then the compiler is not downloaded again. The file
 data\learned_entries.txt can go into the new data\ folder (make the folder first); then nothing
-needs to be learned again. Your save file is data\saves\ASMP.sav.
+needs to be learned again. Your save file is data\saves\ASMP.sav. From 0.25 on, copy your
+config.json over the new version's; then the ROM's path and your settings stay.
 
 
 Your data
@@ -121,7 +144,7 @@ Your data
 Everything made from the ROM is in the folder data\ next to the program:
   data\extract\   the extracted ROM
   data\gen\       the translated game code (C++)
-  data\build\     the built game program, its intermediate files and game_settings.txt
+  data\build\     the built game program, its intermediate files and game_settings.txt (paths)
   data\saves\     save files (e.g. ASMP.sav; testlauf.sav is the copy for the test run)
   data\config\    an own configuration (only if needed)
   data\logs\      logs of dsd, of building, of the test run (game.log, with its sound as
@@ -133,7 +156,66 @@ Everything made from the ROM is in the folder data\ next to the program:
   data\learned_entries.txt  entries learned in the test run (may be deleted)
   data\report.txt the report
 These files come from your game: please do not pass them on.
-You can delete the folder data\ at any time; the program makes it again.
+You can delete the folder data\ at any time; the program makes it again. config.json is not in
+it and stays.
+
+
+config.json: paths and settings
+-------------------------------
+config.json is next to SM64DS-Recomp.exe (with --data FOLDER in that folder), every setting at its
+default; if it is missing, the program makes it. Change it with any text editor (e.g. right click,
+"Open with", Notepad). SM64DS-Recomp.exe reads it at every start, the game too, and F10 in the game
+writes its changes into it. This is what it looks like (shortened):
+
+  {
+    "rom": "C:/Users/Name/Downloads/Super Mario 64 DS (Europe).nds",
+    "data": "data",
+    "test_run_seconds": 60,
+    "start_game": "ask",
+
+    "language": "en",
+    "volume": 100,
+    "fullscreen": false
+  }
+
+Rules:
+  - Text in quotes, numbers without, on and off as true and false.
+  - A comma after every entry but the last.
+  - Paths with / or with a double \\ ("C:\\Games\\Mario.nds"); single \ mostly work as well.
+    Relative paths start at config.json's folder ("Mario.nds" = next to the program).
+  - Comments with // or /* */ are allowed and stay.
+  - An error (a missing comma, quote ...): SM64DS-Recomp.exe names the line and column and changes
+    nothing. Deleted, the program makes the file again with the defaults.
+  - Options at the start (--rom, --data, --language, --game-seconds) count for that start only.
+
+For SM64DS-Recomp.exe:
+  rom               the path of your dump (.nds). Empty: the program asks and puts it in.
+  data              the folder for everything made from the ROM (default "data").
+  arm7_bios         the path of your console's ARM7 BIOS, only for encrypted dumps.
+  test_run_seconds  the test run's length in seconds (60; 0 = no test run).
+  start_game        start the game after building: "ask", "yes" or "no".
+For the game (all but scale, volume, touch_scenes and texture_dump also in F10):
+  language          the program's language: "en" or "de"
+  game_language     the game's language: "en", "fr", "de", "it" or "es"
+  fullscreen        fullscreen: true or false
+  scale             window size at the start: 1, 2, 3 ... (0 = to fit the screen)
+  volume            volume in percent (0 = no sound, up to 400)
+  resolution        3D resolution: 1 to 8 (times the DS's) or "auto" (to fit the window)
+  renderer          3D drawn by: "gpu" (graphics card) or "cpu" (processor)
+  layout            "single" (one big picture, the other small at the bottom right) or "dual"
+  aspect            the big picture: "16:9" or "4:3"
+  map_size          the small picture's height in percent of the window's (15 to 50)
+  touch_scenes      scenes with a big touchscreen (empty = the default; see LIESMICH.txt, 0.13)
+  pad               gamepad buttons: "ds" (by their place) or "xbox" (by their letters)
+  analog            left stick stepless (true) or in 8 directions (false)
+  stick_run         with "analog": false the stick pushed all the way runs (true) or not (false)
+  camera_invert     the right stick turns the camera the other way (true) or normally (false)
+  top_view          small picture: top view (true) or touchscreen (false)
+  top_zoom          the top view's reach: "near", "middle" or "far"
+  top_turn          the top view turns with the camera (true) or stays fixed (false)
+  texture_dump      write every texture drawn to data\textures\gesehen (true/false)
+Entries starting with _ (like "_info") are notes. Unknown names (misspelt?) are named in the
+report and left out.
 
 
 If something goes wrong
@@ -144,13 +226,14 @@ If something goes wrong
 - Building can be slower while the virus scanner checks the new files.
 - "The ROM is encrypted": some dumps contain the secure area encrypted. Then the program asks
   for the ARM7 BIOS of your own console (e.g. biosnds7.rom, saved from your console with
-  GodMode9 or a DS dumper).
+  GodMode9 or a DS dumper) and puts its path into config.json ("arm7_bios").
 
 
 Contents and licences
 ---------------------
 SM64DS-Recomp.exe   this project (the launcher with the recompiler built in)
 README.txt          this file; LIESMICH.txt is the German version
+config.json         the path of your dump and all settings (see above), with any text editor
 runtime\            this project: the runtime's source code, from which the game program is built
 Spielen.bat         made at the first build: starts data\build\SM64DS-Game.exe
 Texturen-exportieren.bat

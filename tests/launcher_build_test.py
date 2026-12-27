@@ -18,6 +18,7 @@ SDL3-devel-*-mingw.zip), with the window.
     python3 tests/launcher_build_test.py
 """
 
+import json
 import os
 import pathlib
 import shutil
@@ -27,6 +28,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rom_boot_test  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import package_kit  # noqa: E402
 from difftest import BUILD, ROOT, run  # noqa: E402
 from launcher_test import crc16_modbus, fxhash64  # noqa: E402
 
@@ -135,22 +138,39 @@ def main():
     size = struct.unpack(">II", hires_png.read_bytes()[16:24])
     if size != (1368, 768):
         sys.exit(f"the high-resolution picture is not 16:9 at 4x: {size}")
+    # config.json next to the launcher, made with every setting at its default (strict JSON), and
+    # game_settings.txt with the paths of this build and where config.json is.
+    expect(out, f"Settings: {kit / 'config.json'} (made now: the ROM's path and all settings, see README.txt)")
+    config_text = (kit / "config.json").read_text()
+    config = json.loads(config_text)
+    want = {"rom": "", "data": "data", "arm7_bios": "", "test_run_seconds": 60, "start_game": "ask", "language": "en",
+            "game_language": "en", "fullscreen": False, "scale": 0, "volume": 100, "resolution": "auto", "renderer": "gpu",
+            "layout": "single", "aspect": "16:9", "map_size": 30, "touch_scenes": "", "pad": "ds", "analog": True,
+            "stick_run": True, "camera_invert": False, "top_view": False, "top_zoom": "middle", "top_turn": True,
+            "texture_dump": False}
+    if "_info" not in config or {k: v for k, v in config.items() if k != "_info"} != want:
+        sys.exit(f"config.json is not as it should be:\n{config_text}")
+    # The package ships the same file (made by tools/package_kit.py from the same table).
+    if package_kit.default_config().replace("\r\n", "\n") != config_text:
+        sys.exit(f"the package's config.json differs from the launcher's:\n{package_kit.default_config()}")
     settings = (kit / "data/build/game_settings.txt").read_text()
-    if f"rom={rom}" not in settings or "log=" not in settings or "volume=100" not in settings \
-            or "resolution=auto" not in settings or "layout=single\n" not in settings or "aspect=16:9\n" not in settings \
-            or "map_size=30\n" not in settings or "touch_scenes=\n" not in settings or "pad=ds\n" not in settings \
-            or "stick_run=1\n" not in settings or "fullscreen=0\n" not in settings or "analog=1\n" not in settings \
-            or "renderer=gpu\n" not in settings or "language=en\n" not in settings or "game_language=en\n" not in settings \
-            or "top_zoom=middle\n" not in settings or "# The game's language: en, fr, de, it or es" not in settings:
-        sys.exit(f"game_settings.txt is incomplete:\n{settings}")
-    # The player's choices (here: 3D at 3x, volume 70, 4:3, the small picture at 40%, the Xbox buttons, the
-    # stick in eight directions, no running with it, the program in German, the game in French) stay when the
-    # launcher writes the file again; the launcher speaks German then.
-    (kit / "data/build/game_settings.txt").write_text(
-        settings.replace("resolution=auto", "resolution=3").replace("volume=100", "volume=70")
-        .replace("aspect=16:9", "aspect=4:3").replace("map_size=30", "map_size=40").replace("pad=ds", "pad=xbox")
-        .replace("stick_run=1", "stick_run=0").replace("analog=1", "analog=0").replace("\nlanguage=en\n", "\nlanguage=de\n")
-        .replace("\ngame_language=en\n", "\ngame_language=fr\n"))
+    if f"rom={rom}\n" not in settings or "log=" not in settings or f"config={kit / 'config.json'}\n" not in settings \
+            or "volume=" in settings or "# The settings are in config.json" not in settings:
+        sys.exit(f"game_settings.txt is not as it should be:\n{settings}")
+    # The player's choices by hand in config.json (here: 3D at 3x as a number, volume 70, 4:3, the small
+    # picture at 40%, the Xbox buttons, the stick in eight directions, no running with it, the program in
+    # German, the game in French, a test run of one second), with a comment of their own and a key the
+    # program does not know. The game takes them at its start, the launcher too (it speaks German then).
+    edited = (config_text.replace('{', '{\n  // mine', 1)
+              .replace('"resolution": "auto"', '"resolution": 3').replace('"volume": 100', '"volume": 70')
+              .replace('"aspect": "16:9"', '"aspect": "4:3"').replace('"map_size": 30', '"map_size": 40')
+              .replace('"pad": "ds"', '"pad": "xbox"').replace('"stick_run": true', '"stick_run": false')
+              .replace('"analog": true', '"analog": false').replace('"language": "en"', '"language": "de"')
+              .replace('"game_language": "en"', '"game_language": "fr"')
+              .replace('"test_run_seconds": 60', '"test_run_seconds": 1, "mispelt_key": 1'))
+    if edited.count("\n") < config_text.count("\n") or '"language": "de"' not in edited or '"game_language": "fr"' not in edited:
+        sys.exit("the test could not edit config.json")
+    (kit / "config.json").write_text(edited)
     print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
 
     # The game by itself, as Spielen.bat starts it: no arguments, the settings file, the window.
@@ -161,6 +181,7 @@ def main():
                            env={**os.environ, "SDL_VIDEO_DRIVER": "offscreen", "SDL_AUDIO_DRIVER": "dummy"})
         log = (kit / "data/logs/game-window.log").read_text() if (kit / "data/logs/game-window.log").exists() else ""
         if p.returncode != 0 or "window: " not in log or "end: time limit reached (2 s)" not in log \
+                or f"settings: {kit / 'config.json'}" not in log or 'unknown key "mispelt_key"' not in log \
                 or "sound: 32728 Hz stereo to the default device, volume 70%" not in log \
                 or "window: 3D resolution 3x (768x576)" not in log or "3D high resolution: 3x, 1 frames drawn" not in log \
                 or "layout single 4:3, small picture 40% of the height, gamepad xbox, stick 8 directions, 3D by the " not in log \
@@ -174,20 +195,18 @@ def main():
     stamp = game.stat().st_mtime_ns
     marker = bytes([0xA5]) * 512
     save.write_bytes(marker)
-    code, out = launcher(kit, *common, "--cxx", cxx, "--game-seconds", "1")
+    code, out = launcher(kit, *common, "--cxx", cxx)
     if code != 0:
         print(out)
         sys.exit(f"second launcher run exited with {code}")
     expect(out, "Sprache: Deutsch", "Spielcode:       ASMP (Europa)", "Gelernte Einsprünge (learned_entries.txt): 1",
-           "Spiel ist aktuell (alle", "end: time limit reached (1 s)", "Ergebnis: Das Spiel lief bis zum Zeitlimit")
+           "Spiel ist aktuell (alle", "end: time limit reached (1 s)", "Ergebnis: Das Spiel lief bis zum Zeitlimit",
+           f"Einstellungen: {kit / 'config.json'}\n", '"mispelt_key" ist keine bekannte Einstellung')
+    if (kit / "config.json").read_text() != edited:
+        sys.exit("the launcher changed config.json, which it only reads")
     settings = (kit / "data/build/game_settings.txt").read_text()
-    if "resolution=3\n" not in settings or "volume=70\n" not in settings or settings.count("resolution=") != 1 \
-            or "aspect=4:3\n" not in settings or "map_size=40\n" not in settings or settings.count("map_size=") != 1 \
-            or "pad=xbox\n" not in settings or "stick_run=0\n" not in settings or settings.count("pad=") != 1 \
-            or "analog=0\n" not in settings or [l[:7] for l in settings.splitlines()].count("analog=") != 1 \
-            or "language=de\n" not in settings or "game_language=fr\n" not in settings \
-            or [l[:9] for l in settings.splitlines()].count("language=") != 1 or "# Sprache des Spiels" not in settings:
-        sys.exit(f"the launcher did not keep the player's settings:\n{settings}")
+    if "volume=" in settings or f"config={kit / 'config.json'}\n" not in settings or "# Die Einstellungen stehen in config.json" not in settings:
+        sys.exit(f"game_settings.txt is not as it should be:\n{settings}")
     if "Durchlauf" in out:
         sys.exit("the second run learned again")
     if game.stat().st_mtime_ns != stamp:
@@ -196,6 +215,25 @@ def main():
     if save.read_bytes() != marker or copy[:0x10] != marker[:0x10] or copy[0x20:] != marker[0x20:] or copy == marker:
         sys.exit("the test run did not start from a copy of the save file, or changed the real one")
     print("launcher build: second run ok (all objects and the link reused)")
+
+    # The ROM from config.json: without --rom it takes it and asks nothing. A file broken by hand: an error
+    # with line and column in both languages, and the file stays as it was.
+    (kit / "config.json").write_text(edited.replace('"rom": ""', '"rom": ' + json.dumps(str(rom))))
+    code, out = launcher(kit, *common[2:], "--no-build")
+    if code != 0:
+        print(out)
+        sys.exit(f"the run with the ROM from config.json exited with {code}")
+    expect(out, f"Datei:           {rom} (aus config.json)\n")
+    broken = edited.replace('"volume": 70,', '"volume": 70')
+    (kit / "config.json").write_text(broken)
+    code, out = launcher(kit, *common, "--no-build")
+    line = broken[:broken.index('"volume": 70')].count("\n") + 2
+    expect(out, f"config.json cannot be read: {kit / 'config.json'}, line {line}, column 3: a comma or }} is expected here",
+           f"config.json lässt sich nicht lesen: {kit / 'config.json'}, Zeile {line}, Spalte 3: hier fehlt ein Komma oder }}")
+    if code != 1 or (kit / "config.json").read_text() != broken:
+        sys.exit(f"a broken config.json: exit {code}, or the file was changed")
+    (kit / "config.json").write_text(edited)
+    print("launcher build: ROM from config.json, broken config.json reported ok")
 
     mingw = os.environ.get("MINGW_CXX")
     if mingw:

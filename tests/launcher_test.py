@@ -11,6 +11,7 @@
 """
 
 import pathlib
+import json
 import re
 import shutil
 import struct
@@ -175,16 +176,48 @@ def main():
                 "WARNING: The header is damaged")
     print("launcher: error paths ok")
 
-    # 3d. German: chosen with --language, or in the game's window (language= next to the game).
+    # 3d. German: chosen with --language, or in config.json (by hand or with F10 in the game; with --data the
+    # file is in that folder). Only "language" in it: the rest are the defaults.
     out = launcher("--rom", broken, *common[2:], "--decomp-config", config, "--language", "de", expect=0)
     expect_text(out, "Sprache: Deutsch", "Spielcode:       ASMP (Europa)", "WARNUNG: Der Header ist beschädigt",
                 "Sie passt zu deinem ROM", "Funktionen:                      20")
-    settings = WORK / "data3/build/game_settings.txt"
-    settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text("# from the window\nlanguage=de\n")
-    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "Das ist kein Super Mario 64 DS")
+    (WORK / "data3/config.json").write_text('{"language": "de"}\n')
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "Das ist kein Super Mario 64 DS",
+                f"Einstellungen: {WORK / 'data3/config.json'}\n")
     expect_text(launcher("--rom", other, "--data", WORK / "data3", "--language", "en", expect=1), "This is not Super Mario 64 DS")
-    print("launcher: German ok")
+    if (WORK / "data3/config.json").read_text() != '{"language": "de"}\n':
+        sys.exit("the launcher rewrote config.json")
+    # A data folder from before 0.25: its settings (game_settings.txt, settings.txt) go into the new config.json.
+    old = WORK / "data4"
+    (old / "build").mkdir(parents=True)
+    (old / "build/game_settings.txt").write_text("rom=/somewhere/old.nds\nlanguage=de\nvolume=55\ntop_view=1\nlog=/x\n")
+    out = launcher("--rom", other, "--data", old, expect=1)
+    expect_text(out, "Das ist kein Super Mario 64 DS", f"Einstellungen: {old / 'config.json'} (eben angelegt",
+                "Die Einstellungen einer älteren Version (data\\build\\game_settings.txt) stehen jetzt in config.json.")
+    made = json.loads((old / "config.json").read_text())
+    if made.get("language") != "de" or made.get("volume") != 55 or made.get("top_view") is not True \
+            or made.get("rom") != "/somewhere/old.nds" or "log" in made or made.get("pad") != "ds":
+        sys.exit(f"the old settings did not go into config.json: {made}")
+    # The same with the package's config.json already there (all defaults, the ROM's path put in by hand):
+    # only what is still the default is taken over, once.
+    old = WORK / "data5"
+    (old / "build").mkdir(parents=True)
+    (old / "build/game_settings.txt").write_text("rom=/somewhere/old.nds\nvolume=55\npad=xbox\n")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import package_kit
+    (old / "config.json").write_bytes(package_kit.default_config().replace('"rom": ""', '"rom": "mine.nds"')
+                                      .replace('"pad": "ds",', '"pad": "ds", // mine').encode())
+    out = launcher("--rom", other, "--data", old, expect=1)
+    expect_text(out, "This is not Super Mario 64 DS", "The settings of an older version")
+    text = (old / "config.json").read_bytes().decode()  # with its CRLF
+    made = json.loads(re.sub(r" // mine", "", text))
+    if made.get("rom") != "mine.nds" or made.get("volume") != 55 or made.get("pad") != "xbox" or "// mine" not in text \
+            or "\r\n" not in text:
+        sys.exit(f"the old settings did not go into the package's config.json as they should:\n{text}")
+    out = launcher("--rom", other, "--data", old, expect=1)
+    if "older version" in out or (old / "config.json").read_bytes().decode() != text:
+        sys.exit("the old settings were taken over a second time")
+    print("launcher: German and config.json ok")
 
     # 4. The export of the pictures (--export-textures) from the extracted ROM's files (files_dir).
     rom_config = WORK / "extract/config.yaml"

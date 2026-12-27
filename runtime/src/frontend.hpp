@@ -82,10 +82,13 @@ struct FrontendOptions {
     // now. Another chosen in the panel starts the game again once the panel closes (frontend_restart_requested).
     UiLang ui_lang = UiLang::En;
     int game_language = 1;
-    // Settings changed in the window are saved there (resolution=, renderer=, layout=, aspect=, map_size=,
-    // fullscreen=, pad=, analog=, stick_run=, camera_invert=, top_view=, top_zoom=, top_turn=, language=,
-    // game_language=); empty: not saved.
+    // Settings changed in the window are saved there (resolution, renderer, layout, aspect, map_size,
+    // fullscreen, pad, analog, stick_run, camera_invert, top_view, top_zoom, top_turn, language,
+    // game_language): into a .json file as config.json's values (config_json.hpp), into another as key=value
+    // lines; empty: not saved.
     std::filesystem::path settings_file;
+    // Shown in the window's hint at the start (config.json could not be read).
+    std::string start_notice;
 };
 inline constexpr int kMapSizeMin = 15, kMapSizeMax = 50, kMapSizeStep = 5;
 
@@ -154,6 +157,7 @@ struct FrontendView {
     bool fullscreen = false;     // asked for (F11, the panel or the setting)
     bool panel = false;          // the settings panel is open
     int row = 0;                 // the panel's chosen row
+    std::string notice;          // the hint's message while it shows one
     // The panel's rows while it is open: resolution, renderer, layout, aspect, map size, fullscreen, pad,
     // stick, running, camera, small picture, top view's reach, its up, the program's language, the game's.
     float rows[kPanelRows][4]{};

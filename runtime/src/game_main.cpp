@@ -39,6 +39,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
 
+#include "config_json.hpp"
 #include "crash.hpp"
 #include "game.hpp"
 #include "lang.hpp"
@@ -117,39 +118,88 @@ std::filesystem::path executable_dir() {
 
 std::filesystem::path utf8_path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
 
-// game_settings.txt as arguments; `log` is where stderr goes. Empty if the file is missing.
-std::vector<std::filesystem::path> settings_arguments(const std::filesystem::path& file, std::filesystem::path& log) {
-    std::vector<std::filesystem::path> out;
+// The arguments of one setting (config.json's key or game_settings.txt's), in `out`. False if the game
+// does not know the key.
+bool setting_arguments(const std::string& key, const std::string& value, std::vector<std::filesystem::path>& out) {
+    if (key == "extract" || key == "save" || key == "screenshots" || key == "textures" || key == "models") {
+        out.emplace_back("--" + key);
+        out.push_back(utf8_path(value));
+    } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
+               key == "aspect" || key == "map_size" || key == "touch_scenes" || key == "pad" || key == "analog" ||
+               key == "stick_run" || key == "camera_invert" || key == "renderer" || key == "texture_dump" ||
+               key == "top_view" || key == "top_zoom" || key == "top_turn" || key == "game_language") {
+        std::string option = "--" + key;
+        for (char& c : option)
+            if (c == '_') c = '-';
+        out.emplace_back(option);
+        out.push_back(utf8_path(value));
+    } else if (key == "language") {
+        out.emplace_back("--ui-language");
+        out.push_back(utf8_path(value));
+    } else if (key == "fullscreen") {
+        bool on = false;
+        if (ds::parse_on_off(value, on) && on) out.emplace_back("--fullscreen");
+    } else {
+        return false;
+    }
+    return true;
+}
+
+struct SettingsFile {
+    std::vector<std::filesystem::path> args;  // empty if game_settings.txt is missing
+    std::filesystem::path log;                // where stderr goes
+    std::filesystem::path config;             // config.json, if game_settings.txt names one
+    bool config_read = false;
+    ds::ConfigError config_error;
+    std::vector<std::string> notes;           // for the log: keys left out
+};
+
+// game_settings.txt (the paths the launcher wrote) and the config.json it names (the player's settings)
+// as arguments; config.json's come later, so they count.
+SettingsFile settings_arguments(const std::filesystem::path& file) {
+    SettingsFile s;
     std::ifstream in(file, std::ios::binary);
-    if (!in) return out;
-    out.emplace_back("--window");
+    if (!in) return s;
+    s.args.emplace_back("--window");
+    std::filesystem::path rom;
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const size_t eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-        if (key == "rom" || key == "extract" || key == "save" || key == "screenshots" || key == "textures" || key == "models") {
-            out.emplace_back("--" + key);
-            out.push_back(utf8_path(value));
-        } else if (key == "scale" || key == "seconds" || key == "volume" || key == "resolution" || key == "layout" ||
-                   key == "aspect" || key == "map_size" || key == "touch_scenes" || key == "pad" || key == "analog" ||
-                   key == "stick_run" || key == "camera_invert" || key == "renderer" || key == "texture_dump" ||
-                   key == "top_view" || key == "top_zoom" || key == "top_turn" || key == "game_language") {
-            std::string option = "--" + key;
-            for (char& c : option)
-                if (c == '_') c = '-';
-            out.emplace_back(option);
-            out.push_back(utf8_path(value));
-        } else if (key == "language") {
-            out.emplace_back("--ui-language");
-            out.push_back(utf8_path(value));
-        } else if (key == "fullscreen" && value == "1") {
-            out.emplace_back("--fullscreen");
-        } else if (key == "log") {
-            log = utf8_path(value);
+        if (key == "rom") rom = utf8_path(value);
+        else if (key == "log") s.log = utf8_path(value);
+        else if (key == "config") s.config = utf8_path(value);
+        else setting_arguments(key, value, s.args);
+    }
+    if (!s.config.empty()) {
+        std::vector<ds::ConfigValue> members;
+        s.config_read = ds::read_config(s.config, members, s.config_error);
+        for (const ds::ConfigValue& m : s.config_read ? members : std::vector<ds::ConfigValue>{}) {
+            if (m.key.empty() || m.key[0] == '_') continue;
+            const ds::ConfigKey* k = ds::config_key(m.key);
+            if (m.nested) {
+                s.notes.push_back("config.json: " + m.key + " has a list or object, left out");
+            } else if (k && k->game) {
+                setting_arguments(m.key, m.text, s.args);
+            } else if (m.key == "rom") {
+                // The ROM the game was built from, unless it is no longer there (moved, and the path in
+                // config.json changed with it).
+                std::error_code ec;
+                const std::filesystem::path p = utf8_path(m.text);
+                const std::filesystem::path from_config = p.is_absolute() ? p : s.config.parent_path() / p;
+                if (!m.text.empty() && !std::filesystem::is_regular_file(rom, ec) && std::filesystem::is_regular_file(from_config, ec))
+                    rom = from_config;
+            } else if (!k) {
+                s.notes.push_back("config.json: unknown key \"" + m.key + "\", left out");
+            }
         }
     }
-    return out;
+    if (!rom.empty()) {
+        s.args.insert(s.args.begin(), rom);
+        s.args.insert(s.args.begin(), "--rom");
+    }
+    return s;
 }
 
 }  // namespace
@@ -163,13 +213,17 @@ int main(int argc, char** argv) {
     // Started by itself (double click, Spielen.bat): the settings the launcher wrote.
     const bool from_settings = args.empty();
     std::filesystem::path log_file;
+    SettingsFile settings_file;
     if (from_settings) {
 #ifdef _WIN32
         SetConsoleOutputCP(CP_UTF8);
 #endif
         const std::filesystem::path settings = executable_dir() / "game_settings.txt";
-        args = settings_arguments(settings, log_file);
-        options.frontend.settings_file = settings;
+        settings_file = settings_arguments(settings);
+        args = settings_file.args;
+        log_file = settings_file.log;
+        // F10 saves into config.json (into game_settings.txt for one from before 0.25).
+        options.frontend.settings_file = settings_file.config.empty() ? settings : settings_file.config;
         if (args.empty()) {
             // No settings, so no language either: both.
             std::printf("No settings found (%s).\nPlease run SM64DS-Recomp.exe first; it builds the game and makes them.\n\n"
@@ -307,6 +361,26 @@ int main(int argc, char** argv) {
                                    "SM64DS-Recomp läuft. Dieses Fenster bitte offen lassen; schließe das Spielfenster zum Beenden."));
         if (redirected) std::printf("%s%s\n", ds::tr("Log: ", "Protokoll: "), reinterpret_cast<const char*>(log_file.u8string().c_str()));
         std::fflush(stdout);
+    }
+    if (from_settings && !settings_file.config.empty()) {
+        const std::string where = reinterpret_cast<const char*>(settings_file.config.u8string().c_str());
+        if (settings_file.config_read) {
+            std::fprintf(stderr, "settings: %s\n", where.c_str());
+        } else {
+            // The game starts with its defaults; F10 does not write into the broken file.
+            const std::string error = ds::config_error_text(settings_file.config, settings_file.config_error, ds::ui_lang() == ds::UiLang::De);
+            std::fprintf(stderr, "settings: %s\n", ds::config_error_text(settings_file.config, settings_file.config_error, false).c_str());
+            std::printf("%s%s\n", ds::tr("config.json cannot be read, the game starts with the defaults: ",
+                                          "config.json lässt sich nicht lesen, das Spiel startet mit den Voreinstellungen: "),
+                        error.c_str());
+            std::fflush(stdout);
+            options.frontend.start_notice = settings_file.config_error.line > 0
+                                                ? std::string(ds::tr("config.json: error in line ", "config.json: Fehler in Zeile ")) +
+                                                      std::to_string(settings_file.config_error.line) +
+                                                      ds::tr(", defaults used", ", Voreinstellungen")
+                                                : std::string(ds::tr("config.json is missing: defaults used", "config.json fehlt: Voreinstellungen"));
+        }
+        for (const std::string& n : settings_file.notes) std::fprintf(stderr, "settings: %s\n", n.c_str());
     }
     // The textures folder: replacements in ersetzen/, with texture_dump each texture drawn into gesehen/.
     if (!textures.empty()) {

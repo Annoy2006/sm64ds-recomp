@@ -7,7 +7,9 @@ dist/SM64DS-Recomp-<version>-windows.zip. Contains no ROM data.
     python3 tools/package_kit.py        (needs MinGW-w64, CMake, Ninja, git, network)
 """
 
+import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fetch_dsd  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VERSION = "0.24"
+VERSION = "0.25"
 BUILD = ROOT / "build-win"
 DIST = ROOT / "dist"
 DECOMP_URL = "https://github.com/tangOS-decomps/sm64ds-decomp"
@@ -30,6 +32,29 @@ SDL3_SHA256 = "18ae5d4d6fd5ee3d2f1b1333d317f849a3e0ac4dc1c607e2d8adc20a652ad24f"
 
 def run(cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
+
+
+def default_config():
+    """config.json as the launcher makes it at its first start (ds::new_config_text): its keys and defaults
+    from runtime/src/config_json.cpp, its note from tools/launcher/main.cpp, so that the three cannot drift
+    apart. In the package, so the ROM's path can go in before the first start."""
+    table = (ROOT / "runtime/src/config_json.cpp").read_text(encoding="utf-8")
+    keys = re.findall(r'\{"(\w+)", ConfigType::(Text|Number|Bool), "([^"]*)", (true|false)\}', table)
+    main_cpp = (ROOT / "tools/launcher/main.cpp").read_text(encoding="utf-8")
+    info_src = re.search(r"kConfigInfo =\s*((?:\"(?:[^\"\\]|\\.)*\"\s*)+);", main_cpp).group(1)
+    info = "".join(json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)*"', info_src))
+    lines = ["{", f'  "_info": {json.dumps(info, ensure_ascii=False)},']
+    for i, (key, kind, default, game) in enumerate(keys):
+        value = (("true" if default == "1" else "false") if kind == "Bool" else default if kind == "Number"
+                 else json.dumps(default, ensure_ascii=False))
+        if i > 0 and game == "true" and keys[i - 1][3] == "false":
+            lines.append("")
+        lines.append(f'  "{key}": {value}' + ("," if i + 1 < len(keys) else ""))
+    lines.append("}")
+    text = "\r\n".join(lines) + "\r\n"
+    if len(keys) < 20 or json.loads(text)["_info"] != info:
+        sys.exit("package: could not read config.json's keys from config_json.cpp")
+    return text
 
 
 def build_exe():
@@ -128,6 +153,7 @@ def main():
     # Exports the textures, models and 2D graphics of the user's own ROM (data\\textures\\export).
     (stage / "Texturen-exportieren.bat").write_bytes(b'@echo off\r\n"%~dp0SM64DS-Recomp.exe" --export-textures\r\n')
     (stage / "Modelle-einbauen.bat").write_bytes(b'@echo off\r\n"%~dp0SM64DS-Recomp.exe" --models\r\n')
+    (stage / "config.json").write_bytes(default_config().encode("utf-8"))
 
     archive = DIST / f"{name}.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
