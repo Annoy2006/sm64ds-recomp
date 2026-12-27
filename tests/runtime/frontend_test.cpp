@@ -189,6 +189,21 @@ TEST(top_view_settings) {
     CHECK_EQ(ds::parse_top_zoom("2"), 2);
     CHECK_EQ(ds::parse_top_zoom("3"), -1);
     CHECK_EQ(ds::parse_top_zoom("ganz weit"), -1);
+    ds::UiLang lang = ds::UiLang::En;
+    CHECK(ds::parse_ui_lang(" Deutsch ", lang) && lang == ds::UiLang::De);
+    CHECK(ds::parse_ui_lang("EN", lang) && lang == ds::UiLang::En);
+    CHECK(!ds::parse_ui_lang("fr", lang) && lang == ds::UiLang::En);
+    CHECK_EQ(ds::parse_game_language("en"), 1);
+    CHECK_EQ(ds::parse_game_language("Francais"), 2);
+    CHECK_EQ(ds::parse_game_language("deutsch"), 3);
+    CHECK_EQ(ds::parse_game_language("IT"), 4);
+    CHECK_EQ(ds::parse_game_language("spanisch"), 5);
+    CHECK_EQ(ds::parse_game_language("5"), 5);
+    CHECK_EQ(ds::parse_game_language("ja"), -1);
+    CHECK_EQ(ds::parse_game_language("0"), -1);
+    CHECK(std::string(ds::game_language_key(3)) == std::string("de"));
+    CHECK(std::string(ds::game_language_key(0)) == std::string("en"));
+    CHECK(std::string(ds::game_language_name(5)) == std::string("Espanol"));
 }
 
 #ifdef RECOMP_HAVE_SDL3
@@ -950,7 +965,7 @@ TEST(window_gamepad) {
         CHECK(text.find("\nstick_run=0\n") != std::string::npos);
         CHECK(text.find("\nanalog=0\n") != std::string::npos);
         CHECK(text.find("\ncamera_invert=1\n") != std::string::npos);
-        CHECK(text.find("# (nach Beschriftung") != std::string::npos);
+        CHECK(text.find("# (by their letters") != std::string::npos);
     }
 
     // xbox: by the letters. Bottom is A, right is B, left is X, top is Y.
@@ -1073,15 +1088,16 @@ TEST(window_top_view) {
     push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, static_cast<float>(sx), static_cast<float>(sy));
     CHECK(update());
 
-    // The panel: up from the first row is the top view's up (fixed), then its reach (far), then the small
-    // picture (the touchscreen again).
+    // The panel: three up from the first row (past the two languages) is the top view's up (fixed), then
+    // its reach (far), then the small picture (the touchscreen again).
     push_key(SDL_SCANCODE_F10, true);
     push_key(SDL_SCANCODE_F10, false);
     CHECK(update());
     CHECK(ds::frontend_view(v));
     CHECK(v.panel);
-    CHECK(v.rows[12][1] + v.rows[12][3] < v.big[1] + v.big[3]);  // the last row in the picture
-    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT}) {
+    CHECK(v.rows[14][1] + v.rows[14][3] < v.big[1] + v.big[3]);  // the last row in the picture
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT,
+                           SDL_SCANCODE_RIGHT}) {
         push_key(k, true);
         push_key(k, false);
     }
@@ -1108,7 +1124,7 @@ TEST(window_top_view) {
         ss << in.rdbuf();
         const std::string text = ss.str();
         CHECK(text.find("\ntop_view=0\n") != std::string::npos);
-        CHECK(text.find("\ntop_zoom=weit\n") != std::string::npos);
+        CHECK(text.find("\ntop_zoom=far\n") != std::string::npos);
         CHECK(text.find("\ntop_turn=0\n") != std::string::npos);
     }
 
@@ -1147,6 +1163,108 @@ TEST(window_top_view) {
     }
     std::filesystem::remove(file);
     ds::top_screen.scale = 0;
+    ds::apply_input({});
+    ds::scene_reset();
+}
+
+// The two languages in the panel: the program's at once (and saved), the game's once the panel closes,
+// and then the window stays for the game started again.
+TEST(window_languages) {
+    [[maybe_unused]] recomp::Cpu cpu = fresh();
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_languages_test.txt";
+    std::ofstream(file, std::ios::binary) << "scale=2\n";
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    CHECK(ds::frontend_view(v));
+    CHECK(v.ui_lang == ds::UiLang::En);  // the defaults: English, the game in English
+    CHECK_EQ(v.game_language, 1);
+    CHECK(!v.restart_pending);
+    CHECK(std::string(ds::tr("Settings", "Einstellungen")) == std::string("Settings"));
+    int language = 0;
+    CHECK(!ds::frontend_restart_requested(language));
+
+    // The last row (up from the first): the game's language, German two to the right. Not while the panel is open.
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.panel);
+    CHECK_EQ(v.row, 14);
+    CHECK_EQ(v.game_language, 3);
+    CHECK(v.restart_pending);
+    CHECK(!ds::frontend_restart_requested(language));
+    CHECK(v.rows[14][1] + v.rows[14][3] < v.big[1] + v.big[3]);
+    // Back to English and on to Italian: still another one.
+    for (SDL_Scancode k : {SDL_SCANCODE_LEFT, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    // The row above: the program's language, German at once.
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 13);
+    CHECK(v.ui_lang == ds::UiLang::De);
+    CHECK_EQ(v.game_language, 4);
+    CHECK(std::string(ds::tr("Settings", "Einstellungen")) == std::string("Einstellungen"));
+    push_key(SDL_SCANCODE_ESCAPE, true);
+    push_key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK(ds::frontend_restart_requested(language));
+    CHECK_EQ(language, 4);
+    CHECK(!ds::frontend_restart_requested(language));  // once
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        CHECK(text.find("\nlanguage=de\n") != std::string::npos);
+        CHECK(text.find("\ngame_language=it\n") != std::string::npos);
+        CHECK(text.find("# Sprache des Programms") != std::string::npos);  // the comments in the language chosen
+    }
+
+    // The game started again: frontend_open keeps the window as it is, now with Italian running.
+    options.game_language = 4;
+    options.ui_lang = ds::UiLang::En;  // what the window chose stays
+    CHECK(ds::frontend_open(options));
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.game_language, 4);
+    CHECK(!v.restart_pending);
+    CHECK(v.ui_lang == ds::UiLang::De);
+    CHECK(!ds::frontend_restart_requested(language));
+    // The same language chosen again before closing: no restart.
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK(!ds::frontend_restart_requested(language));
+    ds::frontend_close();
+    std::filesystem::remove(file);
+    ds::set_ui_lang(ds::UiLang::En);
     ds::apply_input({});
     ds::scene_reset();
 }

@@ -1,4 +1,5 @@
 #include "bmd.hpp"
+#include "tool_lang.hpp"
 
 namespace assets {
 
@@ -57,7 +58,7 @@ bool parse_bmd(std::vector<uint8_t> bytes, Bmd& out, std::string& error) {
     out.bytes = std::move(bytes);
     Reader r{out.bytes};
     if (out.bytes.size() < 0x3C) {
-        error = "zu kurz für ein Modell";
+        error = toollang::tr("too short for a model", "zu kurz für ein Modell");
         return false;
     }
     out.scale_shift = out.bytes[0];
@@ -68,7 +69,7 @@ bool parse_bmd(std::vector<uint8_t> bytes, Bmd& out, std::string& error) {
     out.weighted = r.u32(0x30);
     if (out.scale_shift > 16 || out.weighted > 0x1000 || !r.table(bones, nbones, 0x40) || !r.table(groups, ngroups, 8) || !r.table(tex, ntex, 0x14) ||
         !r.table(pal, npal, 0x10) || !r.table(mat, nmat, 0x30)) {
-        error = "Kopf passt nicht zu einem Modell";
+        error = toollang::tr("the header does not fit a model", "Kopf passt nicht zu einem Modell");
         return false;
     }
     for (uint32_t i = 0; i < nbones; ++i) {
@@ -143,7 +144,7 @@ bool parse_bmd(std::vector<uint8_t> bytes, Bmd& out, std::string& error) {
         out.materials.push_back(std::move(m));
     }
     if (!r.ok) {
-        error = "Verweise zeigen aus der Datei hinaus";
+        error = toollang::tr("references point out of the file", "Verweise zeigen aus der Datei hinaus");
         return false;
     }
     return true;

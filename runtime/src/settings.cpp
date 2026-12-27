@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "frontend.hpp"
+#include "lang.hpp"
 
 namespace ds {
 
@@ -85,6 +86,46 @@ bool parse_on_off(const std::string& text, bool& on) {
     else if (t == "0" || t == "off" || t == "aus" || t == "nein" || t == "no" || t == "false") on = false;
     else return false;
     return true;
+}
+
+namespace {
+UiLang current_ui_lang = UiLang::En;
+}
+
+UiLang ui_lang() { return current_ui_lang; }
+void set_ui_lang(UiLang lang) { current_ui_lang = lang; }
+
+bool parse_ui_lang(const std::string& text, UiLang& lang) {
+    const std::string t = lower_trimmed(text);
+    if (t == "en" || t == "english" || t == "englisch") lang = UiLang::En;
+    else if (t == "de" || t == "deutsch" || t == "german") lang = UiLang::De;
+    else return false;
+    return true;
+}
+
+const char* ui_lang_key(UiLang lang) { return lang == UiLang::De ? "de" : "en"; }
+
+int parse_game_language(const std::string& text) {
+    const std::string t = lower_trimmed(text);
+    if (t == "en" || t == "english" || t == "englisch" || t == "1") return 1;
+    if (t == "fr" || t == "french" || t == "franzoesisch" || t == "französisch" || t == "francais" || t == "français" || t == "2")
+        return 2;
+    if (t == "de" || t == "german" || t == "deutsch" || t == "3") return 3;
+    if (t == "it" || t == "italian" || t == "italienisch" || t == "italiano" || t == "4") return 4;
+    if (t == "es" || t == "spanish" || t == "spanisch" || t == "espanol" || t == "español" || t == "5") return 5;
+    return -1;
+}
+
+int game_language_index(int language) { return language >= 1 && language <= 5 ? language - 1 : 0; }
+
+const char* game_language_key(int language) {
+    static const char* const keys[] = {"en", "fr", "de", "it", "es"};
+    return keys[game_language_index(language)];
+}
+
+const char* game_language_name(int language) {
+    static const char* const names[] = {"English", "Francais", "Deutsch", "Italiano", "Espanol"};
+    return names[game_language_index(language)];
 }
 
 bool save_setting(const std::filesystem::path& file, const std::string& key, const std::string& value, const std::string& comment) {

@@ -44,6 +44,9 @@ struct GameOptions {
     bool window = false;                   // show the game in a window and take input from it (needs SDL3)
     FrontendOptions frontend;
     std::string crash_test;  // test hook: "segv" or "stack" crashes the program on purpose at frame 3
+    // Test hook: at this frame (0: never) the run ends as if the window had asked for restart_language.
+    uint64_t restart_at = 0;
+    int restart_language = 1;
     std::vector<ScriptedInput> input_script;  // input without a window (test runs); ignored with one
     std::filesystem::path wav_path;           // the sound as a WAV file (empty: none)
     // Replacement textures (texture_pack.hpp): pictures in textures_dir; each texture drawn written to
@@ -57,8 +60,14 @@ struct GameOptions {
 constexpr int kGameStopped = 0;  // a limit (time, frames) was reached
 constexpr int kGameFailed = 1;   // the game hit something the runtime cannot do
 constexpr int kGameSetup = 2;    // no game ran (ROM missing, wrong ROM for the generated code, ...)
+// The window asked for another game language (frontend_restart_requested): start the game again with
+// restart_game_language() as the firmware's language; the window stays open for it.
+constexpr int kGameRestart = 4;  // (3 is kGameCrashed, crash.hpp)
 
 int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleInfo* const* modules, size_t module_count);
+
+// After kGameRestart: the language the window asked for (the firmware's number).
+int restart_game_language();
 
 // What happened: frames, interrupts, threads, PXI, card, the last functions entered.
 std::string game_report(recomp::Cpu& cpu);

@@ -44,6 +44,7 @@ struct Run {
     std::atomic<bool> time_up{false};
     uint64_t next_shot = 0;  // the frame of the next screenshot
     bool stopping = false;  // a limit was reached: the Fatal that unwinds the game is the regular end
+    bool restarting = false;  // ... or the window asked for another game language
     std::string stop_reason;
     size_t script_started = 0;  // scripted inputs logged as started
     int script_active = -1;     // the inputs held now, as a key (-1: none applied yet)
@@ -62,6 +63,7 @@ struct Run {
     WavWriter wav;
 };
 Run* run = nullptr;
+int restart_language = 1;
 
 void pump_audio(bool force = false) {
     if (!force && display.frames == run->audio_frame) return;
@@ -317,6 +319,15 @@ void on_poll(recomp::Cpu& cpu) {
     if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
     pump_audio();
     if (run->options.window && !frontend_update()) stop("window closed");
+    int language = 0;
+    if (!(run->options.window && frontend_restart_requested(language)) && run->options.restart_at &&
+        display.frames >= run->options.restart_at)
+        language = run->options.restart_language;
+    if (language > 0) {
+        restart_language = language;
+        run->restarting = true;
+        stop(std::string("the game starts again in another language (") + game_language_name(language) + ")");
+    }
     if (run->options.window && frontend_snapshot_requested()) {
         // While the graphics card draws the 3D, the DS's own picture is made without it: a few frames
         // with it first, for the screenshot.
@@ -521,6 +532,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     } catch (const std::exception& e) {
         if (state.stopping) {
             end = state.stop_reason;
+            if (state.restarting) result = kGameRestart;
         } else {
             end = std::string("error: ") + e.what();
             result = kGameFailed;
@@ -531,7 +543,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     poll_hook = nullptr;
     pump_audio(true);
     state.wav.close();
-    if (options.window) frontend_close();
+    if (options.window && result != kGameRestart) frontend_close();
     stall_stats.at_end = state.stalled;
     log("end: " + end);
     if (model_pack_active()) log("models: " + std::to_string(model_pack_hits()) + " display lists drawn as replacements");
@@ -550,6 +562,8 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     run = nullptr;
     return result;
 }
+
+int restart_game_language() { return restart_language; }
 
 std::string game_report(recomp::Cpu& cpu) {
     std::string s;

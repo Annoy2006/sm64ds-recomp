@@ -116,7 +116,8 @@ Konfiguration) oder Adresse durch Funktionen der Runtime; der Recompiler erzeugt
 - Ist die Secure Area verschlüsselt (sie beginnt dann nicht mit 0xE7FFDEFF), kommen die ersten 0x800 Bytes
   aus dem entschlüsselten `arm9.bin`, das dsd beim Entpacken geschrieben hat.
 - Systemwerte: Chip-ID der Karte (0x027FF800/0x027FFC00), Boot-Flag, Benutzereinstellungen der Firmware
-  bei 0x027FFC80 (Sprache Deutsch, Name, Touch-Kalibrierung), MAC-Adresse, Stack-Zeiger.
+  bei 0x027FFC80 (Sprache: Englisch, mit `--game-language` eine andere; Name, Touch-Kalibrierung),
+  MAC-Adresse, Stack-Zeiger.
 - Danach springt der Host zum Einsprung des ARM9 (`Entry`, 0x02004800 bei SM64DS).
 
 ## Kartenbus
@@ -486,7 +487,7 @@ Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit
 Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
 und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
 `touch_scenes`, `pad`, `analog`, `stick_run`, `camera_invert`, `renderer`, `texture_dump`, `top_view`,
-`top_zoom` und `top_turn`), öffnet das Fenster und schreibt sein
+`top_zoom`, `top_turn`, `language` und `game_language`), öffnet das Fenster und schreibt sein
 Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut
@@ -537,6 +538,29 @@ jeden Vertex ein zweites Mal für eine Kamera über Mario und baut daraus eine z
 Nicht dabei: was das Spiel weiter weg gar nicht zeichnet; Billboards und Partikel drehen sich weiter zur
 Kamera des Spiels; die Karte des Spiels und Berührungen im kleinen Bild, solange die Draufsicht zu sehen
 ist. Am Ende eines Laufs stehen zwei Zeilen „3D top view: …“ im Protokoll.
+
+### Sprache
+
+Seit 0.24 starten Programm und Spiel auf Englisch; beides ist umstellbar.
+
+- **Programm** (Englisch oder Deutsch): `runtime/src/lang.hpp` hat `tr(en, de)`, das nach `ui_lang()` wählt;
+  alle Texte des Fensters (F10, Hinweise, Titel), die Kommentare, die das Fenster in `game_settings.txt`
+  schreibt, und die Meldungen von `game_main.cpp` gehen dadurch. Die Schrift des Fensters (SDLs
+  Debug-Schrift) kennt nur ASCII, darum stehen dort keine Umlaute. F10 „Language“/„Sprache“ wirkt sofort
+  und speichert `language=en|de`; ohne Fenster `--ui-language`. Das Starterprogramm hat dasselbe für sich
+  (`tools/common/tool_lang.hpp`, auch für Export und Modelle) und liest `language=` aus
+  `data/build/game_settings.txt`, oder `--language en|de`. Protokolle bleiben Englisch.
+- **Spiel** (EN FR DE IT ES): Das Spiel liest die Sprache aus den Benutzereinstellungen der Firmware
+  (+0x64: `Sprache | 3 << 4`, Firmware-Nummern 1 Englisch, 2 Französisch, 3 Deutsch, 4 Italienisch,
+  5 Spanisch) nur beim Start: `OS_GetOwnerInfo` in `data_020a0f00`, `Message::LoadText` lädt einmal
+  `msg_data_eng/frn/gmn/itl/spn.bin`, die Tabellen der Grafiken mit Schrift nehmen `GetLanguageIndex`. Eine
+  andere Wahl in F10 „Game text“/„Spieltext“ (`game_language=`) startet das Spiel deshalb neu, sobald F10
+  schließt: `frontend_restart_requested` meldet sie, `run_game` beendet den Lauf mit `kGameRestart` (4)
+  ohne das Fenster zu schließen, `game_main.cpp` schreibt den Bericht ins Protokoll („----- started again
+  -----“) und ruft `run_game` mit der neuen Firmware-Sprache noch einmal. Das zweite `frontend_open` findet
+  das Fenster, setzt nur zurück, was zu einem Lauf gehört (Szenen, Tausch, Draufsicht, gehaltene Tasten),
+  und zeigt „Game text: …“. Der Spielstand ist schon gespeichert: der Kartenbus schreibt jede Änderung
+  sofort in die Datei. Zum Testen: `--restart-at BILD:SPRACHE`.
 
 ## Texturen: Export und Ersetzen
 
@@ -656,7 +680,7 @@ Koroutinen-Stacks unter Linux eine Schutzseite (Windows-Fibers haben sie ohnehin
 bekommt unter Windows 16 MiB Stack für den ersten Thread statt 1 MiB.
 
     SM64DS-Game --rom DATEI [--extract ORDNER] [--save DATEI] [--seconds N] [--frames N]
-                [--language N] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
+                [--game-language en|fr|de|it|es] [--ui-language en|de] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
                 [--screenshots ORDNER] [--shot-every N] [--shot-pairs] [--window] [--scale N] [--fullscreen]
                 [--input BILD+BILDER=WAS,...]
 
@@ -711,6 +735,9 @@ neben das Spiel kopiert.
   Kamera und einer Figur im RAM (jede Bedingung von `BeforeRender`, außer Reichweite, nach einer halben
   Sekunde ohne Kamera); im Fenster V, das Bild erst nach der Kamera, keine Berührung darauf, die drei
   Zeilen in F10, R3 lang und kurz, gespeichert.
+- `build/runtime_tests` (Sprache): die Zeilen „Language“ und „Game text“ in F10, sofort auf Deutsch, der
+  Neustart erst beim Schließen und nur bei einer anderen Spielsprache, die Kommentare in der Datei auf
+  Deutsch, ein zweites `frontend_open` behält das Fenster; das Lesen der Sprachnamen.
 - `tests/assets/blender_import_test.py`: die exportierten OBJ/MTL/PNG in Blenders eigenem Importer (Blender
   als Python-Modul, `pip install bpy`, über `BPY_PYTHON`): Teile, Ecken, Flächen, Material, geladene Textur,
   Texturkoordinaten. Ohne bpy übersprungen.
@@ -730,10 +757,15 @@ neben das Spiel kopiert.
   Bildschirmfotos (mit zlib dekodiert, auch die Bildpaare) und das Textbild müssen es zeigen. Das ROM hat
   ein kleines Dateisystem; das Protokoll muss die gelesene Datei nennen und der Bericht Anzeige und Threads.
   Ein Lauf über 260 Bilder muss das stehende Bild der Endschleife als `stall:` melden, mit der Aufrufkette.
-  Mit SDL3 läuft es zusätzlich einmal im (Offscreen-)Fenster.
+  Mit SDL3 läuft es zusätzlich einmal im (Offscreen-)Fenster. Ein Lauf mit `--restart-at 30:de` startet
+  mitten im Lauf neu, im selben Fenster, und das Spiel sieht danach Deutsch in der Firmware (vorher
+  Englisch); den Spielstand liest es wieder.
 - `tests/launcher_build_test.py`: das Starterprogramm baut dasselbe Spiel und startet es (zweiter Lauf
   verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` im Fenster; mit `MINGW_CXX`
-  zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster.
+  zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster. Erst auf Englisch; mit `language=de`
+  in `game_settings.txt` spricht der zweite Lauf Deutsch und behält `language` und `game_language`.
+- `tests/launcher_test.py`: Prüfung, Recompilation, Fehlerwege, Export und Modelle auf Englisch, dazu
+  `--language de` und `language=de` aus der Datei des Spiels.
 
 ## Noch offen
 

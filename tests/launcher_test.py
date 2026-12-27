@@ -138,10 +138,10 @@ def main():
 
     # 2. Config fits: recompile everything.
     out = launcher(*common, "--decomp-config", config, expect=0)
-    expect_text(out, "Spielcode:       ASMP (Europa), Revision 1", "Header-Prüfsumme: ok",
-                f"Module mit gleicher Prüfsumme: {len(binaries)} von {len(binaries)}", "Sie passt zu deinem ROM",
-                "Module:                          5", "Funktionen:                      20",
-                "Zusätzliche Einsprünge:          3", "Aufrufe an unbekannte Adressen:  2")
+    expect_text(out, "Language: English", "Game code:       ASMP (Europe), Revision 1", "Header checksum: ok",
+                f"Modules with the same checksum: {len(binaries)} of {len(binaries)}", "It fits your ROM",
+                "Modules:                         5", "Functions:                       20",
+                "Extra entries:                   3", "Calls to unknown addresses:      2")
     gen = data / "gen"
     if not (gen / "modules.cpp").exists() or not (data / "report.txt").exists():
         sys.exit("launcher wrote no modules.cpp or report.txt")
@@ -158,22 +158,33 @@ def main():
     shutil.copy(config, wrong)
     write_hashes(wrong, binaries, wrong={"ov001"})
     out = launcher(*common, "--decomp-config", wrong, expect=1)
-    expect_text(out, "Module mit gleicher Prüfsumme: 4 von 5", "Abweichend: ov001", "Sie passt nicht",
-                "dsd init ist fehlgeschlagen")
+    expect_text(out, "Modules with the same checksum: 4 of 5", "Different: ov001", "It does not fit",
+                "dsd init failed")
 
     # 3b. dsd cannot extract a file that only has a header.
     out = launcher("--rom", rom, "--data", WORK / "data2", "--dsd", dsd, expect=1)
-    expect_text(out, "dsd konnte das ROM nicht entpacken")
+    expect_text(out, "dsd could not extract the ROM")
 
     # 3c. Another game, and a broken header.
     other = WORK / "other.nds"
     fake_rom(other, game_code=b"AMCE")
-    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "Das ist kein Super Mario 64 DS")
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "This is not Super Mario 64 DS")
     broken = WORK / "broken.nds"
     fake_rom(broken, break_crc=True)
     expect_text(launcher("--rom", broken, *common[2:], "--decomp-config", config, expect=0),
-                "WARNUNG: Der Header ist beschädigt")
+                "WARNING: The header is damaged")
     print("launcher: error paths ok")
+
+    # 3d. German: chosen with --language, or in the game's window (language= next to the game).
+    out = launcher("--rom", broken, *common[2:], "--decomp-config", config, "--language", "de", expect=0)
+    expect_text(out, "Sprache: Deutsch", "Spielcode:       ASMP (Europa)", "WARNUNG: Der Header ist beschädigt",
+                "Sie passt zu deinem ROM", "Funktionen:                      20")
+    settings = WORK / "data3/build/game_settings.txt"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("# from the window\nlanguage=de\n")
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "Das ist kein Super Mario 64 DS")
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", "--language", "en", expect=1), "This is not Super Mario 64 DS")
+    print("launcher: German ok")
 
     # 4. The export of the pictures (--export-textures) from the extracted ROM's files (files_dir).
     rom_config = WORK / "extract/config.yaml"
@@ -182,7 +193,7 @@ def main():
     (files / "data/obj").mkdir(parents=True)
     (files / "data/obj/kiste.bmd").write_bytes(tiny_bmd())
     out = launcher(*common, "--export-textures", expect=0)
-    expect_text(out, "Texturen exportieren", "1 Modelle mit 1 Texturen", "Ersetzen im Spiel")
+    expect_text(out, "Exporting textures", "1 models with 1 textures", "Replacing in the game")
     pngs = sorted((data / "textures/export/3d/data/obj/kiste").glob("*.png"))
     if len(pngs) != 1 or not re.fullmatch(r"kiste__[0-9a-f]{16}\.png", pngs[0].name):
         sys.exit(f"export: expected kiste__<identity>.png, got {[p.name for p in pngs]}")
@@ -200,8 +211,8 @@ def main():
     (models / "kiste.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
     (models / "gibtsnicht.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
     out = launcher(*common, "--models", expect=0)
-    expect_text(out, "Eigene Modelle", "kiste.obj -> data/obj/kiste.bmd: das Originalmodell zeichnet nichts",
-                "gibtsnicht.obj: kein Modell gibtsnicht.bmd im ROM", "0 von 2 Modellen umgerechnet")
+    expect_text(out, "Own models", "kiste.obj -> data/obj/kiste.bmd: the original model draws nothing",
+                "gibtsnicht.obj: no model gibtsnicht.bmd in the ROM", "0 of 2 models converted")
     if (models / "gebaut/alt.smdl").exists():
         sys.exit("models: an earlier result was kept")
     print("launcher: models ok")

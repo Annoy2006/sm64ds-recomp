@@ -96,19 +96,20 @@ def main():
         print(out)
         sys.exit(f"launcher exited with {code}")
     mid = next(value for sym, value, *_ in rom_boot_test.elf_symbols(WORK / "game.elf") if sym == "helper_mid")
-    expect(out, "Spielcode:       ASMP (Europa)", "Sie passt zu deinem ROM", "Spiel bauen", "Compiler: " + cxx,
-           "Testlauf", f"Durchlauf 1: Einsprung main {mid:#010x} (ARM), zuletzt betreten: main:",
-           "    code at ", "Ergebnis: Das Spiel lief bis zum Zeitlimit", "boot: ", "end: time limit reached (3 s)",
-           "----- report -----", "Bildschirmfotos", "last.png", "screens at frame",
-           "Ton: ", "davon 0.5 s hörbar, lauteste Stelle -12.0 dB.", "1 Musikstücke und Geräusche (Sequenzen) gestartet, 1 Noten",
-           "Mitschnitt zum Anhören: ", "testlauf.wav")
-    if "Im Testlauf war nichts zu hören" in out or not (kit / "data/logs/testlauf.wav").exists():
+    # English by default.
+    expect(out, "Language: English", "Game code:       ASMP (Europe)", "It fits your ROM", "Building the game", "Compiler: " + cxx,
+           "Test run", f"Round 1: learned entry main {mid:#010x} (ARM), entered last: main:",
+           "    code at ", "Result: The game ran until the time limit", "boot: ", "end: time limit reached (3 s)",
+           "----- report -----", "Screenshots", "last.png", "screens at frame",
+           "Sound: ", "0.5 s of it audible, loudest point -12.0 dB.", "1 pieces of music and sounds (sequences) started, 1 notes",
+           "Recording to listen to: ", "testlauf.wav")
+    if "Nothing was to be heard in the test run" in out or not (kit / "data/logs/testlauf.wav").exists():
         sys.exit("the test run's sound is missing")
     if sdl3:
-        expect(out, "Spielen", "Tasten: Pfeiltasten = Steuerkreuz")
+        expect(out, "Playing", "Keys:   arrow keys = D-pad", "(\"Language\": English or Deutsch, at once)")
     else:
-        expect(out, "Ohne SDL3 gebaut")
-    if "Durchlauf 2" in out:
+        expect(out, "Built without SDL3")
+    if "Round 2" in out:
         print(out)
         sys.exit("more than one round of learning")
     learned = (kit / "data/learned_entries.txt").read_text()
@@ -123,11 +124,11 @@ def main():
         sys.exit(f"test run save file missing or wrong size: {test_save}")
     if save.exists():
         sys.exit(f"the test run wrote the real save file: {save}")
-    expect(out, "berührt der Testlauf jeweils eine halbe Sekunde nach einem", "data\\saves\\testlauf.sav")
+    expect(out, "touches the lower screen or presses A or Start half a", "data\\saves\\testlauf.sav")
     if not (kit / "data/screens/last.png").exists():
         sys.exit("no screenshot from the test run")
     # The 3D frame drawn at 4x as well (the whole run: it is short), its cost in the report, its picture.
-    expect(out, "3D in 4x Auflösung und 16:9 (1368 x 768), probeweise im ganzen Testlauf: im Schnitt", "last-hires.png")
+    expect(out, "3D at 4x resolution and 16:9 (1368 x 768), as a trial in the whole test run: on average", "last-hires.png")
     hires_png = kit / "data/screens/last-hires.png"
     if not hires_png.exists():
         sys.exit("no high-resolution picture from the test run")
@@ -139,14 +140,17 @@ def main():
             or "resolution=auto" not in settings or "layout=single\n" not in settings or "aspect=16:9\n" not in settings \
             or "map_size=30\n" not in settings or "touch_scenes=\n" not in settings or "pad=ds\n" not in settings \
             or "stick_run=1\n" not in settings or "fullscreen=0\n" not in settings or "analog=1\n" not in settings \
-            or "renderer=gpu\n" not in settings:
+            or "renderer=gpu\n" not in settings or "language=en\n" not in settings or "game_language=en\n" not in settings \
+            or "top_zoom=middle\n" not in settings or "# The game's language: en, fr, de, it or es" not in settings:
         sys.exit(f"game_settings.txt is incomplete:\n{settings}")
     # The player's choices (here: 3D at 3x, volume 70, 4:3, the small picture at 40%, the Xbox buttons, the
-    # stick in eight directions, no running with it) stay when the launcher writes the file again.
+    # stick in eight directions, no running with it, the program in German, the game in French) stay when the
+    # launcher writes the file again; the launcher speaks German then.
     (kit / "data/build/game_settings.txt").write_text(
         settings.replace("resolution=auto", "resolution=3").replace("volume=100", "volume=70")
         .replace("aspect=16:9", "aspect=4:3").replace("map_size=30", "map_size=40").replace("pad=ds", "pad=xbox")
-        .replace("stick_run=1", "stick_run=0").replace("analog=1", "analog=0"))
+        .replace("stick_run=1", "stick_run=0").replace("analog=1", "analog=0").replace("\nlanguage=en\n", "\nlanguage=de\n")
+        .replace("\ngame_language=en\n", "\ngame_language=fr\n"))
     print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
 
     # The game by itself, as Spielen.bat starts it: no arguments, the settings file, the window.
@@ -174,12 +178,15 @@ def main():
     if code != 0:
         print(out)
         sys.exit(f"second launcher run exited with {code}")
-    expect(out, "Gelernte Einsprünge (learned_entries.txt): 1", "Spiel ist aktuell (alle", "end: time limit reached (1 s)")
+    expect(out, "Sprache: Deutsch", "Spielcode:       ASMP (Europa)", "Gelernte Einsprünge (learned_entries.txt): 1",
+           "Spiel ist aktuell (alle", "end: time limit reached (1 s)", "Ergebnis: Das Spiel lief bis zum Zeitlimit")
     settings = (kit / "data/build/game_settings.txt").read_text()
     if "resolution=3\n" not in settings or "volume=70\n" not in settings or settings.count("resolution=") != 1 \
             or "aspect=4:3\n" not in settings or "map_size=40\n" not in settings or settings.count("map_size=") != 1 \
             or "pad=xbox\n" not in settings or "stick_run=0\n" not in settings or settings.count("pad=") != 1 \
-            or "analog=0\n" not in settings or [l[:7] for l in settings.splitlines()].count("analog=") != 1:
+            or "analog=0\n" not in settings or [l[:7] for l in settings.splitlines()].count("analog=") != 1 \
+            or "language=de\n" not in settings or "game_language=fr\n" not in settings \
+            or [l[:9] for l in settings.splitlines()].count("language=") != 1 or "# Sprache des Spiels" not in settings:
         sys.exit(f"the launcher did not keep the player's settings:\n{settings}")
     if "Durchlauf" in out:
         sys.exit("the second run learned again")

@@ -14,8 +14,11 @@
 #include "narc.hpp"
 #include "png_codec.hpp"
 #include "render3d_tex.hpp"
+#include "tool_lang.hpp"
 
 namespace assets {
+
+using toollang::tr;
 
 namespace {
 
@@ -176,24 +179,24 @@ int param_count(uint8_t c) { return gx_param_count(c); }
 bool decode_texture(const Bmd& m, uint32_t texture, uint32_t palette, bool color0, Picture& out, uint64_t& id,
                     std::string& error) {
     if (texture >= m.textures.size()) {
-        error = "keine Textur";
+        error = tr("no texture", "keine Textur");
         return false;
     }
     const BmdTexture& t = m.textures[texture];
     const uint32_t format = t.format();
     if (format == 0) {
-        error = "Format 0 (keine Textur)";
+        error = tr("format 0 (no texture)", "Format 0 (keine Textur)");
         return false;
     }
     if (!power_of_two(t.width) || !power_of_two(t.height)) {
-        error = "Größe " + std::to_string(t.width) + " x " + std::to_string(t.height);
+        error = tr("size ", "Größe ") + std::to_string(t.width) + " x " + std::to_string(t.height);
         return false;
     }
     static constexpr uint32_t kBits[8] = {0, 8, 2, 4, 8, 2, 8, 16};
     const uint32_t n = static_cast<uint32_t>(t.width * t.height), bytes = n * kBits[format] / 8;
     const uint8_t* texels = m.at(t.data, bytes);
     if (!texels) {
-        error = "Bilddaten außerhalb der Datei";
+        error = tr("picture data outside the file", "Bilddaten außerhalb der Datei");
         return false;
     }
     std::vector<uint8_t> image;
@@ -201,7 +204,7 @@ bool decode_texture(const Bmd& m, uint32_t texture, uint32_t palette, bool color
         const uint32_t idx_bytes = n / 16 * 2;
         const uint8_t* idx = m.at(t.data + t.size, idx_bytes);  // Model4.cpp: right after the texels
         if (!idx || bytes > 0x20000) {
-            error = "Blockindizes außerhalb der Datei";
+            error = tr("block indices outside the file", "Blockindizes außerhalb der Datei");
             return false;
         }
         image.assign(0x20000 + idx_bytes, 0);
@@ -213,13 +216,13 @@ bool decode_texture(const Bmd& m, uint32_t texture, uint32_t palette, bool color
     std::vector<uint8_t> pal(0x20000, 0);  // past the file's palette: zeros, nothing wraps around
     if (format != 7) {
         if (palette >= m.palettes.size()) {
-            error = "ohne Palette";
+            error = tr("without a palette", "ohne Palette");
             return false;
         }
         const BmdPalette& p = m.palettes[palette];
         const uint8_t* colors = m.at(p.data, std::min<uint32_t>(p.size, 0x20000));
         if (!colors) {
-            error = "Palette außerhalb der Datei";
+            error = tr("palette outside the file", "Palette außerhalb der Datei");
             return false;
         }
         std::copy(colors, colors + std::min<uint32_t>(p.size, 0x20000), pal.begin());
@@ -422,7 +425,7 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
                             case 0x34: break;
                             default: {
                                 char buf[48];
-                                std::snprintf(buf, sizeof buf, "Befehl 0x%02X übergangen", c);
+                                std::snprintf(buf, sizeof buf, tr("command 0x%02X skipped", "Befehl 0x%02X übergangen"), c);
                                 unknown.insert(buf);
                                 break;
                             }
@@ -438,7 +441,8 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
     std::ostringstream ml;
     ml.setf(std::ios::fixed);
     ml.precision(4);
-    ml << "# Materialien des Modells, aus dem eigenen ROM exportiert (SM64DS-Recomp)\n";
+    ml << tr("# The model's materials, exported from your own ROM (SM64DS-Recomp)\n",
+             "# Materialien des Modells, aus dem eigenen ROM exportiert (SM64DS-Recomp)\n");
     for (size_t i = 0; i < m.materials.size(); ++i) {
         const BmdMaterial& mat = m.materials[i];
         auto c5 = [](uint32_t c, int s) { return ((c >> s) & 31) / 31.0; };
@@ -455,8 +459,10 @@ std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<st
     }
     mtl_text = ml.str();
     std::ostringstream obj;
-    obj << "# Modell in der Ruhepose, aus dem eigenen ROM exportiert (SM64DS-Recomp)\n";
-    obj << "# Einheiten des DS: 1.0 = 4096 (mal 2^" << m.scale_shift << "); Farben hinter v sind die Eckfarben.\n";
+    obj << tr("# The model in its rest pose, exported from your own ROM (SM64DS-Recomp)\n",
+              "# Modell in der Ruhepose, aus dem eigenen ROM exportiert (SM64DS-Recomp)\n");
+    obj << tr("# DS units: 1.0 = 4096 (times 2^", "# Einheiten des DS: 1.0 = 4096 (mal 2^") << m.scale_shift
+        << tr("); colours after v are the corner colours.\n", "); Farben hinter v sind die Eckfarben.\n");
     obj << "mtllib " << mtl << "\n" << v.str() << vt.str() << vn.str() << f.str();
     return obj.str();
 }
@@ -612,7 +618,7 @@ void export_model(const Bmd& m, const std::string& name, const fs::path& dir, Ex
         std::string error;
         const BmdTexture& t = m.textures[u.tex];
         if (!decode_texture(m, u.tex, u.pal, u.color0, pic, id, error)) {
-            o.line("  " + t.name + ": nicht exportiert (" + error + ")");
+            o.line("  " + t.name + tr(": not exported (", ": nicht exportiert (") + error + ")");
             ++r.failed;
             continue;
         }
@@ -622,15 +628,17 @@ void export_model(const Bmd& m, const std::string& name, const fs::path& dir, Ex
         for (int k = 2; taken.count(file); ++k) file = base + "_" + std::to_string(k) + "__" + hex16(id) + ".png";
         taken.insert(file);
         if (!write_picture(dir / file, pic)) {
-            r.problems.push_back("Konnte " + rel(dir / file, dir.parent_path()) + " nicht schreiben");
+            r.problems.push_back(tr("Could not write ", "Konnte ") + rel(dir / file, dir.parent_path()) + tr("", " nicht schreiben"));
             ++r.failed;
             continue;
         }
         files[i] = file;
         ++r.textures;
-        static const char* const kFormat[8] = {"-", "A3I5", "4 Farben", "16 Farben", "256 Farben", "4x4-Blöcke", "A5I3", "Direktfarbe"};
-        o.line("  " + file + "  (" + std::to_string(pic.width) + " x " + std::to_string(pic.height) + ", " + kFormat[t.format()] +
-               (u.guessed ? ", Palette geraten: kein Material nennt sie" : "") + ")");
+        static const char* const kFormatEn[8] = {"-", "A3I5", "4 colours", "16 colours", "256 colours", "4x4 blocks", "A5I3", "direct colour"};
+        static const char* const kFormatDe[8] = {"-", "A3I5", "4 Farben", "16 Farben", "256 Farben", "4x4-Blöcke", "A5I3", "Direktfarbe"};
+        o.line("  " + file + "  (" + std::to_string(pic.width) + " x " + std::to_string(pic.height) + ", " +
+               tr(kFormatEn[t.format()], kFormatDe[t.format()]) +
+               (u.guessed ? tr(", palette guessed: no material names it", ", Palette geraten: kein Material nennt sie") : "") + ")");
     }
     // The model, its materials with their pictures.
     std::vector<std::string> mat_files(m.materials.size());
@@ -686,10 +694,10 @@ std::vector<RomFile> rom_files(const fs::path& files, std::vector<std::string>& 
                 bool named = false;
                 for (const NarcFile& f : list) named |= f.named;
                 for (const NarcFile& f : list) all.push_back({p / fs::path(f.path), arc, f.offset, f.size, !named});
-                archives.push_back(rel(p, files) + ": " + std::to_string(list.size()) + " Dateien" + (named ? "" : " ohne Namen"));
+                archives.push_back(rel(p, files) + ": " + std::to_string(list.size()) + tr(" files", " Dateien") + (named ? "" : tr(" without names", " ohne Namen")));
                 continue;
             }
-            archives.push_back(rel(p, files) + ": übergangen (" + error + ")");
+            archives.push_back(rel(p, files) + tr(": skipped (", ": übergangen (") + error + ")");
         }
         all.push_back({p, nullptr, 0, 0, false});
     }
@@ -703,14 +711,20 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
     std::error_code ec;
     fs::remove_all(out, ec);
     fs::create_directories(out);
-    o.line("Aus deinem eigenen ROM exportiert (SM64DS-Recomp). Nur für dich; nicht weitergeben.");
+    o.line(tr("Exported from your own ROM (SM64DS-Recomp). For you only; do not pass it on.",
+              "Aus deinem eigenen ROM exportiert (SM64DS-Recomp). Nur für dich; nicht weitergeben."));
     o.line("");
-    o.line("3D: je Modell ein Ordner mit seinen Texturen und dem Modell als OBJ (für Blender: Datei,");
-    o.line("Importieren, Wavefront (.obj)). Der Teil nach \"__\" im Namen einer Textur ist ihre Kennung:");
-    o.line("Eine bearbeitete Kopie mit derselben Kennung im Namen ersetzt sie im Spiel (Ordner");
-    o.line("data\\textures\\ersetzen; F5 im Spiel lädt neu). Dateien aus Archiven (.narc) liegen in einem");
-    o.line("Ordner, der wie das Archiv heißt.");
-    o.line("2D: Bilder aus Kacheln, Palette und Bildschirm-Datei, sonst Kachelblätter (16 Kacheln je Zeile).");
+    o.line(tr("3D: a folder per model with its textures and the model as OBJ (for Blender: File, Import,",
+              "3D: je Modell ein Ordner mit seinen Texturen und dem Modell als OBJ (für Blender: Datei,"));
+    o.line(tr("Wavefront (.obj)). The part after \"__\" in a texture's name is its identity: an edited",
+              "Importieren, Wavefront (.obj)). Der Teil nach \"__\" im Namen einer Textur ist ihre Kennung:"));
+    o.line(tr("copy with the same identity in its name replaces it in the game (folder",
+              "Eine bearbeitete Kopie mit derselben Kennung im Namen ersetzt sie im Spiel (Ordner"));
+    o.line(tr("data\\textures\\ersetzen; F5 in the game loads again). Files from archives (.narc) are in a",
+              "data\\textures\\ersetzen; F5 im Spiel lädt neu). Dateien aus Archiven (.narc) liegen in einem"));
+    o.line(tr("folder named like the archive.", "Ordner, der wie das Archiv heißt."));
+    o.line(tr("2D: pictures from tiles, palette and screen file, otherwise tile sheets (16 tiles per row).",
+              "2D: Bilder aus Kacheln, Palette und Bildschirm-Datei, sonst Kachelblätter (16 Kacheln je Zeile)."));
     o.line("");
     // The files, those in NARC archives too (as folders named after the archive).
     using Source = RomFile;
@@ -718,13 +732,13 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
     std::vector<std::string> archives;
     const std::vector<Source> all = rom_files(files, archives);
     if (!archives.empty()) {
-        o.line("== Archive (NARC) ==");
+        o.line(tr("== Archives (NARC) ==", "== Archive (NARC) =="));
         for (const std::string& a : archives) o.line(a);
         o.line("");
     }
 
     // ---- 3D ----
-    o.line("== 3D-Modelle ==");
+    o.line(tr("== 3D models ==", "== 3D-Modelle =="));
     for (const Source& src : all) {
         const fs::path& p = src.path;
         if (lower(p.extension().string()) != ".bmd" && !src.unnamed) continue;
@@ -735,21 +749,21 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
         const std::string where = rel(p, files);
         if (!parse_bmd(bytes, m, error)) {
             if (src.unnamed) continue;  // not a model
-            o.line(where + ": übergangen (" + error + ")");
+            o.line(where + tr(": skipped (", ": übergangen (") + error + ")");
             ++r.failed;
             continue;
         }
         if (src.unnamed && (m.bones.empty() || m.groups.empty())) continue;
         const fs::path dir = out / "3d" / rel(p.parent_path(), files) / p.stem();
-        o.line(where + (packed ? " (gepackt)" : "") + ": " + std::to_string(m.textures.size()) + " Texturen, " +
-               std::to_string(m.materials.size()) + " Materialien, " + std::to_string(m.bones.size()) + " Knochen");
+        o.line(where + (packed ? tr(" (packed)", " (gepackt)") : "") + ": " + std::to_string(m.textures.size()) + tr(" textures, ", " Texturen, ") +
+               std::to_string(m.materials.size()) + tr(" materials, ", " Materialien, ") + std::to_string(m.bones.size()) + tr(" bones", " Knochen"));
         export_model(m, p.stem().string(), dir, r, o);
-        if (++r.models % 50 == 0) say("  " + std::to_string(r.models) + " Modelle ...");
+        if (++r.models % 50 == 0) say("  " + std::to_string(r.models) + tr(" models ...", " Modelle ..."));
     }
 
     // ---- 2D ----
     o.line("");
-    o.line("== 2D-Grafik ==");
+    o.line(tr("== 2D graphics ==", "== 2D-Grafik =="));
     struct Part {
         fs::path path;
         std::string base;  // the name without _ncg.bin and so on, lower case
@@ -799,7 +813,7 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
             Part* t = best(ts, s);
             Part* pl = best(ps, s);
             if (!t || !pl) {
-                o.line(rel(s.path, files) + ": übergangen (keine passenden Kacheln oder Palette gefunden)");
+                o.line(rel(s.path, files) + tr(": skipped (no fitting tiles or palette found)", ": übergangen (keine passenden Kacheln oder Palette gefunden)"));
                 continue;
             }
             t->used = pl->used = s.used = true;
@@ -819,14 +833,14 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
             if (write_picture(file, pic)) {
                 ++r.screens;
                 o.line(rel(file, out) + "  (" + std::to_string(pic.width) + " x " + std::to_string(pic.height) + ", " + std::to_string(bpp) +
-                       " Bit, Kacheln " + t->path.filename().string() + ", Palette " + pl->path.filename().string() + ")");
+                       tr(" bit, tiles ", " Bit, Kacheln ") + t->path.filename().string() + ", Palette " + pl->path.filename().string() + ")");
             }
         }
         for (Part& t : ts) {
             if (t.used) continue;
             Part* pl = best(ps, t);
             if (!pl) {
-                o.line(rel(t.path, files) + ": übergangen (keine Palette gefunden)");
+                o.line(rel(t.path, files) + tr(": skipped (no palette found)", ": übergangen (keine Palette gefunden)"));
                 continue;
             }
             pl->used = true;
@@ -841,7 +855,8 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
                 const fs::path file = out_dir(folder) / (t.path.stem().string() + suffix + ".png");
                 if (write_picture(file, pic)) {
                     ++r.sheets;
-                    o.line(rel(file, out) + "  (Kachelblatt, " + std::to_string(bpp) + " Bit, Palette " + pl->path.filename().string() +
+                    o.line(rel(file, out) + tr("  (tile sheet, ", "  (Kachelblatt, ") + std::to_string(bpp) + tr(" bit, palette ", " Bit, Palette ") +
+                           pl->path.filename().string() +
                            (bpp == 4 ? ", Palette 0" : "") + ")");
                 }
             }
@@ -852,9 +867,10 @@ ExportResult export_all(const fs::path& files, const fs::path& out, const Say& s
         }
     }
     o.line("");
-    o.line(std::to_string(r.models) + " Modelle, " + std::to_string(r.textures) + " Texturen, " + std::to_string(r.objs) +
-           " OBJ-Dateien, " + std::to_string(r.screens) + " 2D-Bilder, " + std::to_string(r.sheets) + " Kachelblätter, " +
-           std::to_string(r.palettes) + " Paletten; " + std::to_string(r.failed) + " nicht exportiert.");
+    o.line(std::to_string(r.models) + tr(" models, ", " Modelle, ") + std::to_string(r.textures) + tr(" textures, ", " Texturen, ") +
+           std::to_string(r.objs) + tr(" OBJ files, ", " OBJ-Dateien, ") + std::to_string(r.screens) + tr(" 2D pictures, ", " 2D-Bilder, ") +
+           std::to_string(r.sheets) + tr(" tile sheets, ", " Kachelblätter, ") + std::to_string(r.palettes) + tr(" palettes; ", " Paletten; ") +
+           std::to_string(r.failed) + tr(" not exported.", " nicht exportiert."));
     std::ofstream(out / "uebersicht.txt", std::ios::binary) << o.text.str();
     return r;
 }

@@ -20,7 +20,7 @@ struct RomInfo {
 
     bool header_ok() const { return header_crc == header_crc_computed; }
     bool is_sm64ds() const { return game_code.size() == 4 && game_code.compare(0, 3, "ASM") == 0; }
-    // "Europa", "USA", ... from the last letter of the game code.
+    // "Europe" ("Europa"), "USA", ... from the last letter of the game code, in the tools' language.
     std::string region() const;
 };
 

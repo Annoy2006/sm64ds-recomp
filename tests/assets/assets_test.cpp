@@ -17,6 +17,7 @@
 #include "replace.hpp"
 #include "render3d_tex.hpp"
 #include "test.hpp"
+#include "tool_lang.hpp"
 
 #include "png_vectors.inc"
 
@@ -669,10 +670,10 @@ TEST(export_everything) {
     const auto ov = read_all(out / "uebersicht.txt");
     const std::string overview(ov.begin(), ov.end());
     CHECK(overview.find("broken.bmd") != std::string::npos);
-    CHECK(overview.find("arc0.narc: 3 Dateien") != std::string::npos);
-    CHECK(overview.find("vs1.narc: 2 Dateien ohne Namen") != std::string::npos);
+    CHECK(overview.find("arc0.narc: 3 files") != std::string::npos);
+    CHECK(overview.find("vs1.narc: 2 files without names") != std::string::npos);
     CHECK(overview.find("0001.bin") == std::string::npos);  // not a model: not reported as one
-    CHECK(overview.find("lonely_ncg.bin: übergangen") != std::string::npos);  // no palette of its name
+    CHECK(overview.find("lonely_ncg.bin: skipped") != std::string::npos);  // no palette of its name
     // For tests/assets/blender_import_test.py: the export kept where it says.
     if (const char* keep = std::getenv("ASSETS_EXPORT_KEEP")) {
         fs::remove_all(keep);
@@ -1083,12 +1084,21 @@ TEST(model_folder) {
     CHECK_EQ(r.failed, 2);
     CHECK(fs::exists(out / "obj_star.smdl") && fs::exists(out / "kuribo.smdl"));
     CHECK(!fs::exists(out / "alt.smdl") && !fs::exists(out / "nichts.smdl"));
-    CHECK(all.find("OBJ_STAR.dae -> data/normal_obj/star/obj_star.bmd: 3 Dreiecke") != std::string::npos);
-    CHECK(all.find("1 doppelter Teil weggelassen") != std::string::npos);
-    CHECK(all.find("kuribo/mein_gumba.obj -> ARCHIVE/arc0.narc/data/enemy/kuribo/kuribo.bmd: 5 Dreiecke") != std::string::npos);
-    CHECK(all.find("1 Teil dunkel (Augen)") != std::string::npos);
-    CHECK(all.find("nichts.obj: kein Modell nichts.bmd im ROM") != std::string::npos);
+    CHECK(all.find("OBJ_STAR.dae -> data/normal_obj/star/obj_star.bmd: 3 triangles") != std::string::npos);
+    CHECK(all.find("1 double part left out") != std::string::npos);
+    CHECK(all.find("kuribo/mein_gumba.obj -> ARCHIVE/arc0.narc/data/enemy/kuribo/kuribo.bmd: 5 triangles") != std::string::npos);
+    CHECK(all.find("1 part dark (eyes)") != std::string::npos);
+    CHECK(all.find("nichts.obj: no model nichts.bmd in the ROM") != std::string::npos);
     CHECK(all.find("kaputt.dae: ") != std::string::npos);
+    {  // The same in German, as the launcher writes it when German is chosen.
+        toollang::current = toollang::Lang::De;
+        std::string de;
+        for (const std::string& l : assets::build_model_packs(files, models, out).lines) de += l + "\n";
+        toollang::current = toollang::Lang::En;
+        CHECK(de.find("obj_star.bmd: 3 Dreiecke") != std::string::npos);
+        CHECK(de.find("1 Teil dunkel (Augen)") != std::string::npos);
+        CHECK(de.find("nichts.obj: kein Modell nichts.bmd im ROM") != std::string::npos);
+    }
     // The file: the original list's identity, as the game will see it in RAM.
     const std::vector<uint8_t> pack = read_all(out / "obj_star.smdl");
     CHECK(pack.size() > 28 && std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[8] == 1);

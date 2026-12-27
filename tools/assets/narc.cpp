@@ -1,4 +1,5 @@
 #include "narc.hpp"
+#include "tool_lang.hpp"
 
 #include <cstdio>
 #include <functional>
@@ -19,7 +20,7 @@ uint16_t u16(const std::vector<uint8_t>& b, size_t o) {
 bool parse_narc(const std::vector<uint8_t>& b, std::vector<NarcFile>& out, std::string& error) {
     out.clear();
     if (b.size() < 0x10 || b[0] != 'N' || b[1] != 'A' || b[2] != 'R' || b[3] != 'C') {
-        error = "kein NARC-Archiv";
+        error = toollang::tr("not a NARC archive", "kein NARC-Archiv");
         return false;
     }
     size_t fat = 0, fnt = 0, img = 0, fnt_size = 0;
@@ -41,7 +42,7 @@ bool parse_narc(const std::vector<uint8_t>& b, std::vector<NarcFile>& out, std::
         at += size;
     }
     if (!fat || !img || fat + size_t{count} * 8 > b.size()) {
-        error = "NARC-Archiv ohne Dateitabelle";
+        error = toollang::tr("NARC archive without a file table", "NARC-Archiv ohne Dateitabelle");
         return false;
     }
     std::vector<std::string> names(count);

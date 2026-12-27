@@ -33,8 +33,8 @@ bool secure_area_encrypted();
 
 // What the firmware's user settings say (the console's settings menu).
 struct FirmwareSettings {
-    // 0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish.
-    int language = 3;
+    // 0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish (lang.hpp); the game's language.
+    int language = 1;
     std::u16string nickname = u"Player";
 };
 

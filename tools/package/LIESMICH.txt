@@ -5,6 +5,10 @@ Ein privates Experiment: Super Mario 64 DS als natives PC-Programm, durch statis
 Recompilation. Dieses Paket enthält KEIN Spiel. Es arbeitet nur mit deinem eigenen Dump
 deiner eigenen Kartusche.
 
+Sprache: Programm und Spiel starten auf Englisch. Auf Deutsch stellst du im Spielfenster mit F10
+um: "Language" auf "Deutsch" (Programm) und "Game text" auf "DE" (Spiel). Danach spricht auch
+SM64DS-Recomp.exe Deutsch. Die englische Fassung dieser Datei ist README.txt.
+
 
 Was das Programm macht
 ----------------------
@@ -32,7 +36,23 @@ Was das Programm macht
 9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
    Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.23: Die Draufsicht. Das kleine Bild unten rechts kann statt des Touchscreens die 3D-Welt
+Neu in 0.24: Sprache. Programm und Spiel starten jetzt auf Englisch; beides lässt sich umstellen.
+  - Sprache des Programms: Englisch oder Deutsch. In F10 die Zeile "Language" bzw. "Sprache". Das
+    gilt sofort für das Einstellungsfeld, die Hinweise im Fenster und den Fenstertitel, beim
+    nächsten Start auch für SM64DS-Recomp.exe (Fragen, Bericht, Kommentare in game_settings.txt).
+    Einmalig geht es auch mit:  SM64DS-Recomp.exe --language de
+  - Sprache des Spiels: Englisch, Französisch, Deutsch, Italienisch oder Spanisch (Texte, Menüs,
+    Sterne-Namen). In F10 die Zeile "Game text" bzw. "Spieltext": EN FR DE IT ES. Das Spiel liest
+    seine Sprache nur beim Start, wie auf dem DS. Darum startet es neu, wenn du F10 schließt: im
+    selben Fenster, von vorn wie beim Einschalten. Was du seit dem letzten Speichern im Spiel geschafft hast,
+    ist dann weg; der Spielstand selbst bleibt. Solange der Neustart ansteht, sagt F10 das in Orange.
+  - In game_settings.txt: language=en oder de, game_language=en, fr, de, it oder es.
+  - Die Ordner im Paket und in data\ heißen weiter wie bisher (Spielen.bat, data\modelle,
+    data\textures\ersetzen ...).
+  - Neu und nur mit Testdaten geprüft, nicht mit deinem Spiel: Ob die Texte im Spiel wirklich die
+    Sprache wechseln, sieht man erst mit deinem Dump. Sag mir, wenn nicht.
+
+In 0.23: Die Draufsicht. Das kleine Bild unten rechts kann statt des Touchscreens die 3D-Welt
 von oben zeigen, mit Mario in der Mitte.
   - Umschalten: V (Tastatur), den rechten Stick eine halbe Sekunde gedrückt halten (Gamepad, kurz
     gedrückt tauscht er weiter die Bilder) oder in F10 die Zeile "Bild klein": "Touchscreen" oder
@@ -299,7 +319,9 @@ Tastatur (nach Lage der Tasten):
                       oder Prozessor), Anordnung, 16:9 oder 4:3, Größe des kleinen Bildes,
                       Vollbild, Gamepad-Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit
                       dem Stick, Kamera (normal oder umgekehrt), kleines Bild (Touchscreen
-                      oder Draufsicht), Reichweite und Ausrichtung der Draufsicht.
+                      oder Draufsicht), Reichweite und Ausrichtung der Draufsicht, Sprache des
+                      Programms (English/Deutsch) und des Spiels (EN FR DE IT ES; das Spiel
+                      startet dann beim Schließen neu).
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
   F5                  eigene Texturen aus data\textures\ersetzen neu laden
@@ -371,6 +393,7 @@ Wenn etwas schiefgeht
 Inhalt und Lizenzen
 -------------------
 SM64DS-Recomp.exe   dieses Projekt (Starterprogramm mit eingebautem Recompiler)
+LIESMICH.txt        diese Datei; README.txt ist die englische Fassung
 runtime\            dieses Projekt: Quelltext der Runtime, aus dem das Spielprogramm gebaut wird
 Spielen.bat         wird beim ersten Bauen angelegt: startet data\build\SM64DS-Game.exe
 Texturen-exportieren.bat

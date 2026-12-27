@@ -1,0 +1,175 @@
+SM64DS-Recomp {VERSION}
+===================
+
+A private experiment: Super Mario 64 DS as a native PC program, by static recompilation.
+This package contains NO game. It only works with your own dump of your own cartridge.
+
+Language: the program and the game start in English. To switch, press F10 in the game's
+window: "Language" (the program: English or Deutsch) and "Game text" (the game: EN FR DE IT ES).
+The German version of this file is LIESMICH.txt; it also lists what changed in earlier versions.
+
+
+What the program does
+---------------------
+1. It asks for your dump of Super Mario 64 DS (.nds).
+2. It checks the dump: game code, region, revision, header checksum.
+3. It extracts it with dsd (tools\dsd.exe).
+4. It checks whether the configuration of the SM64DS decomp project (function boundaries and
+   function names) fits your ROM. If not, it makes its own with "dsd init" (a few minutes).
+5. It translates all of the game's code (main program, ITCM, DTCM, all overlays) to C++.
+6. It builds the game program from it (data\build\SM64DS-Game.exe). For that it downloads the
+   free C++ compiler llvm-mingw from GitHub the first time (181 MB, about 690 MB unpacked in the
+   folder tools\). It asks first, and checks the download by its SHA-256 checksum. The first
+   build takes a few minutes; after that, unchanged files are reused.
+7. It starts the game for a test run of 60 seconds without a window and takes a screenshot of
+   both screens every 5 seconds, plus one of the frame after it (data\screens\). To get past
+   the title screen, the test run touches the lower screen or presses A or Start half a second
+   after each screenshot. It plays with a copy of your save file (data\saves\testlauf.sav); your
+   real save file stays as it is. If the game calls code at a place the recompiler did not
+   know, the program remembers the place (data\learned_entries.txt), translates and builds
+   again (only changed files) and starts once more, up to 40 times.
+8. It writes a report to data\report.txt: how far the game got in the test run, with a rough
+   text picture of the screens.
+9. It asks whether to start the game in the window now. Later you start it directly with
+   Spielen.bat ("play", next to SM64DS-Recomp.exe), without translating and building.
+
+New in 0.24: languages. The program and the game start in English now; both can be switched.
+  - The program's language: English or German. In F10 the row "Language" ("Sprache" in German).
+    It applies at once to the settings panel, the notes in the window and the window title, and
+    from the next start to SM64DS-Recomp.exe as well (questions, report, the comments in
+    game_settings.txt). For one run:  SM64DS-Recomp.exe --language de
+  - The game's language: English, French, German, Italian or Spanish (texts, menus, star names).
+    In F10 the row "Game text" ("Spieltext"): EN FR DE IT ES. The game reads its language only
+    when it starts, as on the DS. So it starts again when you close F10: in the same window, from
+    the beginning as when switched on. What you did in the game since you last saved is lost then;
+    the save file itself stays. While the restart is pending, F10 says so in orange.
+  - In game_settings.txt: language=en or de, game_language=en, fr, de, it or es.
+  - The folders in the package and in data\ keep their German names (Spielen.bat, data\modelle,
+    data\textures\ersetzen ...).
+  - New and only checked with test data, not with your game: whether the game's texts really
+    change language shows only with your dump.
+
+What else is in it (see LIESMICH.txt for each version's details):
+  - 2D and 3D graphics, sound, keyboard, mouse and gamepad, in a window or fullscreen.
+  - The 3D picture at up to 8 times the DS's resolution, drawn by the graphics card (OpenGL 3.3)
+    or the processor, and in true 16:9: the camera shows more at the sides.
+  - One big picture with the touchscreen small at the bottom right (in menus and minigames the
+    touchscreen is big), or both screens one above the other.
+  - The small picture can show a top view instead: the 3D world from above around Mario.
+  - The left stick steers Mario steplessly, the right stick turns and zooms the camera.
+  - Textures can be exported (Texturen-exportieren.bat) and replaced with your own, larger ones
+    (data\textures\ersetzen); own 3D models (.dae, .obj) can replace the game's
+    (data\modelle, then Modelle-einbauen.bat).
+
+
+Controls in the window
+----------------------
+Keyboard (by the keys' places):
+  Arrow keys          D-pad
+  D / S / W / A       A / B / X / Y  (arranged like the DS's buttons: right, bottom, top, left)
+  Q / E               L / R
+  Enter               Start
+  Backspace           Select
+  Tab                 swap the big and the small picture (until the next scene)
+  V                   small picture: touchscreen or top view (the 3D world from above)
+  F10                 settings: 3D resolution (auto, 1x to 8x), 3D drawn by (graphics card or
+                      processor), layout, 16:9 or 4:3, size of the small picture, fullscreen,
+                      gamepad buttons, stick (stepless or 8 directions), running with the stick,
+                      camera (normal or inverted), small picture (touchscreen or top view), the
+                      top view's reach and alignment, the program's language (English/Deutsch)
+                      and the game's (EN FR DE IT ES; the game then starts again on closing).
+                      Arrows up/down: row, left/right or the mouse: change. F10, Enter or Esc
+                      closes (the choice stays saved)
+  F5                  load own textures from data\textures\ersetzen again
+  F11                 fullscreen on/off (Esc: fullscreen off)
+  F12                 write the game's state to the log, with a screenshot (to find faults)
+  M                   sound off/on (volume: "volume=" in data\build\game_settings.txt)
+Mouse: left button on the touchscreen's picture (small at the bottom right or big) = touchscreen.
+Gamepad (XInput like Xbox pads and the ROG Ally, PlayStation, Switch and others SDL knows):
+  the four buttons on the right by their place as on the DS (right A, bottom B, top X, left Y)
+  or, switched in F10 under "Gamepad", by their letters (A = A, B = B, X = X, Y = Y).
+  Shoulder buttons and triggers = L/R, Start/Menu = Start, Back/View = Select, D-pad = D-pad.
+  Left stick: stepless in the courses (lightly = walk, all the way = run), like the D-pad in
+  menus; switchable to 8 directions in F10 under "Stick" (then all the way: run, holds Y as
+  well). Right stick: sideways turns the camera, the further the faster (F10: "Camera"); up
+  brings it closer, down moves it further away (near, far, Mario's eyes).
+  Press the left stick = settings (the D-pad chooses, A or B closes), press the right stick =
+  swap the pictures, hold the right stick for half a second = top view on/off.
+Quitting: close the game's window. The black console window next to it belongs to it (please
+leave it open); the log is in data\logs\game-window.log.
+
+
+Use
+---
+1. Unpack the whole ZIP file, e.g. to Documents\SM64DS-Recomp.
+   Not to "C:\Program Files": the program may not make files there.
+2. Double-click SM64DS-Recomp.exe.
+   Windows SmartScreen may say "Windows protected your PC" because the program is not signed:
+   "More info", then "Run anyway".
+3. Choose your dump in the file dialog.
+4. At the next start the program asks whether to use the same dump again.
+   You choose another dump with:  SM64DS-Recomp.exe --choose-rom
+
+Moving from an older version: move the folder tools\{LLVM_MINGW}\ from the old folder into the
+new version's tools\ folder, then the compiler is not downloaded again. The file
+data\learned_entries.txt can go into the new data\ folder (make the folder first); then nothing
+needs to be learned again. Your save file is data\saves\ASMP.sav.
+
+
+Your data
+---------
+Everything made from the ROM is in the folder data\ next to the program:
+  data\extract\   the extracted ROM
+  data\gen\       the translated game code (C++)
+  data\build\     the built game program, its intermediate files and game_settings.txt
+  data\saves\     save files (e.g. ASMP.sav; testlauf.sav is the copy for the test run)
+  data\config\    an own configuration (only if needed)
+  data\logs\      logs of dsd, of building, of the test run (game.log, with its sound as
+                  testlauf.wav) and of playing in the window (game-window.log)
+  data\screens\   screenshots of the last test run (last-hires.png: the last frame at 4x);
+                  in fenster\ those from playing in the window (F12 and the last frame on quitting)
+  data\textures\  export\: the exported textures, ersetzen\: your replacements
+  data\modelle\   your own models; gebaut\: converted for the game
+  data\learned_entries.txt  entries learned in the test run (may be deleted)
+  data\report.txt the report
+These files come from your game: please do not pass them on.
+You can delete the folder data\ at any time; the program makes it again.
+
+
+If something goes wrong
+-----------------------
+- The report (data\report.txt) and the logs in data\logs\ say what happened.
+- Downloading the compiler needs an internet connection to github.com. If it fails, just start
+  the program again.
+- Building can be slower while the virus scanner checks the new files.
+- "The ROM is encrypted": some dumps contain the secure area encrypted. Then the program asks
+  for the ARM7 BIOS of your own console (e.g. biosnds7.rom, saved from your console with
+  GodMode9 or a DS dumper).
+
+
+Contents and licences
+---------------------
+SM64DS-Recomp.exe   this project (the launcher with the recompiler built in)
+README.txt          this file; LIESMICH.txt is the German version
+runtime\            this project: the runtime's source code, from which the game program is built
+Spielen.bat         made at the first build: starts data\build\SM64DS-Game.exe
+Texturen-exportieren.bat
+                    gets textures, models and 2D graphics from your ROM (data\textures\export)
+Modelle-einbauen.bat
+                    converts your own models from data\modelle for the game
+sdl3\               SDL {SDL3_VERSION} (window, input), unchanged, zlib licence
+                    https://github.com/libsdl-org/SDL
+                    licenses\SDL3-LICENSE.txt
+                    SDL3.dll is copied next to the built game program.
+tools\dsd.exe       dsd {DSD_VERSION} by Aetias, unchanged, MIT licence
+                    https://github.com/AetiasHax/ds-decomp
+                    licenses\dsd-LICENSE.txt
+decomp\config\      configuration of the SM64DS decomp project (as of {DECOMP_COMMIT}), MIT licence
+                    https://github.com/tangOS-decomps/sm64ds-decomp
+                    licenses\sm64ds-decomp-LICENSE.txt
+                    Holds only addresses, sizes and names, no game code.
+tools\{LLVM_MINGW}\
+                    downloaded only at the first build: llvm-mingw by Martin Storsjö,
+                    https://github.com/mstorsjo/llvm-mingw (LLVM: Apache-2.0 with LLVM exception;
+                    mingw-w64: its own free licences; licence texts in the downloaded folder).
+                    The built game program contains parts of its runtime libraries.

@@ -14,8 +14,10 @@
 
 #include "platform.hpp"
 #include "sha256.hpp"
+#include "tool_lang.hpp"
 
 namespace fs = std::filesystem;
+using toollang::tr;
 
 namespace launcher {
 
@@ -64,29 +66,32 @@ void download(const Say& say, const std::string& url, const fs::path& to) {
         code = run_process_console(curl, {"-L", "--fail", "--retry", "3", "-#", "-o", part, path_from_utf8(url)});
     } else {
         const fs::path ps = find_program("powershell.exe");
-        if (ps.empty()) throw Failure("Weder curl.exe noch PowerShell gefunden: der Compiler lässt sich nicht laden.");
+        if (ps.empty())
+            throw Failure(tr("Neither curl.exe nor PowerShell found: the compiler cannot be downloaded.",
+                             "Weder curl.exe noch PowerShell gefunden: der Compiler lässt sich nicht laden."));
         std::string target = text(part);
         for (size_t i = 0; (i = target.find('\'', i)) != std::string::npos; i += 2) target.insert(i, "'");
-        say("(curl.exe fehlt, lade mit PowerShell; das zeigt keinen Fortschritt)");
+        say(tr("(curl.exe is missing, downloading with PowerShell; that shows no progress)", "(curl.exe fehlt, lade mit PowerShell; das zeigt keinen Fortschritt)"));
         code = run_process_console(ps, {"-NoProfile", "-Command",
                                         path_from_utf8("$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '" + url +
                                                        "' -OutFile '" + target + "'")});
     }
     if (code != 0 || !fs::exists(part))
-        throw Failure("Der Download des Compilers ist fehlgeschlagen (Code " + std::to_string(code) +
-                      "). Besteht eine Internetverbindung? Adresse: " + url);
+        throw Failure(tr("Downloading the compiler failed (code ", "Der Download des Compilers ist fehlgeschlagen (Code ") + std::to_string(code) +
+                      tr("). Is there an internet connection? Address: ", "). Besteht eine Internetverbindung? Adresse: ") + url);
     const auto size = fs::file_size(part);
     const std::string sha = sha256_file(part);
     if (size != kLlvmMingw.size || sha != kLlvmMingw.sha256) {
         fs::remove(part, ec);
-        throw Failure("Der geladene Compiler hat nicht die erwartete Prüfsumme (" + std::to_string(size) + " Bytes, SHA-256 " +
-                      sha + "). Er wurde gelöscht; bitte später noch einmal versuchen.");
+        throw Failure(tr("The downloaded compiler does not have the expected checksum (", "Der geladene Compiler hat nicht die erwartete Prüfsumme (") +
+                      std::to_string(size) + " Bytes, SHA-256 " + sha +
+                      tr("). It was deleted; please try again later.", "). Er wurde gelöscht; bitte später noch einmal versuchen."));
     }
     fs::rename(part, to);
 }
 
 void unpack(const Say& say, const fs::path& zip, const fs::path& dir, const fs::path& log) {
-    say("Entpacke den Compiler (etwa 690 MB) ...");
+    say(tr("Unpacking the compiler (about 690 MB) ...", "Entpacke den Compiler (etwa 690 MB) ..."));
     int code;
 #ifdef _WIN32
     const fs::path tar = find_program("tar.exe");  // bsdtar, reads zip; part of Windows 10 1803 and later
@@ -100,7 +105,9 @@ void unpack(const Say& say, const fs::path& zip, const fs::path& dir, const fs::
         code = run_process(tar, {"-xf", zip, "-C", dir}, log);
     } else {
         const fs::path ps = find_program("powershell.exe");
-        if (ps.empty()) throw Failure("Weder tar.exe noch PowerShell gefunden: der Compiler lässt sich nicht entpacken.");
+        if (ps.empty())
+            throw Failure(tr("Neither tar.exe nor PowerShell found: the compiler cannot be unpacked.",
+                             "Weder tar.exe noch PowerShell gefunden: der Compiler lässt sich nicht entpacken."));
         auto q = [](std::string s) {
             for (size_t i = 0; (i = s.find('\'', i)) != std::string::npos; i += 2) s.insert(i, "'");
             return "'" + s + "'";
@@ -109,7 +116,9 @@ void unpack(const Say& say, const fs::path& zip, const fs::path& dir, const fs::
                                 path_from_utf8("Expand-Archive -Force -LiteralPath " + q(text(zip)) + " -DestinationPath " + q(text(dir)))},
                            log);
     }
-    if (code != 0) throw Failure("Entpacken des Compilers fehlgeschlagen (Code " + std::to_string(code) + "), siehe " + text(log));
+    if (code != 0)
+        throw Failure(tr("Unpacking the compiler failed (code ", "Entpacken des Compilers fehlgeschlagen (Code ") + std::to_string(code) +
+                      tr("), see ", "), siehe ") + text(log));
 }
 
 // ---- Build --------------------------------------------------------------------------------------------
@@ -143,15 +152,16 @@ std::string rsp_arg(const fs::path& p) {
 
 fs::path fetch_llvm_mingw(const Say& say, const fs::path& tools_dir, const std::string& url) {
     const fs::path dir = tools_dir / kLlvmMingw.name;
-    say("Zum Bauen braucht das Programm einmalig den freien C++-Compiler llvm-mingw (181 MB Download von GitHub,");
-    say("entpackt etwa 690 MB in " + text(tools_dir) + ").");
+    say(tr("To build, the program needs the free C++ compiler llvm-mingw once (a 181 MB download from GitHub,",
+           "Zum Bauen braucht das Programm einmalig den freien C++-Compiler llvm-mingw (181 MB Download von GitHub,"));
+    say(tr("unpacked about 690 MB in ", "entpackt etwa 690 MB in ") + text(tools_dir) + ").");
     fs::create_directories(tools_dir / "download");
     const fs::path zip = tools_dir / "download" / (std::string(kLlvmMingw.name) + ".zip");
     if (!fs::exists(zip) || fs::file_size(zip) != kLlvmMingw.size || sha256_file(zip) != kLlvmMingw.sha256) {
-        say("Lade " + url + " ...");
+        say(tr("Downloading ", "Lade ") + url + " ...");
         download(say, url, zip);
     }
-    say("Download geprüft (Größe und SHA-256 stimmen).");
+    say(tr("Download checked (size and SHA-256 are right).", "Download geprüft (Größe und SHA-256 stimmen)."));
     // Unpacked into a scratch folder first, so an interrupted unpack never looks like a finished compiler.
     const fs::path partial = tools_dir / "partial";
     std::error_code ec;
@@ -159,12 +169,12 @@ fs::path fetch_llvm_mingw(const Say& say, const fs::path& tools_dir, const std::
     fs::create_directories(partial);
     unpack(say, zip, partial, tools_dir / "download" / "unpack.log");
     if (!fs::exists(partial / kLlvmMingw.name))
-        throw Failure("Nach dem Entpacken fehlt der Ordner " + std::string(kLlvmMingw.name));
+        throw Failure(tr("After unpacking, the folder is missing: ", "Nach dem Entpacken fehlt der Ordner ") + std::string(kLlvmMingw.name));
     fs::remove_all(dir, ec);
     fs::rename(partial / kLlvmMingw.name, dir);
     fs::remove_all(partial, ec);
     fs::remove(zip, ec);
-    say("Compiler bereit: " + text(dir));
+    say(tr("Compiler ready: ", "Compiler bereit: ") + text(dir));
     return dir;
 }
 
@@ -174,7 +184,7 @@ Toolchain ensure_toolchain(const Say& say, const fs::path& tools_dir, bool assum
     tc.windows = true;
 #endif
     if (cxx_override) {
-        if (!fs::exists(*cxx_override)) throw Failure("Compiler nicht gefunden: " + text(*cxx_override));
+        if (!fs::exists(*cxx_override)) throw Failure(tr("Compiler not found: ", "Compiler nicht gefunden: ") + text(*cxx_override));
         tc.cxx = *cxx_override;
         tc.windows = cxx_override->filename().string().find("mingw32") != std::string::npos || tc.windows;
         say("Compiler: " + text(tc.cxx));
@@ -184,16 +194,18 @@ Toolchain ensure_toolchain(const Say& say, const fs::path& tools_dir, bool assum
     const fs::path dir = tools_dir / kLlvmMingw.name;
     tc.cxx = dir / "bin" / "x86_64-w64-mingw32-clang++.exe";
     if (fs::exists(tc.cxx)) {
-        say("Compiler: " + std::string(kLlvmMingw.name) + " (schon vorhanden)");
+        say("Compiler: " + std::string(kLlvmMingw.name) + tr(" (there already)", " (schon vorhanden)"));
         return tc;
     }
     if (!assume_yes &&
-        !confirm("SM64DS-Recomp: Compiler laden",
-                 "Zum Bauen des Spiels wird einmalig der freie C++-Compiler llvm-mingw geladen (181 MB von github.com, "
-                 "entpackt etwa 690 MB im Ordner tools neben diesem Programm).\n\nJetzt laden?"))
-        throw Failure("Ohne Compiler lässt sich das Spiel nicht bauen (Download abgelehnt).");
+        !confirm(tr("SM64DS-Recomp: download the compiler", "SM64DS-Recomp: Compiler laden"),
+                 tr("To build the game, the free C++ compiler llvm-mingw is downloaded once (181 MB from github.com, "
+                    "unpacked about 690 MB in the folder tools next to this program).\n\nDownload it now?",
+                    "Zum Bauen des Spiels wird einmalig der freie C++-Compiler llvm-mingw geladen (181 MB von github.com, "
+                    "entpackt etwa 690 MB im Ordner tools neben diesem Programm).\n\nJetzt laden?")))
+        throw Failure(tr("Without a compiler the game cannot be built (download declined).", "Ohne Compiler lässt sich das Spiel nicht bauen (Download abgelehnt)."));
     fetch_llvm_mingw(say, tools_dir, kLlvmMingw.url);
-    if (!fs::exists(tc.cxx)) throw Failure("Nach dem Entpacken fehlt " + text(tc.cxx));
+    if (!fs::exists(tc.cxx)) throw Failure(tr("After unpacking, this is missing: ", "Nach dem Entpacken fehlt ") + text(tc.cxx));
     return tc;
 #else
     (void)tools_dir;
@@ -205,7 +217,7 @@ Toolchain ensure_toolchain(const Say& say, const fs::path& tools_dir, bool assum
             return tc;
         }
     }
-    throw Failure("Kein C++-Compiler gefunden (clang++, c++ oder g++).");
+    throw Failure(tr("No C++ compiler found (clang++, c++ or g++).", "Kein C++-Compiler gefunden (clang++, c++ oder g++)."));
 #endif
 }
 
@@ -215,8 +227,8 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     const bool sdl = !sdl_dir.empty() && fs::exists(sdl_dir / "include" / "SDL3" / "SDL.h");
     const fs::path include = runtime_dir / "include", src = runtime_dir / "src", obj = build_dir / "obj";
     fs::create_directories(obj);
-    if (!fs::exists(src / "game_main.cpp")) throw Failure("Die Runtime-Quellen fehlen: " + text(src));
-    if (!fs::exists(gen_dir / "modules.cpp")) throw Failure("Der erzeugte Code fehlt: " + text(gen_dir));
+    if (!fs::exists(src / "game_main.cpp")) throw Failure(tr("The runtime sources are missing: ", "Die Runtime-Quellen fehlen: ") + text(src));
+    if (!fs::exists(gen_dir / "modules.cpp")) throw Failure(tr("The generated code is missing: ", "Der erzeugte Code fehlt: ") + text(gen_dir));
 
     std::vector<std::string> flags = {"-std=c++20", "-O1", "-fno-strict-aliasing", "-w"};
     if (sdl) flags.push_back("-DRECOMP_HAVE_SDL3");
@@ -261,8 +273,9 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     }
     const unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
     if (!todo.empty())
-        say("Kompiliere " + std::to_string(todo.size()) + " von " + std::to_string(units.size()) + " Dateien mit " +
-            std::to_string(jobs) + " Prozessen (beim ersten Mal einige Minuten) ...");
+        say(tr("Compiling ", "Kompiliere ") + std::to_string(todo.size()) + tr(" of ", " von ") + std::to_string(units.size()) +
+            tr(" files with ", " Dateien mit ") + std::to_string(jobs) +
+            tr(" processes (a few minutes the first time) ...", " Prozessen (beim ersten Mal einige Minuten) ..."));
     std::atomic<size_t> next{0}, done{0};
     std::mutex mutex;
     std::vector<Unit*> failed;
@@ -293,7 +306,7 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     if (!todo.empty()) std::cout << "\n";
     result.compiled = todo.size() - failed.size();
     if (!failed.empty()) {
-        std::string msg = std::to_string(failed.size()) + " Datei(en) ließen sich nicht kompilieren, zuerst " +
+        std::string msg = std::to_string(failed.size()) + tr(" file(s) could not be compiled, first ", " Datei(en) ließen sich nicht kompilieren, zuerst ") +
                           text(failed.front()->source) + ":\n" + tail(failed.front()->log, 30);
         throw Failure(msg);
     }
@@ -311,14 +324,16 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
         try {
             placed = place_copy(sdl_dll, build_dir / "SDL3.dll");
         } catch (const std::exception& e) {
-            throw Failure(std::string("SDL3.dll ließ sich nicht neben das Spiel kopieren: ") + e.what());
+            throw Failure(std::string(tr("SDL3.dll could not be copied next to the game: ", "SDL3.dll ließ sich nicht neben das Spiel kopieren: ")) + e.what());
         }
         if (placed == Placed::KeptOld)
-            say("Hinweis: SDL3.dll neben dem Spiel ließ sich nicht ersetzen (läuft das Spiel noch?); die vorhandene bleibt.");
+            say(tr("Note: SDL3.dll next to the game could not be replaced (is the game still running?); the one there stays.",
+                   "Hinweis: SDL3.dll neben dem Spiel ließ sich nicht ersetzen (läuft das Spiel noch?); die vorhandene bleibt."));
     }
     const fs::path link_key_file = build_dir / "link.key";
     if (todo.empty() && fs::exists(result.exe) && read_text(link_key_file) == lkey) {
-        say("Spiel ist aktuell (alle " + std::to_string(units.size()) + " Dateien unverändert): " + text(result.exe));
+        say(tr("The game is up to date (all ", "Spiel ist aktuell (alle ") + std::to_string(units.size()) +
+            tr(" files unchanged): ", " Dateien unverändert): ") + text(result.exe));
         return result;
     }
     const fs::path rsp = build_dir / "link.rsp";
@@ -340,12 +355,12 @@ BuildResult build_game(const Say& say, const Toolchain& tc, const fs::path& runt
     fs::remove(link_key_file, ec);
     const int code = run_process(tc.cxx, {flag_path("@", rsp)}, log);
     if (code != 0 || !fs::exists(result.exe))
-        throw Failure("Linken fehlgeschlagen (Code " + std::to_string(code) + "):\n" + tail(log, 30));
+        throw Failure(tr("Linking failed (code ", "Linken fehlgeschlagen (Code ") + std::to_string(code) + "):\n" + tail(log, 30));
     std::ofstream(link_key_file, std::ios::binary) << lkey;
     result.linked = true;
-    if (!sdl) say("(ohne SDL3 gebaut: das Spiel hat kein Fenster)");
-    say("Gebaut: " + text(result.exe) + " (" + std::to_string(result.compiled) + " Dateien kompiliert, " +
-        std::to_string(result.reused) + " wiederverwendet)");
+    if (!sdl) say(tr("(built without SDL3: the game has no window)", "(ohne SDL3 gebaut: das Spiel hat kein Fenster)"));
+    say(tr("Built: ", "Gebaut: ") + text(result.exe) + " (" + std::to_string(result.compiled) + tr(" files compiled, ", " Dateien kompiliert, ") +
+        std::to_string(result.reused) + tr(" reused)", " wiederverwendet)"));
     return result;
 }
 

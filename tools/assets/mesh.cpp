@@ -1,4 +1,5 @@
 #include "mesh.hpp"
+#include "tool_lang.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -151,7 +152,7 @@ std::unique_ptr<Element> parse_xml(const std::string& s, std::string& error) {
                     const char q = s[k];
                     const size_t e = s.find(q, k + 1);
                     if (e == std::string::npos) {
-                        error = "XML: Attribut ohne Ende";
+                        error = toollang::tr("XML: attribute without an end", "XML: Attribut ohne Ende");
                         return nullptr;
                     }
                     value = unescape(s.substr(k + 1, e - k - 1));
@@ -298,7 +299,7 @@ bool parse_dae(const std::string& text, Mesh& out, std::string& error) {
     if (!doc) return false;
     const Element* collada = find_first(doc.get(), "COLLADA");
     if (!collada) {
-        error = "keine COLLADA-Datei";
+        error = toollang::tr("not a COLLADA file", "keine COLLADA-Datei");
         return false;
     }
     // The ids of everything (sources, vertices, geometries, materials, nodes).
@@ -484,7 +485,7 @@ bool parse_dae(const std::string& text, Mesh& out, std::string& error) {
         }
     }
     if (out.parts.empty()) {
-        error = "keine Dreiecke in der Datei";
+        error = toollang::tr("no triangles in the file", "keine Dreiecke in der Datei");
         return false;
     }
     return true;
@@ -557,7 +558,7 @@ bool parse_obj(const std::string& text, Mesh& out, std::string& error) {
         if (!p.pos.empty()) kept.push_back(std::move(p));
     out.parts = std::move(kept);
     if (out.parts.empty()) {
-        error = "keine Flächen in der Datei";
+        error = toollang::tr("no faces in the file", "keine Flächen in der Datei");
         return false;
     }
     return true;
@@ -566,7 +567,7 @@ bool parse_obj(const std::string& text, Mesh& out, std::string& error) {
 bool load_mesh(const fs::path& file, Mesh& out, std::string& error) {
     std::ifstream f(file, std::ios::binary);
     if (!f) {
-        error = "lässt sich nicht lesen";
+        error = toollang::tr("cannot be read", "lässt sich nicht lesen");
         return false;
     }
     const std::string text{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
@@ -574,7 +575,7 @@ bool load_mesh(const fs::path& file, Mesh& out, std::string& error) {
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     if (ext == ".dae") return parse_dae(text, out, error);
     if (ext == ".obj") return parse_obj(text, out, error);
-    error = "unbekanntes Format (nur .dae und .obj)";
+    error = toollang::tr("unknown format (only .dae and .obj)", "unbekanntes Format (nur .dae und .obj)");
     return false;
 }
 

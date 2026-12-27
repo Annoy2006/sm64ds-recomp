@@ -1,4 +1,5 @@
 #include "replace.hpp"
+#include "tool_lang.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -181,7 +182,7 @@ bool build_replacement(const Bmd& target, Mesh mesh, ModelReplacement& out, std:
         }
     const auto main_it = std::max_element(lists.begin(), lists.end(), [](const ListScan& a, const ListScan& b) { return a.vertices < b.vertices; });
     if (main_it == lists.end() || main_it->vertices == 0) {
-        error = "das Originalmodell zeichnet nichts";
+        error = toollang::tr("the original model draws nothing", "das Originalmodell zeichnet nichts");
         return false;
     }
     const ListScan main = *main_it;
@@ -197,7 +198,7 @@ bool build_replacement(const Bmd& target, Mesh mesh, ModelReplacement& out, std:
 
     out.dropped_parts = drop_repeated_parts(mesh);
     if (mesh.parts.empty() || mesh.triangles() == 0) {
-        error = "das neue Modell hat keine Dreiecke";
+        error = toollang::tr("the new model has no triangles", "das neue Modell hat keine Dreiecke");
         return false;
     }
     smooth_normals(mesh);
@@ -206,7 +207,7 @@ bool build_replacement(const Bmd& target, Mesh mesh, ModelReplacement& out, std:
     const double next = std::max({nhi.x - nlo.x, nhi.y - nlo.y, nhi.z - nlo.z});
     const double oext = std::max({ohi.x - olo.x, ohi.y - olo.y, ohi.z - olo.z});
     if (next <= 0) {
-        error = "das neue Modell ist flach wie ein Punkt";
+        error = toollang::tr("the new model is as flat as a point", "das neue Modell ist flach wie ein Punkt");
         return false;
     }
     const Vec3 nc{(nlo.x + nhi.x) / 2, (nlo.y + nhi.y) / 2, (nlo.z + nhi.z) / 2}, oc{(olo.x + ohi.x) / 2, (olo.y + ohi.y) / 2, (olo.z + ohi.z) / 2};
@@ -216,7 +217,8 @@ bool build_replacement(const Bmd& target, Mesh mesh, ModelReplacement& out, std:
                                    std::fabs(oc.z) + (nhi.z - nlo.z) / 2 * s});
     if (reach > 32767) {
         s *= 32767 / reach;
-        out.notes.push_back("etwas kleiner als das Original (größer geht mit den Zahlen des DS nicht)");
+        out.notes.push_back(toollang::tr("a bit smaller than the original (larger does not fit the DS's numbers)",
+                                     "etwas kleiner als das Original (größer geht mit den Zahlen des DS nicht)"));
     }
     out.scale = s;
     const double nvol = mesh_volume(mesh);
@@ -306,7 +308,8 @@ bool build_replacement(const Bmd& target, Mesh mesh, ModelReplacement& out, std:
         ++out.hidden_lists;
     }
     if (main.list->transforms.size() > 1)
-        out.notes.push_back("das Original bewegt sich mit mehreren Knochen; das neue Modell folgt nur dem ersten");
+        out.notes.push_back(toollang::tr("the original moves with several bones; the new model follows only the first",
+                                     "das Original bewegt sich mit mehreren Knochen; das neue Modell folgt nur dem ersten"));
     return true;
 }
 
@@ -397,7 +400,9 @@ ModelPackResult build_model_packs(const fs::path& files, const fs::path& models,
         for (const RomFile& f : all)
             if (lower_text(f.path.extension().string()) == ".bmd" && lower_text(f.path.stem().string()) == name) targets.push_back(&f);
         if (targets.empty()) {
-            res.lines.push_back(label + ": kein Modell " + name + ".bmd im ROM (die Namen stehen im Export unter textures\\export\\3d)");
+            res.lines.push_back(label + toollang::tr(": no model ", ": kein Modell ") + name +
+                                toollang::tr(".bmd in the ROM (the names are in the export under textures\\export\\3d)",
+                                   ".bmd im ROM (die Namen stehen im Export unter textures\\export\\3d)"));
             ++res.failed;
             continue;
         }
@@ -406,7 +411,7 @@ ModelPackResult build_model_packs(const fs::path& files, const fs::path& models,
             Bmd bmd;
             const std::string where = shown(t->path, files);
             if (!parse_bmd(unpack_file(t->bytes(), false), bmd, error)) {
-                res.lines.push_back(label + " -> " + where + ": das Original lässt sich nicht lesen (" + error + ")");
+                res.lines.push_back(label + " -> " + where + toollang::tr(": the original cannot be read (", ": das Original lässt sich nicht lesen (") + error + ")");
                 continue;
             }
             ModelReplacement r;
@@ -414,16 +419,18 @@ ModelPackResult build_model_packs(const fs::path& files, const fs::path& models,
                 res.lines.push_back(label + " -> " + where + ": " + error);
                 continue;
             }
-            std::string line = label + " -> " + where + ": " + std::to_string(r.triangles) + " Dreiecke, Maßstab " + number(r.scale);
+            std::string line = label + " -> " + where + ": " + std::to_string(r.triangles) + toollang::tr(" triangles, scale ", " Dreiecke, Maßstab ") + number(r.scale);
             auto count = [](int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); };
-            if (r.dropped_parts) line += ", " + count(r.dropped_parts, "doppelter Teil", "doppelte Teile") + " weggelassen";
-            if (r.dark_parts) line += ", " + count(r.dark_parts, "Teil", "Teile") + " dunkel (Augen)";
-            if (r.flipped) line += ", Vorderseiten umgedreht";
+            if (r.dropped_parts) line += ", " + count(r.dropped_parts, toollang::tr("double part", "doppelter Teil"), toollang::tr("double parts", "doppelte Teile")) + toollang::tr(" left out", " weggelassen");
+            if (r.dark_parts) line += ", " + count(r.dark_parts, toollang::tr("part", "Teil"), toollang::tr("parts", "Teile")) + toollang::tr(" dark (eyes)", " dunkel (Augen)");
+            if (r.flipped) line += toollang::tr(", front faces turned round", ", Vorderseiten umgedreht");
             if (r.hidden_lists)
-                line += ", " + count(r.hidden_lists, "weiterer Teil", "weitere Teile") + " des Originals ausgeblendet";
+                line += ", " + count(r.hidden_lists, toollang::tr("further part", "weiterer Teil"), toollang::tr("further parts", "weitere Teile")) +
+                        toollang::tr(" of the original hidden", " des Originals ausgeblendet");
             res.lines.push_back(line);
             for (const std::string& n : r.notes) res.lines.push_back("    " + n);
-            if (r.triangles > 8000) res.lines.push_back("    sehr viele Dreiecke: auf schwachen Geräten kann das Spiel langsamer werden");
+            if (r.triangles > 8000) res.lines.push_back(toollang::tr("    very many triangles: on weak devices the game may get slower",
+                                                       "    sehr viele Dreiecke: auf schwachen Geräten kann das Spiel langsamer werden"));
             for (ListReplacement& l : r.lists) {
                 const bool known = std::any_of(lists.begin(), lists.end(), [&](const ListReplacement& k) { return k.id == l.id && k.size == l.size; });
                 if (!known) lists.push_back(std::move(l));
@@ -437,7 +444,7 @@ ModelPackResult build_model_packs(const fs::path& files, const fs::path& models,
         std::ofstream f(out / (name + ".smdl"), std::ios::binary);
         f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         if (!f) {
-            res.lines.push_back(label + ": konnte " + shown(out / (name + ".smdl"), models) + " nicht schreiben");
+            res.lines.push_back(label + toollang::tr(": could not write ", ": konnte ") + shown(out / (name + ".smdl"), models) + toollang::tr("", " nicht schreiben"));
             ++res.failed;
             continue;
         }
