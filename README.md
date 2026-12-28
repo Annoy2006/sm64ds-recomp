@@ -13,6 +13,9 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 > or endorsed by Nintendo. No game code or data is included; it only works with a dump of your own
 > cartridge.* Mehr unter [Rechtliches](#rechtliches).
 
+Zweig `v1`: die Linie für Veröffentlichungen (1.0, 1.1, …) mit allen Funktionen zum Spielen, im Vollbild,
+aber ohne die Werkzeuge für Texturen und eigene Modelle. Die gibt es nur auf `main`.
+
 ## Stand
 
 - **Recompiler (Phase 1):** liest ein ganzes dsd-Projekt (`config.yaml`: Hauptprogramm, ITCM, DTCM und
@@ -38,8 +41,8 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
   Spiel-Host mit Bericht. Beschrieben in [docs/RUNTIME.md](docs/RUNTIME.md).
 - **Spielbar im Fenster (SDL3):** 2D- und 3D-Grafik (Prozessor oder Grafikkarte, bis 8x Auflösung, echtes
   16:9), Ton, Tastatur, Maus und Gamepad (auch ROG Ally) mit stufenlosem Stick und Kamera am rechten Stick,
-  ein großes Bild mit kleinem Touchscreen oder einer Draufsicht, Texturen exportieren und ersetzen, eigene
-  Modelle und Figuren (mit eigenen Bildern, folgen den Knochen des Originals). Programm (Englisch/Deutsch) und Spiel (EN FR DE IT ES) starten auf Englisch und sind in F10
+  ein großes Bild mit kleinem Touchscreen oder einer Draufsicht, im Vollbild (F11 und `"fullscreen"`
+  schalten auf das Fenster). Programm (Englisch/Deutsch) und Spiel (EN FR DE IT ES) starten auf Englisch und sind in F10
   umstellbar; die Spielsprache startet das Spiel im selben Fenster neu. Pfad des ROMs und alle
   Einstellungen stehen in `config.json` neben dem Programm (Starter und Spiel lesen sie, F10 schreibt hinein).
 - **Noch offen:** siehe [docs/RUNTIME.md](docs/RUNTIME.md), Abschnitt „Noch offen“.
@@ -145,9 +148,8 @@ Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).
   keine anderen Daten von Nintendo. Das Programm arbeitet nur mit einem Dump der eigenen Kartusche. ROMs
   aus dem Internet gehören nicht dazu.
 - Alles, was das Programm aus dem ROM macht (entpackte Dateien, übersetzter Code, das gebaute Spiel,
-  exportierte Texturen und Modelle, Bildschirmfotos, Spielstände), ist urheberrechtlich geschützt und nur
-  für den eigenen Gebrauch. Es darf nicht weitergegeben oder hochgeladen werden, auch nicht in Issues oder
-  Pull Requests. Dasselbe gilt für Modelle oder Bilder aus anderen Spielen.
+  Bildschirmfotos, Spielstände), ist urheberrechtlich geschützt und nur für den eigenen Gebrauch. Es darf
+  nicht weitergegeben oder hochgeladen werden, auch nicht in Issues oder Pull Requests.
 - Kein Geld: Das Projekt ist kostenlos und nimmt keine Spenden an.
 - Der Code und die Doku dieses Repositorys stehen unter der [MIT-Lizenz](LICENSE). Fremde Teile des
   Windows-Pakets haben ihre eigenen Lizenzen (Ordner `licenses/` im Paket): SDL3 (zlib), dsd (MIT) und die

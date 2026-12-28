@@ -144,10 +144,9 @@ def main():
     config_text = (kit / "config.json").read_text()
     config = json.loads(config_text)
     want = {"rom": "", "data": "data", "arm7_bios": "", "test_run_seconds": 60, "start_game": "ask", "language": "en",
-            "game_language": "en", "fullscreen": False, "scale": 0, "volume": 100, "resolution": "auto", "renderer": "gpu",
+            "game_language": "en", "fullscreen": True, "scale": 0, "volume": 100, "resolution": "auto", "renderer": "gpu",
             "layout": "single", "aspect": "16:9", "map_size": 30, "touch_scenes": "", "pad": "ds", "analog": True,
-            "stick_run": True, "camera_invert": False, "top_view": False, "top_zoom": "middle", "top_turn": True,
-            "texture_dump": False}
+            "stick_run": True, "camera_invert": False, "top_view": False, "top_zoom": "middle", "top_turn": True}
     if "_info" not in config or {k: v for k, v in config.items() if k != "_info"} != want:
         sys.exit(f"config.json is not as it should be:\n{config_text}")
     # The package ships the same file (made by tools/package_kit.py from the same table).
@@ -167,8 +166,11 @@ def main():
               .replace('"pad": "ds"', '"pad": "xbox"').replace('"stick_run": true', '"stick_run": false')
               .replace('"analog": true', '"analog": false').replace('"language": "en"', '"language": "de"')
               .replace('"game_language": "en"', '"game_language": "fr"')
-              .replace('"test_run_seconds": 60', '"test_run_seconds": 1, "mispelt_key": 1'))
-    if edited.count("\n") < config_text.count("\n") or '"language": "de"' not in edited or '"game_language": "fr"' not in edited:
+              .replace('"test_run_seconds": 60', '"test_run_seconds": 1, "mispelt_key": 1')
+              # Without the key the game takes its default: fullscreen (version 1.x).
+              .replace('  "fullscreen": true,\n', ''))
+    if edited.count("\n") < config_text.count("\n") - 1 or '"language": "de"' not in edited or '"game_language": "fr"' not in edited \
+            or '"fullscreen"' in edited:
         sys.exit("the test could not edit config.json")
     (kit / "config.json").write_text(edited)
     print("launcher build: first run ok (built, learned the computed entry, rebuilt, ran to the time limit)")
@@ -184,6 +186,7 @@ def main():
                 or f"settings: {kit / 'config.json'}" not in log or 'unknown key "mispelt_key"' not in log \
                 or "sound: 32728 Hz stereo to the default device, volume 70%" not in log \
                 or "window: 3D resolution 3x (768x576)" not in log or "3D high resolution: 3x, 1 frames drawn" not in log \
+                or "window: fullscreen on" not in log \
                 or "layout single 4:3, small picture 40% of the height, gamepad xbox, stick 8 directions, 3D by the " not in log \
                 or "SM64DS-Recomp läuft" not in p.stdout:
             print(p.stdout, p.stderr, log)

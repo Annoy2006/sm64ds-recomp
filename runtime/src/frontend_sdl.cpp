@@ -29,7 +29,6 @@
 #include "render3d_gl.hpp"
 #include "scene.hpp"
 #include "spu.hpp"
-#include "texture_pack.hpp"
 #include "top_view.hpp"
 #include "workers.hpp"
 
@@ -153,7 +152,7 @@ struct Window {
     Rect rows[kRows];
     Rect choices[kRows][kMaxChoices];
     Clock::time_point hint_until{};
-    std::string notice;  // shown instead of the hint while it lasts (F5's answer); empty: the hint
+    std::string notice;  // shown instead of the hint while it lasts; empty: the hint
     // The drawing time of the large 3D frames over the last second, for the panel.
     HiresStats last_stats;
     double draw_ms = 0, wait_ms = 0;
@@ -1067,12 +1066,6 @@ void handle(SDL_Event& e) {
                 set_fullscreen(!win->fullscreen, false);
             } else if (down && k == SDL_SCANCODE_F12 && !e.key.repeat) {
                 win->snapshot = true;
-            } else if (down && k == SDL_SCANCODE_F5 && !e.key.repeat) {  // edited replacement textures: look again
-                const int n = tex3d::texture_pack_reload();
-                win->notice = tr("Textures loaded again: ", "Texturen neu geladen: ") + std::to_string(n) +
-                              (n == 1 ? tr(" picture", " Bild") : tr(" pictures", " Bilder"));
-                win->hint_until = Clock::now() + std::chrono::seconds(3);
-                win->redraw = true;
             } else if (down && k == SDL_SCANCODE_V && !e.key.repeat) {
                 set_top_view(!win->top_view, true);
             } else if (down && k == SDL_SCANCODE_M && !e.key.repeat) {
@@ -1422,7 +1415,10 @@ bool frontend_open(const FrontendOptions& options) {
     SDL_SetTextureScaleMode(win->texture, SDL_SCALEMODE_NEAREST);
 #endif
     win->fullscreen = options.fullscreen;
-    if (options.fullscreen) SDL_SetWindowFullscreen(win->window, true);
+    if (options.fullscreen) {
+        SDL_SetWindowFullscreen(win->window, true);
+        log("window: fullscreen on");
+    }
     win->pad_layout = options.pad;
     win->analog = options.analog;
     set_analog_enabled(options.analog);

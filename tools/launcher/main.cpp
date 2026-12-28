@@ -24,8 +24,6 @@
 #include "build_game.hpp"
 #include "config.hpp"
 #include "config_json.hpp"
-#include "export.hpp"
-#include "replace.hpp"
 #include "platform.hpp"
 #include "program.hpp"
 #include "rom_info.hpp"
@@ -38,7 +36,7 @@ using toollang::tr;
 
 namespace {
 
-constexpr const char* kVersion = "0.26";
+constexpr const char* kVersion = "1.1";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -49,8 +47,6 @@ struct Options {
     bool game_seconds_given = false;  // --game-seconds; otherwise test_run_seconds in config.json
     bool no_build = false;  // stop after the recompilation
     bool choose_rom = false;
-    bool export_textures = false;  // only export the pictures (data/textures/export), then stop
-    bool convert_models = false;   // only turn the user's models (data/modelle) into replacements, then stop
     bool yes = false;  // no questions, no pause: for tests and scripts
     std::optional<toollang::Lang> language;  // --language; otherwise "language" in config.json, else English
 };
@@ -551,7 +547,7 @@ GameRun start_game(const Options& opt, const fs::path& exe, const fs::path& rom,
                                  "--seconds", std::to_string(seconds), "--status", "2",
                                  "--screenshots", shots, "--shot-every", "300", "--shot-pairs", "--input", kTestInput,
                                  "--wav", logs / "testlauf.wav", "--resolution", std::to_string(kHiresScale),
-                                 "--resolution-at", std::to_string(hires_at), "--wide", "--models", data / "modelle" / "gebaut"},
+                                 "--resolution-at", std::to_string(hires_at), "--wide"},
                            log);
     if (fs::is_directory(shots, ec))
         for (const auto& f : fs::directory_iterator(shots, ec))
@@ -788,8 +784,6 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
       << "save=" << utf8_of(data / "saves" / (game_code + ".sav")) << "\n"
       << "log=" << utf8_of(data / "logs" / "game-window.log") << "\n"
       << "screenshots=" << utf8_of(data / "screens" / "fenster") << "\n"
-      << "textures=" << utf8_of(data / "textures") << "\n"
-      << "models=" << utf8_of(data / "modelle" / "gebaut") << "\n"
       << "config=" << utf8_of(config) << "\n";
     if (!f) throw Failure(tr("Could not write ", "Konnte ") + rc::path_text(file) + tr(".", " nicht schreiben."));
 #ifdef _WIN32
@@ -805,96 +799,6 @@ void write_game_settings(const fs::path& game_exe, const fs::path& rom, const fs
     (void)base;
     (void)write_bat;
 #endif
-}
-
-// The folder of the ROM's files in dsd's extraction (files_dir in its config.yaml; "files" if it has none).
-fs::path rom_files_dir(const fs::path& extract) {
-    std::istringstream in(read_text(extract / "config.yaml"));
-    for (std::string l; std::getline(in, l);) {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
-        const size_t at = l.find("files_dir:");
-        if (at == std::string::npos || l.find_first_not_of(' ') != at) continue;
-        std::string v = l.substr(at + 10);
-        v.erase(0, v.find_first_not_of(" \t"));
-        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
-        if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) v = v.substr(1, v.size() - 2);
-        if (!v.empty()) return extract / path_from_utf8(v);
-    }
-    return extract / "files";
-}
-
-// The pictures of the user's own ROM: every model's textures with the model as OBJ, the 2D graphics.
-void export_textures(Report& report, const fs::path& extract, const fs::path& data) {
-    report.title(tr("Exporting textures", "Texturen exportieren"));
-    const fs::path files = rom_files_dir(extract), out = data / "textures" / "export";
-    if (!fs::is_directory(files))
-        throw Failure(tr("The extracted ROM's files were not found: ", "Dateien des entpackten ROMs nicht gefunden: ") + rc::path_text(files));
-    fs::create_directories(data / "textures" / "ersetzen");
-    report.line(tr("Reading the models and 2D graphics from ", "Lese die Modelle und 2D-Grafiken aus ") + rc::path_text(files) + " ...");
-    const auto started = std::chrono::steady_clock::now();
-    const assets::ExportResult r = assets::export_all(files, out, [](const std::string& l) { std::cout << l << "\n" << std::flush; });
-    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
-    report.line(tr("Done after ", "Fertig nach ") + std::to_string(seconds) + " s: " + std::to_string(r.models) + tr(" models with ", " Modelle mit ") +
-                std::to_string(r.textures) + tr(" textures, ", " Texturen, ") + std::to_string(r.objs) +
-                tr(" of them as OBJ for Blender;", " davon als OBJ für Blender;"));
-    report.line(std::to_string(r.screens) + tr(" 2D pictures, ", " 2D-Bilder, ") + std::to_string(r.sheets) + tr(" tile sheets, ", " Kachelblätter, ") +
-                std::to_string(r.palettes) + tr(" palettes. Not exported: ", " Paletten. Nicht exportiert: ") + std::to_string(r.failed) +
-                tr(" (reasons in the overview).", " (Gründe in der Übersicht)."));
-    for (size_t i = 0; i < r.problems.size() && i < 10; ++i) report.line("  " + r.problems[i]);
-    report.line(tr("Folder:    ", "Ordner:    ") + rc::path_text(out) +
-                tr(" (3d: a folder per model, 2d: by the game's folders)", " (3d: je Modell ein Ordner, 2d: nach Ordnern des Spiels)"));
-    report.line(tr("Overview:  ", "Übersicht: ") + rc::path_text(out / "uebersicht.txt"));
-    report.line("");
-    report.line(tr("Replacing in the game: edit a texture (larger is fine, 2, 4, 8 or 16 times, at most 1024 x 1024),",
-                   "Ersetzen im Spiel: eine Textur bearbeiten (gern größer, 2-, 4-, 8- oder 16-mal, höchstens 1024 x 1024),"));
-    report.line(tr("keep the part \"__\" and the 16 characters after it in the name and put the picture into",
-                   "den Teil \"__\" und die 16 Zeichen danach im Namen lassen und das Bild nach"));
-    report.line(rc::path_text(data / "textures" / "ersetzen") + tr(" (subfolders are allowed). The game takes",
-                                                                   " legen (Unterordner sind erlaubt). Das Spiel nimmt"));
-    report.line(tr("it at the next start; in the window F5 loads the pictures again at once. 2D graphics cannot be replaced yet.",
-                   "es beim nächsten Start; im Fenster lädt F5 die Bilder sofort neu. Für 2D-Grafik geht das Ersetzen noch nicht."));
-    report.line(tr("A texture missing in the export (e.g. from an animation): texture_dump=1 in game_settings.txt writes",
-                   "Fehlt eine Textur im Export (z. B. aus einer Animation): texture_dump=1 in game_settings.txt schreibt"));
-    report.line(tr("every texture the game draws to data\\textures\\gesehen, named to fit already.",
-                   "jede Textur, die das Spiel zeichnet, nach data\\textures\\gesehen, schon passend benannt."));
-    report.line(tr("The pictures come from your ROM: for you only, do not pass them on or upload them.",
-                   "Die Bilder stammen aus deinem ROM: nur für dich, nicht weitergeben oder hochladen."));
-}
-
-// The user's own models (data/modelle): each in place of the game's model of the same name.
-// Alone (Modelle-einbauen.bat) a missing ROM folder is an error; on the way to building the game, a note.
-void convert_models(Report& report, const fs::path& extract, const fs::path& data, bool alone) {
-    report.title(tr("Own models", "Eigene Modelle"));
-    const fs::path files = rom_files_dir(extract), models = data / "modelle", out = models / "gebaut";
-    const std::string missing = tr("The extracted ROM's files were not found: ", "Dateien des entpackten ROMs nicht gefunden: ") + rc::path_text(files);
-    if (!fs::is_directory(files)) {
-        if (alone) throw Failure(missing);
-        report.line(missing + tr("; skipped.", "; übersprungen."));
-        return;
-    }
-    fs::create_directories(models);
-    const assets::ModelPackResult r = assets::build_model_packs(files, models, out);
-    if (r.sources == 0) {
-        report.line(tr("No own models in ", "Keine eigenen Modelle in ") + rc::path_text(models) + ".");
-        report.line(tr("A model (.dae or .obj, e.g. from Blender) replaces the game's model of the same name:",
-                       "Ein Modell (.dae oder .obj, z. B. aus Blender) ersetzt das Modell des Spiels mit demselben Namen:"));
-        report.line(tr("obj_star.dae replaces the star (obj_star.bmd), obj_star_kara.dae the one collected already. Or a",
-                       "obj_star.dae ersetzt den Stern (obj_star.bmd), obj_star_kara.dae den schon gesammelten. Oder ein"));
-        report.line(tr("folder with the name (modelle\\obj_star\\) with the file in it. The names are in the texture export",
-                       "Ordner mit dem Namen (modelle\\obj_star\\) mit der Datei darin. Die Namen stehen im Texturen-Export"));
-        report.line(tr("under data\\textures\\export\\3d. Then start Modelle-einbauen.bat, then the game.",
-                       "unter data\\textures\\export\\3d. Danach Modelle-einbauen.bat starten, dann das Spiel."));
-        return;
-    }
-    for (const std::string& l : r.lines) report.line("  " + l);
-    report.line(std::to_string(r.built) + tr(" of ", " von ") + std::to_string(r.sources) + tr(" models converted to ", " Modellen umgerechnet nach ") +
-                rc::path_text(out) + tr("; the game takes them at the next start.", "; das Spiel nimmt sie beim nächsten Start."));
-    report.line(tr("The new model gets the original's size and place, its material (texture, shine) and its",
-                   "Das neue Modell bekommt Größe und Platz des Originals, dessen Material (Textur, Glanz) und dessen"));
-    report.line(tr("movement. If it stands turned in the game, turn it in Blender and convert it again.",
-                   "Bewegung. Steht es im Spiel verdreht, drehe es in Blender und rechne es neu um."));
-    report.line(tr("The converted models stay with you: do not pass them on or upload them.",
-                   "Die umgerechneten Modelle bleiben bei dir: nicht weitergeben oder hochladen."));
 }
 
 Options parse(const std::vector<std::string>& args) {
@@ -921,8 +825,6 @@ Options parse(const std::vector<std::string>& args) {
         else if (a == "--no-build") o.no_build = true;
         else if (a == "--fetch-toolchain") o.fetch_toolchain = rc::path_text(value());
         else if (a == "--yes") o.yes = true;
-        else if (a == "--export-textures") o.export_textures = true;
-        else if (a == "--models") o.convert_models = true;
         else if (a == "--language") {
             const std::string l = rc::path_text(value());
             if (l == "en") o.language = toollang::Lang::En;
@@ -933,24 +835,20 @@ Options parse(const std::vector<std::string>& args) {
             std::cout << tr("SM64DS-Recomp [--rom FILE] [--choose-rom] [--data FOLDER] [--dsd FILE]\n"
                             "              [--decomp-config FILE] [--extracted FOLDER] [--cxx FILE]\n"
                             "              [--runtime FOLDER] [--sdl3 FOLDER] [--game-seconds N] [--no-build] [--yes]\n"
-                            "              [--export-textures] [--models] [--language en|de] [--config FILE]\n"
+                            "              [--language en|de] [--config FILE]\n"
                             "  Without options it takes the ROM and all settings from config.json next to it (made at\n"
                             "  the first start; see README.txt). Options given here count for this start only.\n"
                             "  --choose-rom: choose the ROM again (its path then goes into config.json)\n"
-                            "  --export-textures: only the textures, models and 2D graphics to data\\textures\\export\n"
-                            "  --models: only convert the own models from data\\modelle for the game\n"
                             "  --language: the program's language (otherwise \"language\" in config.json, also set with\n"
                             "              F10 in the game; English if there is none)\n"
                             "  --config: another config.json (with --data: the default is config.json in that folder)\n",
                             "SM64DS-Recomp [--rom DATEI] [--choose-rom] [--data ORDNER] [--dsd DATEI]\n"
                             "              [--decomp-config DATEI] [--extracted ORDNER] [--cxx DATEI]\n"
                             "              [--runtime ORDNER] [--sdl3 ORDNER] [--game-seconds N] [--no-build] [--yes]\n"
-                            "              [--export-textures] [--models] [--language en|de] [--config DATEI]\n"
+                            "              [--language en|de] [--config DATEI]\n"
                             "  Ohne Optionen nimmt es das ROM und alle Einstellungen aus config.json daneben (beim ersten\n"
                             "  Start angelegt; siehe LIESMICH.txt). Hier angegebene Optionen gelten nur für diesen Start.\n"
                             "  --choose-rom: das ROM neu wählen (sein Pfad kommt dann in config.json)\n"
-                            "  --export-textures: nur die Texturen, Modelle und 2D-Grafik nach data\\textures\\export\n"
-                            "  --models: nur die eigenen Modelle aus data\\modelle für das Spiel umrechnen\n"
                             "  --language: Sprache des Programms (sonst \"language\" in config.json, auch im Spiel mit\n"
                             "              F10 eingestellt; ohne die Englisch)\n"
                             "  --config: eine andere config.json (mit --data: sonst config.json in diesem Ordner)\n");
@@ -1052,15 +950,10 @@ int main(int argc, char** argv) {
         const fs::path rom_config = extract / "config.yaml";
         if (!fs::exists(rom_config)) throw Failure(tr("The extracted ROM was not found: ", "Entpacktes ROM nicht gefunden: ") + rc::path_text(rom_config));
 
-        if (opt.export_textures) {
-            export_textures(report, extract, data);
-        } else if (opt.convert_models) {
-            convert_models(report, extract, data, true);
-        } else {
+        {  // translate, build, test run, start
             const fs::path config = choose_config(report, opt, base, dsd, rom_config, data, logs);
             const fs::path learned = data / "learned_entries.txt";
             recompile(report, config, rom_config, data / "gen", base / "overrides.txt", learned);
-            convert_models(report, extract, data, false);
             if (!opt.no_build) {
                 const Say say = [&](const std::string& s) { report.line(s); };
                 const Say console = [](const std::string& s) { std::cout << s << "\n"; };
@@ -1166,8 +1059,8 @@ int main(int argc, char** argv) {
                          "        Gespeichertes ist weg). Pfeile hoch/runter wählen die Zeile, links/rechts ändern; bleibt gespeichert."},
                         {"        F12 = the game's state into the log (with a screenshot in data\\screens\\fenster), to find",
                          "        F12 = Zustand des Spiels ins Protokoll (mit Bildschirmfoto in data\\screens\\fenster), zur"},
-                        {"        faults when the game hangs. F5 = load own textures again (see below).",
-                         "        Fehlersuche, wenn das Spiel hängt. F5 = eigene Texturen neu laden (siehe unten)."},
+                        {"        faults when the game hangs.",
+                         "        Fehlersuche, wenn das Spiel hängt."},
                         {"Gamepad: buttons by their place as on the DS (right A, bottom B, top X, left Y) or, switched in F10",
                          "Gamepad: Tasten nach Lage wie beim DS (rechts A, unten B, oben X, links Y) oder, in F10 unter"},
                         {"        under \"Gamepad\", by their letters as on Xbox pads and the ROG Ally (A = A, B = B,",
@@ -1192,20 +1085,10 @@ int main(int argc, char** argv) {
                     report.line(tr("Settings: ", "Einstellungen: ") + rc::path_text(cfg.file) +
                                 tr(" (rom, data, volume in percent, language, game_language,", " (rom, data, volume = Lautstärke in Prozent, language, game_language,"));
                     report.line("        resolution, renderer, layout, aspect, map_size, touch_scenes, fullscreen, pad, analog, stick_run,");
-                    report.line(tr("        camera_invert, top_view, top_zoom, top_turn, texture_dump, start_game; see README.txt). The game",
-                                   "        camera_invert, top_view, top_zoom, top_turn, texture_dump, start_game; siehe LIESMICH.txt). Das Spiel"));
+                    report.line(tr("        camera_invert, top_view, top_zoom, top_turn, start_game; see README.txt). The game",
+                                   "        camera_invert, top_view, top_zoom, top_turn, start_game; siehe LIESMICH.txt). Das Spiel"));
                     report.line(tr("        reads it at its start; F10 in the game writes its changes into it.",
                                    "        liest sie beim Start; F10 im Spiel schreibt seine Änderungen hinein."));
-                    report.line(tr("Textures: Texturen-exportieren.bat (or SM64DS-Recomp.exe --export-textures) puts all textures,",
-                                   "Texturen: Texturen-exportieren.bat (oder SM64DS-Recomp.exe --export-textures) legt alle Texturen,"));
-                    report.line(tr("        the models as OBJ for Blender and the 2D graphics into data\\textures\\export. Edited",
-                                   "        die Modelle als OBJ für Blender und die 2D-Grafik nach data\\textures\\export. Bearbeitete"));
-                    report.line(tr("        textures (larger too) in data\\textures\\ersetzen replace the original ones in the game.",
-                                   "        Texturen (auch größer) in data\\textures\\ersetzen ersetzen die originalen im Spiel."));
-                    report.line(tr("Models: own models (.dae, .obj) in data\\modelle replace the game's ones of the same",
-                                   "Modelle: eigene Modelle (.dae, .obj) in data\\modelle ersetzen die des Spiels mit demselben"));
-                    report.line(tr("        name (obj_star.dae the star); Modelle-einbauen.bat converts them (see above).",
-                                   "        Namen (obj_star.dae den Stern); Modelle-einbauen.bat rechnet sie um (siehe oben)."));
                 } else {
                     report.line(tr("(Built without SDL3: no window. The folder sdl3 next to the program is missing.)",
                                    "(Ohne SDL3 gebaut: kein Fenster. Der Ordner sdl3 neben dem Programm fehlt.)"));

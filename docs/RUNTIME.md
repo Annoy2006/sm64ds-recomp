@@ -548,7 +548,7 @@ Seit 0.24 starten Programm und Spiel auf Englisch; beides ist umstellbar.
   alle Texte des Fensters (F10, Hinweise, Titel) und die Meldungen von `game_main.cpp` gehen dadurch. Die Schrift des Fensters (SDLs
   Debug-Schrift) kennt nur ASCII, darum stehen dort keine Umlaute. F10 „Language“/„Sprache“ wirkt sofort
   und speichert `language=en|de`; ohne Fenster `--ui-language`. Das Starterprogramm hat dasselbe für sich
-  (`tools/common/tool_lang.hpp`, auch für Export und Modelle) und liest `"language"` aus `config.json`,
+  (`tools/common/tool_lang.hpp`) und liest `"language"` aus `config.json`,
   oder `--language en|de`. Protokolle bleiben Englisch.
 - **Spiel** (EN FR DE IT ES): Das Spiel liest die Sprache aus den Benutzereinstellungen der Firmware
   (+0x64: `Sprache | 3 << 4`, Firmware-Nummern 1 Englisch, 2 Französisch, 3 Deutsch, 4 Italienisch,
@@ -593,126 +593,11 @@ das Spiel ihn liest), den Leser und den Schreiber; Starter und Spiel nutzen dies
   des Spiels wird zur Option wie auf der Kommandozeile. `rom` aus `config.json` nimmt es nur, wenn das ROM
   aus `game_settings.txt` nicht mehr da ist. Lässt sich die Datei nicht lesen, startet es mit den
   Voreinstellungen und zeigt das im Fenster („config.json: error in line N“); F10 schreibt dann nicht.
+  Auf `v1` (1.x) ist `fullscreen` voreingestellt an: Fehlt der Schlüssel in der gelesenen Datei, gilt die
+  Voreinstellung aus der Tabelle (ohne `config.json` bleibt es beim Fenster wie auf der Kommandozeile).
 - Tests: `config_json_*` (Leser, Fehler, Schreiber, neue Datei), `window_saves_into_config_json`,
   `launcher_test.py` (Sprache, alte Einstellungen), `launcher_build_test.py` (Datei des Starters gleich der
   des Pakets, von Hand geändert, vom Spiel gelesen, ROM aus der Datei, kaputte Datei).
-
-## Texturen: Export und Ersetzen
-
-**Export** (`tools/assets/`, im Starter als `--export-textures`, im Paket `Texturen-exportieren.bat`):
-liest die Dateien des entpackten ROMs (dsd, `files_dir` aus dessen `config.yaml`) auf dem Rechner des
-Nutzers und schreibt nach `data/textures/export`; nichts davon gehört ins Repository.
-- Archive (`*.narc`, `narc.cpp`, nach GBATEK "NitroARC"): BTAF (Anfang und Ende je Datei), BTNF (Ordner-
-  und Namenstabellen wie im ROM), GMIF (die Bytes). Ihre Dateien zählen wie Dateien in einem Ordner, der
-  wie das Archiv heißt; ohne Namen heißen sie `0000.bin` usw. und werden als Modell versucht (nur mit
-  Knochen und Display-Listen gezählt).
-- Modelle (`*.bmd`, mit "LZ77"-Kennung gepackt oder nicht; `bmd.cpp`): Aufbau nach dem Decomp
-  (`include/BMD_File.h`, `ModelComponents.cpp`, `Model4.cpp`): Knochen, Display-Listen je Material,
-  Texturen, Paletten, Materialien, alle Verweise relativ zum Dateianfang und gegen die Dateigröße geprüft.
-- Texturen: jede Kombination aus Textur, Palette und Farbe-0-Einstellung, die ein Material nennt, über
-  `tex3d::Texture` dekodiert, also genau wie der Renderer. Texturen ohne Material bekommen die Palette
-  gleichen Namens (oder `_pl`), sonst die erste (in der Übersicht als geraten markiert). Bei 4x4-Blöcken
-  liegen die Blockindizes direkt hinter den Texeln (`LoadCompressedTextureToVram(data, size, data + size)`).
-- OBJ: die Ruhepose wie `ModelComponents` (Knochenmatrix aus Skalierung, Drehung in 1/4096 Umdrehungen und
-  Verschiebung, mal der des Elternknochens; gewichtete Matrizen in der Ruhepose Einheitsmatrizen), die
-  Matrix-Slots der Display-Listen über die Transform-Tabelle, Vertices mal 2^scaleShift, Texturkoordinaten
-  durch die Texturmatrix des Materials (Modus 1 wie `func_02044b30`), Dreiecke, Vierecke und Streifen. Alle
-  Knochen mit Materialien, je Knochen ein Objekt: `ModelComponents::Render` zeichnet jeden; Bit 0 der
-  Flags schickt ihn nur über `func_02044534` (Billboard: Ort des Knochens, Drehung nur in der Bildebene,
-  ohne Skalierung; im OBJ zur z-Achse gewandt). Materialien mit Bit 31 an 0x24 zeichnet das Spiel nicht,
-  der Export auch nicht.
-- 2D: Kacheln (`_ncg`/`_icg`), Palette (`_ncl`/`_icl`) und Bildschirm (`_nsc`/`_isc`) desselben Ordners
-  nach dem längsten gemeinsamen Namensanfang gepaart, oft ohne Kennung mit LZ77 gepackt (nur entpackt, wenn
-  der Strom genau die Datei füllt). 4 oder 8 Bit nach dem Namen, sonst nach den Paletten-Nummern im
-  Bildschirm. Kacheln ohne Bildschirm als Blatt mit 16 Kacheln je Zeile.
-
-**Kennung** (`tex3d::identity`, `render3d_tex.hpp`): FNV-1a über Format, Größe, Farbe-0-Bit, die Bytes der
-Texel (bei 4x4-Blöcken mit ihren Indizes) und die Paletteneinträge vom Anfang bis zum letzten benutzten,
-unabhängig davon, wo die Textur im VRAM liegt. Export und Spiel rechnen sie mit derselben Funktion. Die
-Dateinamen enden auf `__<16 Hex-Ziffern>.png`.
-
-**Ersetzen** (`texture_pack.cpp`): `textures=` in `game_settings.txt` nennt den Ordner; Bilder in
-`ersetzen/` (mit Unterordnern) werden beim Start gefunden und beim ersten Gebrauch dekodiert (eigener
-PNG-Leser `png_codec.cpp`: alle Farbtypen, 1 bis 16 Bit, tRNS, Adam7). Der Textur-Cache fragt beim
-Dekodieren jeder Textur nach einem Ersatz. Größere Bilder werden auf das 2-, 4-, 8- oder 16-fache der
-Textur gebracht (höchstens 1024 je Seite, sonst mit Vormultiplikation des Alphas umgerechnet). Beide
-Renderer lesen sie mit der feineren Auflösung: `Texture::shift`, auf der Grafikkarte in den unteren drei
-Bits der Texturangabe am Vertex. Alpha bleibt wie das Format der Textur: Stufen bei A3I5/A5I3, sonst an
-oder aus (damit undurchsichtige Polygone im selben Durchgang bleiben). Farben, die eine 5-Bit-Farbe ergibt,
-werden wie vom DS auf 6 Bit erweitert, darum ändert ein unverändert zurückgelegtes Bild nichts. F5 im
-Fenster sucht den Ordner neu (eine Generationsnummer lässt den Cache neu dekodieren). Mit
-`texture_dump=1` schreibt das Spiel jede gezeichnete Textur einmal nach `gesehen/`, schon passend benannt.
-Noch nicht: 2D-Grafik ersetzen.
-
-## Eigene Modelle
-
-**Umrechnen** (`tools/assets/mesh.cpp`, `replace.cpp`; im Starter als `--models`, im Paket
-`Modelle-einbauen.bat`, auch bei jedem normalen Lauf): `data/modelle/<name>.dae|.obj` (oder ein Ordner
-`<name>/` mit einer solchen Datei) ersetzt das Modell `<name>.bmd`, wo es unter den Dateien des ROMs liegt
-(auch in Archiven). Ergebnis: `data/modelle/gebaut/<name>.smdl`, vorher Gebautes dort wird gelöscht.
-- Lesen: COLLADA mit eigenem kleinem XML-Leser (`triangles`, `polylist`, `polygons` als Fächer; die
-  Transformationen der Knoten: `matrix`, `translate`, `rotate`, `scale`; `instance_material` für die
-  Materialnamen; Z_UP und X_UP auf Y nach oben). Geskinnte Modelle (`instance_controller`, `skin` mit
-  `bind_shape_matrix`, Gelenken und Gewichten): die Ruhepose aus Gelenken und Gewichten, je Ecke das
-  Gelenk mit dem größten Gewicht. Bilder aus `library_images`/`effect` (`diffuse` mit `texture` über
-  `sampler2D`/`surface` oder direkt), sonst die Farbe von `diffuse`. OBJ: `v`, `vt`, `vn`, `f` mit
-  negativen Indizes, `o`/`g`, `usemtl`, `mtllib` mit `newmtl`, `Kd`, `map_Kd`; ein Teil je Objekt und
-  Material. Ein Bild wird neben der Modelldatei gesucht (relativer Pfad, sonst nur der Dateiname;
-  `file://`, `%XX`, `\`).
-- Teile, die einen früheren genau wiederholen (gleiche Dreiecke an gleicher Stelle), fallen weg. Danach die
-  Varianten (`drop_variant_parts`): Objekte, deren Namen sich nur in Ziffern oder einem `.NNN`-Anhang
-  unterscheiden (HandR01 … HandR06) und deren Kästen sich zu mindestens 60 % decken, sind Posen desselben
-  Teils (in Modellen anderer Spiele für Hände oder Münder); nur das erste nach Nummer bleibt. Flache
-  Kästen werden dafür um ein Millionstel ihrer größten Seite verdickt. Fehlende Normalen: je Ecke aus den
-  Dreiecken darum, nach Fläche gewichtet, nach außen (nach dem Vorzeichen des Volumens).
-- Original: Die Display-Listen des Modells (alle Knochen, Materialien ohne Bit 31) werden mit ihren Matrizen
-  gelesen, wie `ModelComponents` sie zeichnet: Slot j einer Liste bekommt `transforms[transformBoneMap[id]]`
-  der Ruhepose (`rest_pose`, bei gewichteten Matrizen die Einheitsmatrix) mal 2^scaleShift; jede Ecke liegt
-  dann an `(roh/4096) · M(slot)`. Billboards zählen nicht mit.
-- Platz: Steht das Original eher (Höhe · 3 ≥ längste Seite), wird das neue Modell so hoch wie es, mit
-  denselben Füßen und derselben Mitte quer; sonst seine längste Seite wie die des Originals, Mitte auf
-  Mitte. Entgegengesetzter Umlaufsinn (Vorzeichen des Volumens): die Ecken jedes Dreiecks umgedreht.
-- Knochen: Jede Ecke des neuen Modells folgt dem Knochen der nächsten Ecke des Originals. Bei einem
-  geskinnten Modell stimmen die Ecken eines Gelenks ab (Mehrheit). Heißt ein Gelenk wie ein Knochen des
-  Originals, der gezeichnet wird, oder wie das Ende genau eines solchen Namens (nur Buchstaben und Ziffern,
-  ohne Groß/Klein: `head` → `kinopio_head`, `FootR` → `kino_foot_r`), folgt es diesem, egal wo es liegt.
-  Der Bericht zeigt `Gelenk -> Knochen` (`(nach Name)`), ohne Skin `n Ecken -> Knochen`.
-- Listen: Gezeichnet wird in Listen des Originals, die einen Slot für den Knochen haben (Rangfolge: eigene
-  Kennung vor geteilter, undurchsichtig, beleuchtet, Texturmodus 0/1, dann die meisten Ecken). Jedes Dreieck
-  geht in die erste Liste, die alle seine Knochen hat, sonst in die mit den meisten; fehlende Ecken nehmen
-  den Knochen einer anderen. Vor der ersten Ecke und bei jedem Wechsel des Knochens `MTX_RESTORE` mit dem
-  Slot. Ecke: `(P − T) · R⁻¹ / Einheit` (über 16 Bit abgeschnitten, mit Hinweis), Normale mit dem
-  zeilennormierten `R⁻¹`. Alle anderen Listen werden leer.
-- Arten der Teile, in dieser Reihenfolge: ohne eigenes Bild mit der Textur des Originals (Texturkoordinaten
-  durch die Umkehrung der Texturmatrix in Modus 1); "eye"/"auge" im Material dunkel (`DIF_AMB`, `SPE_EMI`,
-  `COLOR`); in der Farbe des Materials (`TEXIMAGE_PARAM` 0, Farbe in `DIF_AMB` bzw. `COLOR`); mit eigenem
-  Bild (`TEXIMAGE_PARAM` direkte Farben, Wiederholen, Größe; `PLTT_BASE` mit der Marke `0xC5000000` und der
-  Nummer des Bildes ab Bit 13; weißes Licht, die Umgebungsfarbe des Materials bleibt). Die Koordinaten
-  eines Dreiecks werden um ganze Wiederholungen verschoben, damit sie klein bleiben. Ändert eine Liste das
-  Material, hat sie das Merkmal "Material"; das Spiel stellt es danach wieder her.
-- Bilder: PNG, als Größe die nächste Zweierpotenz zur Seite (8 bis 1024; 482 → 512). Mehr als
-  `kManyTriangles` (6000) Dreiecke geben einen Hinweis im Bericht.
-- Datei (`encode_model_pack`): "SMDL", Version 2, Anzahl Bilder, Anzahl Listen. Je Bild Breite, Höhe,
-  Größe des PNG und das PNG (auf 4 Byte aufgefüllt). Je Liste Kennung (FNV-1a über ihre Bytes, 8 Byte),
-  Größe in Bytes, Merkmale (Bit 0: Material), Anzahl Wörter, die Wörter, Anzahl und Stellen der Wörter mit
-  einer Bildnummer. Alles Little Endian, 32 Bit. Version 1 (ohne Bilder und Merkmale) wird weiter gelesen.
-
-**Im Spiel** (`model_pack.cpp`): `models=` in `game_settings.txt` nennt den Ordner. Hooks am Anfang von
-`MI_SendGXCommand` (ITCM, 0x01ffde98) und `MI_SendGXCommandAsync` (0x0205a358) in `config/overrides.txt`,
-nach Adresse, weil die Namen im Decomp noch `func_...` sind. Mit diesen beiden schickt `ModelComponents` jede
-Display-Liste (`func_0204488c`, `func_02044534` für Billboards). Ist die Größe (r2) eine, für die es einen
-Ersatz gibt, wird die Kennung der Bytes ab r1 berechnet. Passt sie, gehen die Wörter des Ersatzes an den
-GXFIFO, und r2 wird 0, womit beide Funktionen sofort zurückkehren (die asynchrone ruft vorher ihren
-Rückruf, wie bei jeder leeren Liste). Material, Matrizen und Animation hat das Spiel vorher gesetzt. Hat die
-Liste das Merkmal "Material", stehen vor und nach ihren Wörtern interne Befehle (0xFF mit zwei Kennwörtern,
-`gpu3d_push_material`): die Geometrie merkt sich Textur, Palette, Farbe, Licht- und Glanzwerte und setzt sie
-danach zurück, in der Reihenfolge des FIFO. Die Bilder einer Datei werden beim Laden (`model_pack_open`) als
-direkte Farben umgerechnet (`texture_pack_convert`) und bei `texture_pack` als Bilder des Hosts eingetragen;
-die Bildnummern in den Wörtern bekommen dabei einen Versatz je Datei. Ein `PLTT_BASE` mit der Marke lässt
-die Marke stehen; der Textur-Cache nimmt dann das Bild des Hosts statt des VRAMs (fehlt es oder passt die
-Größe nicht: grau). Solange
-Ersatzmodelle geladen sind, nimmt die Geometrie 16-mal so viele Polygone und Ecken je Bild wie der DS
-(`gpu3d_set_raised_limits`); `RAM_COUNT` zählt wie der DS höchstens bis zu dessen Grenzen.
 
 ## Spiel-Host
 
@@ -780,24 +665,7 @@ neben das Spiel kopiert.
   Capture), die Tabellen des Treibers, Sequenzen mit Noten, Variablen, Schleifen und Aufrufen, Parameter
   über den FIFO in der Nummerierung von 2004, direkte Kanäle mit Timer und die Hüllkurve; eingebaute Fehler
   (vertauschte Befehlsnummern, falsche Hüllkurve) finden sie.
-  Ersatztexturen: Umrechnen der Größen und des Alphas, Cache mit Ersatz, F5 (Bild weg: wieder das
-  Original), ein Bild aus `gesehen/` unverändert zurückgelegt ergibt dieselben Texel, der Prozessor-
-  Renderer zeichnet ein 4-mal so großes Bild mit der Kante an der richtigen Stelle (1x und 2x).
   Mit SDL3 bauen: `cmake -B build -DSDL3_DIR=.../lib/cmake/SDL3`.
-- `build/assets_test`: der Export mit selbst gebauten Dateien: PNG-Dateien, die Pythons zlib erzeugt hat
-  (`tests/assets/make_png_vectors.py`: alle Filter, Paletten mit tRNS, 1 und 16 Bit, Adam7), PNG und
-  Deflate hin und zurück, LZ77 mit und ohne Kennung, ein Modell mit zwei Knochen (Texturen, Kennung gleich
-  an anderer VRAM-Stelle, 4x4-Blöcke in allen Modi, OBJ mit von Hand gerechneten Positionen), 2D-Bilder,
-  Billboards und ausgeblendete Materialien, NARC-Archive mit und ohne Namen, der ganze Export (auch mit
-  Archiven); je 6000 beschädigte Modelle und Archive und 20000 beschädigte PNG/zlib-Daten (auch mit
-  AddressSanitizer) stürzen nicht ab. Eigene Modelle: OBJ (Fächer, negative Indizes, Normalen nach
-  außen), COLLADA (Knoten-Transformationen, Z_UP, polylist mit Viereck, doppelte Teile), 3000 beschädigte
-  Dateien; der Ersatz (Platz und Größe, umgedrehter Umlaufsinn, `MTX_RESTORE`, Normalen, Texturkoordinaten
-  in 1/16 Texel, dunkle Augen mit dem Material danach, zweite Liste leer), die Datei, und der Ordner
-  `data/modelle` gegen ein gepacktes Modell und eines in einem Archiv.
-- `build/runtime_tests` (Ersatzmodelle): eine Liste im RAM, deren Kennung eine Datei nennt, wird als deren
-  Befehle gezeichnet (das Bild zeigt es) und die Länge der Sendung 0; eine gleich lange andere und eine
-  anders lange gehen unverändert durch; mit Ersatz passen 3000 Polygone in ein Bild, ohne 2048.
 - `build/runtime_tests` (Draufsicht): die Matrix mit einer Blickmatrix wie `G3i_LookAt_` (Mario in der Mitte,
   oben die Blickrichtung, rechts im Uhrzeigersinn, nicht gespiegelt, Schnitt über Mario und Tiefe darunter,
   „fest“, senkrecht nach unten, nicht umkehrbar); die zweite Liste nur aus perspektivischen Zeichnungen
@@ -809,11 +677,6 @@ neben das Spiel kopiert.
 - `build/runtime_tests` (Sprache): die Zeilen „Language“ und „Game text“ in F10, sofort auf Deutsch, der
   Neustart erst beim Schließen und nur bei einer anderen Spielsprache, die Kommentare in der Datei auf
   Deutsch, ein zweites `frontend_open` behält das Fenster; das Lesen der Sprachnamen.
-- `tests/assets/blender_import_test.py`: die exportierten OBJ/MTL/PNG in Blenders eigenem Importer (Blender
-  als Python-Modul, `pip install bpy`, über `BPY_PYTHON`): Teile, Ecken, Flächen, Material, geladene Textur,
-  Texturkoordinaten. Ohne bpy übersprungen.
-- `build/render3d_gl_test`: zusätzlich Ersatztexturen auf beiden Renderern; wo sie sich unterscheiden, nur
-  um einen Nachbartexel an Texelgrenzen.
 - `tests/runtime_asm_test.py`: zwei Assemblerprogramme, recompiliert und auf der Runtime ausgeführt.
   `boot.s` macht, was ein SDK-Spiel beim Start macht (CP15, IRQ-Stack und -Handler, Warteschleife auf
   einen Zähler aus dem Handler, BIOS-Waits aus ARM und Thumb, Divider, Wurzel, DMA, Timer). `threads.s`
@@ -836,7 +699,8 @@ neben das Spiel kopiert.
   `MINGW_CXX` zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster. Erst auf Englisch; mit
   `"language": "de"` in der von Hand geänderten `config.json` spricht der zweite Lauf Deutsch und lässt die
   Datei, wie sie ist. Dazu das ROM aus `config.json` und eine kaputte Datei.
-- `tests/launcher_test.py`: Prüfung, Recompilation, Fehlerwege, Export und Modelle auf Englisch, dazu
+- `tests/launcher_test.py`: Prüfung, Recompilation, Fehlerwege (auch: `--export-textures` und `--models` gibt
+  es in 1.x nicht) auf Englisch, dazu
   `--language de` und `language=de` aus der Datei des Spiels.
 
 ## Noch offen
