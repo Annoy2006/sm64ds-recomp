@@ -8,6 +8,10 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 > Dieses Repository enthält **kein ROM, keinen Spielcode und keine Spieldaten**. Das Spiel wird lokal aus
 > dem eigenen Dump der eigenen Kartusche gebaut. Alles, was aus dem ROM entsteht (`rom/`, `extract/`,
 > `config/arm9/`, `gen/`, `build/`), ist in `.gitignore` eingetragen und wird nicht weitergegeben.
+>
+> Inoffizielles Fan-Projekt, nicht mit Nintendo verbunden. *Unofficial fan project, not affiliated with
+> or endorsed by Nintendo. No game code or data is included; it only works with a dump of your own
+> cartridge.* Mehr unter [Rechtliches](#rechtliches).
 
 ## Stand
 
@@ -130,6 +134,32 @@ data/gen/*.cpp + runtime/src/*.cpp ──Compiler──> data/build/SM64DS-Game 
 ```
 
 Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).
+
+## Rechtliches
+
+- SM64DS-Recomp ist ein inoffizielles Fan-Projekt. Es ist nicht mit Nintendo verbunden und wird von
+  Nintendo weder unterstützt noch geprüft.
+- „Super Mario 64 DS“, „Nintendo DS“, „Nintendo“ und die Namen und Figuren des Spiels sind Marken von
+  Nintendo. Sie stehen hier nur, um zu sagen, mit welchem Spiel das Programm arbeitet.
+- Repository und Paket enthalten kein Spiel und nichts daraus: keinen Code, keine Grafik, keine Musik und
+  keine anderen Daten von Nintendo. Das Programm arbeitet nur mit einem Dump der eigenen Kartusche. ROMs
+  aus dem Internet gehören nicht dazu.
+- Alles, was das Programm aus dem ROM macht (entpackte Dateien, übersetzter Code, das gebaute Spiel,
+  exportierte Texturen und Modelle, Bildschirmfotos, Spielstände), ist urheberrechtlich geschützt und nur
+  für den eigenen Gebrauch. Es darf nicht weitergegeben oder hochgeladen werden, auch nicht in Issues oder
+  Pull Requests. Dasselbe gilt für Modelle oder Bilder aus anderen Spielen.
+- Kein Geld: Das Projekt ist kostenlos und nimmt keine Spenden an.
+- Der Code und die Doku dieses Repositorys stehen unter der [MIT-Lizenz](LICENSE). Fremde Teile des
+  Windows-Pakets haben ihre eigenen Lizenzen (Ordner `licenses/` im Paket): SDL3 (zlib), dsd (MIT) und die
+  Konfiguration des SM64DS-Decomp-Projekts (MIT). Ohne Gewähr, Nutzung auf eigenes Risiko.
+- Das ist keine Rechtsberatung. Wie weit Dumps, Recompilation und eigene Änderungen erlaubt sind, hängt vom
+  Land ab.
+
+*English:* SM64DS-Recomp is an unofficial fan project, not affiliated with or endorsed by Nintendo.
+"Super Mario 64 DS" and related names are trademarks of Nintendo. This repository and its packages contain
+no game code or data; the program only works with a dump of your own cartridge. Everything it makes from
+the ROM is copyrighted and only for your own use: do not share or upload it. The project's own code is
+under the MIT license; third-party parts keep their licenses. No warranty; not legal advice.
 
 ## Vorbilder und Quellen
 

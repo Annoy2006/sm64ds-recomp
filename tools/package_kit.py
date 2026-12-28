@@ -141,6 +141,7 @@ def main():
     (stage / "sdl3/bin").mkdir()
     shutil.copy(sdl3 / "lib/libSDL3.dll.a", stage / "sdl3/lib/libSDL3.dll.a")
     shutil.copy(sdl3 / "bin/SDL3.dll", stage / "sdl3/bin/SDL3.dll")
+    shutil.copy(ROOT / "LICENSE", stage / "LICENSE.txt")
     shutil.copy(sdl3 / "share/licenses/SDL3/LICENSE.txt", stage / "licenses/SDL3-LICENSE.txt")
     shutil.copy(decomp / "LICENSE", stage / "licenses/sm64ds-decomp-LICENSE.txt")
     shutil.copy(dsd_license(), stage / "licenses/dsd-LICENSE.txt")

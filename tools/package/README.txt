@@ -12,6 +12,25 @@ LIESMICH.txt; it also lists what changed in earlier versions.
 Paths and settings: config.json next to SM64DS-Recomp.exe (section "config.json" below).
 
 
+Legal
+-----
+- SM64DS-Recomp is an unofficial fan project. It is not affiliated with Nintendo and not supported
+  or reviewed by Nintendo.
+- "Super Mario 64 DS", "Nintendo DS", "Nintendo" and the game's names and characters are
+  trademarks of Nintendo. They are named here only to say which game the program works with.
+- This package contains no game and nothing from it: no code, graphics, music or other data of
+  Nintendo. It only works with a dump of your own cartridge. Do not download ROMs from the
+  internet.
+- Everything the program makes from your ROM (the folder data\: extracted files, translated code,
+  the built game, screenshots, save files and anything exported) is protected by copyright and only
+  for you. Do not pass it on or upload it. The same goes for models and pictures from other games.
+- The program is free. If you paid for it, you were cheated.
+- SM64DS-Recomp's code is under the MIT license (LICENSE.txt). Third-party parts have their own
+  licenses (folder licenses\): SDL3 (zlib), dsd (MIT) and the configuration of the SM64DS decomp
+  project (MIT). No warranty: use at your own risk.
+- This is not legal advice. What is allowed with dumps depends on the country.
+
+
 What the program does
 ---------------------
 1. It reads config.json next to it (in the package; if it is missing, it makes it). If the path of your dump of

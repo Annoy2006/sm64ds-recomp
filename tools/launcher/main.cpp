@@ -999,6 +999,8 @@ int main(int argc, char** argv) {
         }
         report.line(std::string("SM64DS-Recomp ") + kVersion + " - " + now_text());
         report.line(tr("Everything made from the ROM stays in ", "Alles, was aus dem ROM entsteht, bleibt in ") + rc::path_text(data) + ".");
+        report.line(tr("Unofficial fan project, not affiliated with Nintendo. What is made from your ROM is only for you: do not pass it on.",
+                       "Inoffizielles Fan-Projekt, nicht mit Nintendo verbunden. Was aus deinem ROM entsteht, ist nur für dich: nicht weitergeben."));
         report.line(tr("Language: English (German: \"language\": \"de\" in config.json, F10 in the game, \"Language\", or --language de).",
                        "Sprache: Deutsch (Englisch: \"language\": \"en\" in config.json, F10 im Spiel, \"Sprache\", oder --language en)."));
         report.line(tr("Settings: ", "Einstellungen: ") + rc::path_text(cfg.file) +

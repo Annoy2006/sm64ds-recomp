@@ -7,7 +7,10 @@
   keine zweite Kopie anlegen, die von GitHub abweicht.
 - Vor der Arbeit `git fetch origin` und von `origin/main` ausgehen. Jede fertige Version wird committet und
   nach `main` gepusht. Keine Pull Requests, außer der Nutzer bittet darum.
-- Zweige: `main` hat alle Funktionen, `v1` ist Version 1.0 (Stand 0.19, ohne Texturen und eigene Modelle).
+- Zweige: `main` hat alle Funktionen (Versionen 0.xx). `v1` ist die Linie für Veröffentlichungen
+  (1.0, 1.1, …): dieselben Funktionen wie `main`, aber ohne Werkzeuge für Texturen und eigene Modelle
+  (kein Export, kein Ersetzen, kein `tools/assets`, kein `texture_pack`/`model_pack`), und im Vollbild
+  als Voreinstellung. Neues aus `main` kommt per Merge nach `v1`, danach die Werkzeuge wieder heraus.
 - Tags und Releases legt der Nutzer selbst auf GitHub an; aus der Cloud-Sitzung lassen sich keine Tags
   pushen.
 - Commit-Nachrichten auf Deutsch, bei einer neuen Version „Version 0.xx: …“. Die Versionsnummer steht in
@@ -28,6 +31,12 @@
   enthalten.
 - Keine Schlüssel, BIOS-Dateien oder fremden Dumps besorgen. Ein ARM7-BIOS kommt nur von der eigenen Konsole
   des Nutzers.
+
+## Lizenz und Rechtliches
+
+- Der eigene Code steht unter MIT (`LICENSE`, im Paket `LICENSE.txt`). Die Abschnitte „Rechtliches“ in
+  `README.md`, `tools/package/LIESMICH.txt` und „Legal“ in `tools/package/README.txt` aktuell halten:
+  inoffiziell, nicht mit Nintendo verbunden, kein Spiel enthalten, nichts aus dem ROM weitergeben.
 
 ## Fremder Code
 
