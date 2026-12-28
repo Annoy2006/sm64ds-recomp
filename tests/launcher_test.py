@@ -219,52 +219,11 @@ def main():
         sys.exit("the old settings were taken over a second time")
     print("launcher: German and config.json ok")
 
-    # 4. The export of the pictures (--export-textures) from the extracted ROM's files (files_dir).
-    rom_config = WORK / "extract/config.yaml"
-    rom_config.write_text(rom_config.read_text() + "files_dir: rom_dateien\n")
-    files = WORK / "extract/rom_dateien"
-    (files / "data/obj").mkdir(parents=True)
-    (files / "data/obj/kiste.bmd").write_bytes(tiny_bmd())
-    out = launcher(*common, "--export-textures", expect=0)
-    expect_text(out, "Exporting textures", "1 models with 1 textures", "Replacing in the game")
-    pngs = sorted((data / "textures/export/3d/data/obj/kiste").glob("*.png"))
-    if len(pngs) != 1 or not re.fullmatch(r"kiste__[0-9a-f]{16}\.png", pngs[0].name):
-        sys.exit(f"export: expected kiste__<identity>.png, got {[p.name for p in pngs]}")
-    if not (data / "textures/ersetzen").is_dir() or not (data / "textures/export/uebersicht.txt").exists():
-        sys.exit("export: no ersetzen folder or overview")
-    if (data / "gen" / "modules.cpp").stat().st_mtime > pngs[0].stat().st_mtime:
-        sys.exit("export: the launcher recompiled as well")
-    print(f"launcher: export ok ({pngs[0].name})")
-
-    # 5. The user's models (--models): by the name of the game's model; this one has no bones, so nothing to
-    # replace (tests/assets has the full way), one names no model, and earlier results go.
-    models = data / "modelle"
-    (models / "gebaut").mkdir(parents=True, exist_ok=True)
-    (models / "gebaut/alt.smdl").write_bytes(b"SMDL")
-    (models / "kiste.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    (models / "gibtsnicht.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    out = launcher(*common, "--models", expect=0)
-    expect_text(out, "Own models", "kiste.obj -> data/obj/kiste.bmd: the original model draws nothing",
-                "gibtsnicht.obj: no model gibtsnicht.bmd in the ROM", "0 of 2 models converted")
-    if (models / "gebaut/alt.smdl").exists():
-        sys.exit("models: an earlier result was kept")
-    print("launcher: models ok")
-
-
-def tiny_bmd():
-    """A model file with one 8 x 8 texture of 16 colors and its palette, no bones (made up)."""
-    b = bytearray(0xD0)
-    struct.pack_into("<13I", b, 0, 0, 0, 0, 0, 0, 1, 0x40, 1, 0x54, 0, 0, 0, 0)
-    struct.pack_into("<IIIHHI", b, 0x40, 0x70, 0x90, 32, 8, 8, 3 << 26)
-    struct.pack_into("<IIII", b, 0x54, 0x78, 0xB0, 32, 0)
-    b[0x70:0x76] = b"kiste\0"
-    b[0x78:0x81] = b"kiste_pl\0"
-    for j in range(32):
-        b[0x90 + j] = ((2 * j) % 16) | (((2 * j + 1) % 16) << 4)
-    for k in range(16):
-        struct.pack_into("<H", b, 0xB0 + 2 * k, k * 0x421)
-    return bytes(b)
-
+    # 4. Version 1.x has no tools for textures and models: their options are unknown.
+    for option in ("--export-textures", "--models"):
+        out = launcher(*common, option, expect=1)
+        expect_text(out, f"Unknown option: {option}")
+    print("launcher: no texture or model tools ok")
 
 if __name__ == "__main__":
     main()

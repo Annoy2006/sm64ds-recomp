@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import fetch_dsd  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-VERSION = "0.26"
+VERSION = "1.1"
 BUILD = ROOT / "build-win"
 DIST = ROOT / "dist"
 DECOMP_URL = "https://github.com/tangOS-decomps/sm64ds-decomp"
@@ -151,9 +151,6 @@ def main():
         readme = readme.replace("{DECOMP_COMMIT}", DECOMP_COMMIT[:7])
         readme = readme.replace("{LLVM_MINGW}", build_game_release()).replace("{SDL3_VERSION}", SDL3_VERSION)
         (stage / readme_name).write_bytes(readme.replace("\n", "\r\n").encode("utf-8"))
-    # Exports the textures, models and 2D graphics of the user's own ROM (data\\textures\\export).
-    (stage / "Texturen-exportieren.bat").write_bytes(b'@echo off\r\n"%~dp0SM64DS-Recomp.exe" --export-textures\r\n')
-    (stage / "Modelle-einbauen.bat").write_bytes(b'@echo off\r\n"%~dp0SM64DS-Recomp.exe" --models\r\n')
     (stage / "config.json").write_bytes(default_config().encode("utf-8"))
 
     archive = DIST / f"{name}.zip"

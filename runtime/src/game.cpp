@@ -14,7 +14,6 @@
 #include "camera_stick.hpp"
 #include "card.hpp"
 #include "gpu3d.hpp"
-#include "model_pack.hpp"
 #include "workers.hpp"
 #include "io.hpp"
 #include "rom_files.hpp"
@@ -27,7 +26,6 @@
 #include "runtime.hpp"
 #include "snd_driver.hpp"
 #include "spu.hpp"
-#include "texture_pack.hpp"
 #include "threads.hpp"
 #include "top_view.hpp"
 
@@ -483,10 +481,6 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
         return kGameSetup;
     }
 
-    if (!options.textures_dir.empty() || !options.textures_seen_dir.empty())
-        tex3d::texture_pack_open(options.textures_dir, options.textures_seen_dir);
-    model_pack_open(options.models_dir);
-
     // High resolution: the window sets it as it opens (Auto or the setting) and with F10; without one, as the
     // options say, from resolution_at on.
     gpu3d_set_hires_scale(1);
@@ -546,8 +540,6 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     if (options.window && result != kGameRestart) frontend_close();
     stall_stats.at_end = state.stalled;
     log("end: " + end);
-    if (model_pack_active()) log("models: " + std::to_string(model_pack_hits()) + " display lists drawn as replacements");
-    model_pack_close();
     if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
         log("could not write " + (options.screenshot_dir / "last.png").string());
     if (!options.screenshot_dir.empty() && hires_screen.scale > 0 && (hires_screen.scale > 1 || hires_screen.width > kScreenWidth)) {
@@ -558,7 +550,6 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     gpu3d_set_hires_scale(1);
     gpu3d_set_wide(false);
     gpu3d_hires_idle();
-    tex3d::texture_pack_close();
     run = nullptr;
     return result;
 }

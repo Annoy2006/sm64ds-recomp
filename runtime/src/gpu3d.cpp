@@ -19,7 +19,6 @@
 #include "io.hpp"
 #include "log.hpp"
 #include "memory.hpp"
-#include "texture_pack.hpp"
 
 namespace ds {
 
@@ -116,16 +115,6 @@ int clip_polygon(ClipVertex* v, int n, int64_t xnum = 1, int64_t xden = 1) {
     return n;
 }
 
-// Not a DS command: gpu3d_push_material's entry, with one of the two values as its parameter.
-constexpr uint8_t kInternal = 0xFF;
-constexpr uint32_t kSaveMaterial = 0x534D4C31u, kRestoreMaterial = 0x534D4C32u;
-
-struct SavedMaterial {
-    uint32_t texparam = 0, pltt = 0;
-    std::array<int, 3> color{}, diffuse{}, ambient{}, specular{}, emission{};
-    bool shine_table_on = false;
-};
-
 struct Geometry {
     Mat proj = kIdentity, pos = kIdentity, vec = kIdentity, tex = kIdentity, clip = kIdentity;
     bool clip_dirty = false;
@@ -141,7 +130,6 @@ struct Geometry {
     uint32_t attr_pending = 0, attr = 0, texparam = 0, pltt = 0;
     std::array<int, 3> diffuse{}, ambient{}, specular{}, emission{};
     bool shine_table_on = false;
-    SavedMaterial saved;
     std::array<uint8_t, 128> shine_table{};
     std::array<std::array<int32_t, 3>, 4> light_dir{};  // direction in view space, negated, 9 fractional bits
     std::array<std::array<int, 3>, 4> light_color{};
@@ -183,8 +171,8 @@ struct Geometry {
 };
 
 Geometry geo;
-size_t max_polygons = 2048;
-uint32_t max_vertices = 6144;
+constexpr size_t max_polygons = 2048;
+constexpr uint32_t max_vertices = 6144;
 bool wide_on = false;  // widescreen (set by the window, on the game's thread like the geometry)
 // The top view (set by the window and by the game's camera, on the game's thread too).
 bool top_on = false;
@@ -787,15 +775,6 @@ void vec_test(uint32_t p) {
 
 void run_command(uint8_t cmd, const uint32_t* p) {
     switch (cmd) {
-        case kInternal:  // gpu3d_push_material: in the order of the commands around it
-            if (p[0] == kSaveMaterial) {
-                geo.saved = {geo.texparam, geo.pltt, geo.color, geo.diffuse, geo.ambient, geo.specular, geo.emission, geo.shine_table_on};
-            } else if (p[0] == kRestoreMaterial) {
-                const SavedMaterial& s = geo.saved;
-                geo.texparam = s.texparam, geo.pltt = s.pltt, geo.color = s.color, geo.diffuse = s.diffuse, geo.ambient = s.ambient;
-                geo.specular = s.specular, geo.emission = s.emission, geo.shine_table_on = s.shine_table_on;
-            }
-            break;
         case 0x10: geo.matrix_mode = static_cast<int>(p[0] & 3); break;
         case 0x11: push_matrix(); break;
         case 0x12: pop_matrix(p[0]); break;
@@ -839,8 +818,7 @@ void run_command(uint8_t cmd, const uint32_t* p) {
             break;
         case 0x29: geo.attr_pending = p[0]; break;
         case 0x2A: geo.texparam = p[0]; break;
-        // A replacement model's picture keeps its mark (texture_pack.hpp: host_texture).
-        case 0x2B: geo.pltt = (p[0] & 0xFF000000u) == tex3d::kHostTextureMark ? p[0] & 0xFFFFE000u : p[0] & 0x1FFF; break;
+        case 0x2B: geo.pltt = p[0] & 0x1FFF; break;
         case 0x30:
             for (int c = 0; c < 3; ++c) {
                 geo.diffuse[c] = static_cast<int>((p[0] >> (5 * c)) & 31);
@@ -985,8 +963,6 @@ void gpu3d_write_fifo(recomp::Cpu&, uint32_t value) {
 
 void gpu3d_write_port(recomp::Cpu&, uint8_t command, uint32_t value) { push_entry(command, value); }
 
-void gpu3d_push_material(bool restore) { push_entry(kInternal, restore ? kRestoreMaterial : kSaveMaterial); }
-
 bool gpu3d_read(uint32_t off, uint32_t& value) {
     if (off == 0x600) {
         const uint32_t level = fifo_level();
@@ -997,8 +973,7 @@ bool gpu3d_read(uint32_t off, uint32_t& value) {
         return true;
     }
     if (off == 0x604) {
-        // As the DS counts (raised limits go past what the register holds).
-        value = static_cast<uint32_t>(std::min<size_t>(geo.list.size(), 2048)) | (std::min<uint32_t>(geo.vertex_count, 6144) << 16);
+        value = static_cast<uint32_t>(geo.list.size()) | (geo.vertex_count << 16);
         return true;
     }
     if (off >= 0x620 && off < 0x630) {
@@ -1192,11 +1167,6 @@ int gpu3d_hires_scale() { return hires.wanted.load(); }
 HiresStats gpu3d_hires_stats() {
     std::lock_guard<std::mutex> lock(hires.mutex);
     return hires_stats;
-}
-
-void gpu3d_set_raised_limits(bool raised) {
-    max_polygons = raised ? 2048 * 16 : 2048;
-    max_vertices = raised ? 6144 * 16 : 6144;
 }
 
 void gpu3d_set_wide(bool on) {

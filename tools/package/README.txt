@@ -22,8 +22,8 @@ Legal
   Nintendo. It only works with a dump of your own cartridge. Do not download ROMs from the
   internet.
 - Everything the program makes from your ROM (the folder data\: extracted files, translated code,
-  the built game, screenshots, save files and anything exported) is protected by copyright and only
-  for you. Do not pass it on or upload it. The same goes for models and pictures from other games.
+  the built game, screenshots and save files) is protected by copyright and only for you. Do not
+  pass it on or upload it.
 - The program is free. If you paid for it, you were cheated.
 - SM64DS-Recomp's code is under the MIT license (LICENSE.txt). Third-party parts have their own
   licenses (folder licenses\): SDL3 (zlib), dsd (MIT) and the configuration of the SM64DS decomp
@@ -58,37 +58,29 @@ What the program does
    asking, or not at all). Later you start it directly with Spielen.bat ("play", next to
    SM64DS-Recomp.exe), without translating and building.
 
-New in 0.26: own figures with their pictures and bones, for example another Toad.
-  - Put the figure and its picture into a folder named like the model it is to replace. Toad is
-    called kinopio in the game:
-      data\modelle\kinopio\npc.dae
-      data\modelle\kinopio\texture.png
-    Then run Modelle-einbauen.bat (or SM64DS-Recomp.exe) and start the game again.
-  - This replaces EVERY Toad, not only the one in the entrance hall: the game draws them all with the
-    same model.
-  - Pictures and colors: the figure gets the pictures (textures) and colors of its materials from its
-    file (.dae; for .obj from the .mtl beside it). The picture must be beside the model file or in the
-    subfolder the file names. PNG up to 1024 pixels; other sizes are stretched to the next power of
-    two (482 to 512). If a picture is missing, the report says so, and those parts get the original's
-    texture.
-  - Bones: the figure moves with the original (Toad turns its head, moves arms and feet). Each part
-    follows the original's bone nearest to it. If the figure has a skeleton (an armature in Blender),
-    each joint follows one bone. A joint named like a bone of the original, or like the end of its
-    name ("head" for "kinopio_head"), follows exactly that one. The report shows the mapping
-    ("head -> ..."). If one is wrong, rename the joint in Blender and convert again. You see the
-    bones' names in the exported model (kinopio.obj from Texturen-exportieren.bat): each part there is
-    named like its bone.
-  - Size and place: a figure higher than wide is made as high as the original and stands on the same
-    ground.
-  - Poses: if the figure has several versions of the same part (HandR00 to HandR06 for different hand
-    poses), only the first is taken; the report names those left out. The figure's own animations are
-    not taken, only the original's movements.
-  - Triangles: your figure has about 21,000, a DS Toad a few hundred. That costs time in every picture
-    (measured here: about 10 ms per figure on a fast processor), and the game can get slower in that
-    room. If it is too slow, make the figure smaller in Blender with the "Decimate" modifier (e.g.
-    ratio 0.2) and export it again. From 6000 triangles on, the report says so.
-  - New and only checked with test data and a rebuilt Toad skeleton, not with your game and not on
-    Windows: send me the report's lines about kinopio and tell me what you see.
+New in 1.1: everything up to 0.26 in one fixed version, without the tools for textures and models,
+and in fullscreen.
+  - Added since 1.0: the top view in the small picture (see "In 0.23" in LIESMICH.txt), the language
+    of the program and the game (see "In 0.24" below) and config.json for the path of your dump and
+    all settings (see "In 0.25" below).
+  - Fullscreen by default: the game starts in fullscreen. F11 switches between fullscreen and the
+    window, Esc leaves fullscreen, F10 has the line "Fullscreen". Always in a window:
+    "fullscreen": false in config.json (F10 saves that too).
+  - If you copy your config.json over from 0.25 or 0.26, it already says "fullscreen": false. Then
+    the game starts in a window as before, until you set it to true or use F11 or F10.
+  - Not in 1.1: exporting and replacing textures and own models (no Texturen-exportieren.bat, no
+    Modelle-einbauen.bat, no data\textures, no data\modelle).
+  - New: the license (LICENSE.txt) and the section "Legal" above.
+  - Fullscreen by default is only checked with test data, not on Windows with your dump.
+
+In 1.0: everything up to 0.19 in one fixed version.
+  - All of the game's code translated to C++, with 2D and 3D graphics, sound and save files.
+  - 3D at up to 8 times the resolution, on the graphics card or the processor, and true 16:9 (the 3D
+    shows more at the sides).
+  - One big picture, the touchscreen small at the bottom right; big in menus and minigames. Tab swaps.
+  - Keyboard, mouse and gamepad (buttons as on the DS or by their Xbox letters, e.g. ROG Ally). The
+    left stick steers Mario steplessly, the right one turns and zooms the camera.
+  - Settings in the game with F10; they stay saved.
 
 In 0.25: config.json. All paths and settings are now in one file next to SM64DS-Recomp.exe
 (section "config.json" below). It is in the package already; any text editor can change it.
@@ -116,22 +108,18 @@ In 0.24: languages. The program and the game start in English now; both can be s
     the beginning as when switched on. What you did in the game since you last saved is lost then;
     the save file itself stays. While the restart is pending, F10 says so in orange.
   - In config.json: "language": "en" or "de", "game_language": "en", "fr", "de", "it" or "es".
-  - The folders in the package and in data\ keep their German names (Spielen.bat, data\modelle,
-    data\textures\ersetzen ...).
+  - The folders in the package and in data\ keep their German names (Spielen.bat, data\saves ...).
   - New and only checked with test data, not with your game: whether the game's texts really
     change language shows only with your dump.
 
 What else is in it (see LIESMICH.txt for each version's details):
-  - 2D and 3D graphics, sound, keyboard, mouse and gamepad, in a window or fullscreen.
+  - 2D and 3D graphics, sound, keyboard, mouse and gamepad, in fullscreen or a window.
   - The 3D picture at up to 8 times the DS's resolution, drawn by the graphics card (OpenGL 3.3)
     or the processor, and in true 16:9: the camera shows more at the sides.
   - One big picture with the touchscreen small at the bottom right (in menus and minigames the
     touchscreen is big), or both screens one above the other.
   - The small picture can show a top view instead: the 3D world from above around Mario.
   - The left stick steers Mario steplessly, the right stick turns and zooms the camera.
-  - Textures can be exported (Texturen-exportieren.bat) and replaced with your own, larger ones
-    (data\textures\ersetzen); own 3D models (.dae, .obj) can replace the game's
-    (data\modelle, then Modelle-einbauen.bat).
 
 
 Controls in the window
@@ -152,8 +140,7 @@ Keyboard (by the keys' places):
                       and the game's (EN FR DE IT ES; the game then starts again on closing).
                       Arrows up/down: row, left/right or the mouse: change. F10, Enter or Esc
                       closes (the choice stays saved)
-  F5                  load own textures from data\textures\ersetzen again
-  F11                 fullscreen on/off (Esc: fullscreen off)
+  F11                 fullscreen on/off (the game starts in fullscreen; Esc: fullscreen off)
   F12                 write the game's state to the log, with a screenshot (to find faults)
   M                   sound off/on (volume: "volume" in config.json)
 Mouse: left button on the touchscreen's picture (small at the bottom right or big) = touchscreen.
@@ -202,8 +189,6 @@ Everything made from the ROM is in the folder data\ next to the program:
                   testlauf.wav) and of playing in the window (game-window.log)
   data\screens\   screenshots of the last test run (last-hires.png: the last frame at 4x);
                   in fenster\ those from playing in the window (F12 and the last frame on quitting)
-  data\textures\  export\: the exported textures, ersetzen\: your replacements
-  data\modelle\   your own models; gebaut\: converted for the game
   data\learned_entries.txt  entries learned in the test run (may be deleted)
   data\report.txt the report
 These files come from your game: please do not pass them on.
@@ -226,7 +211,7 @@ writes its changes into it. This is what it looks like (shortened):
 
     "language": "en",
     "volume": 100,
-    "fullscreen": false
+    "fullscreen": true
   }
 
 Rules:
@@ -245,10 +230,10 @@ For SM64DS-Recomp.exe:
   arm7_bios         the path of your console's ARM7 BIOS, only for encrypted dumps.
   test_run_seconds  the test run's length in seconds (60; 0 = no test run).
   start_game        start the game after building: "ask", "yes" or "no".
-For the game (all but scale, volume, touch_scenes and texture_dump also in F10):
+For the game (all but scale, volume and touch_scenes also in F10):
   language          the program's language: "en" or "de"
   game_language     the game's language: "en", "fr", "de", "it" or "es"
-  fullscreen        fullscreen: true or false
+  fullscreen        fullscreen: true (the default) or false (in a window)
   scale             window size at the start: 1, 2, 3 ... (0 = to fit the screen)
   volume            volume in percent (0 = no sound, up to 400)
   resolution        3D resolution: 1 to 8 (times the DS's) or "auto" (to fit the window)
@@ -264,7 +249,6 @@ For the game (all but scale, volume, touch_scenes and texture_dump also in F10):
   top_view          small picture: top view (true) or touchscreen (false)
   top_zoom          the top view's reach: "near", "middle" or "far"
   top_turn          the top view turns with the camera (true) or stays fixed (false)
-  texture_dump      write every texture drawn to data\textures\gesehen (true/false)
 Entries starting with _ (like "_info") are notes. Unknown names (misspelt?) are named in the
 report and left out.
 
@@ -284,13 +268,10 @@ Contents and licences
 ---------------------
 SM64DS-Recomp.exe   this project (the launcher with the recompiler built in)
 README.txt          this file; LIESMICH.txt is the German version
+LICENSE.txt         this project's license (MIT)
 config.json         the path of your dump and all settings (see above), with any text editor
 runtime\            this project: the runtime's source code, from which the game program is built
 Spielen.bat         made at the first build: starts data\build\SM64DS-Game.exe
-Texturen-exportieren.bat
-                    gets textures, models and 2D graphics from your ROM (data\textures\export)
-Modelle-einbauen.bat
-                    converts your own models from data\modelle for the game
 sdl3\               SDL {SDL3_VERSION} (window, input), unchanged, zlib licence
                     https://github.com/libsdl-org/SDL
                     licenses\SDL3-LICENSE.txt

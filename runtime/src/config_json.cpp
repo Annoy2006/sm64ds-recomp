@@ -17,7 +17,7 @@ const std::vector<ConfigKey>& config_keys() {
         // The game's (F10).
         {"language", ConfigType::Text, "en", true},
         {"game_language", ConfigType::Text, "en", true},
-        {"fullscreen", ConfigType::Bool, "0", true},
+        {"fullscreen", ConfigType::Bool, "1", true},
         {"scale", ConfigType::Number, "0", true},
         {"volume", ConfigType::Number, "100", true},
         {"resolution", ConfigType::Text, "auto", true},
@@ -33,7 +33,6 @@ const std::vector<ConfigKey>& config_keys() {
         {"top_view", ConfigType::Bool, "0", true},
         {"top_zoom", ConfigType::Text, "middle", true},
         {"top_turn", ConfigType::Bool, "1", true},
-        {"texture_dump", ConfigType::Bool, "0", true},
     };
     return keys;
 }
