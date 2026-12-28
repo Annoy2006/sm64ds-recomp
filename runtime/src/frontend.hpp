@@ -23,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include "lang.hpp"
+
 namespace ds {
 
 enum Button : uint8_t { kButtonA, kButtonB, kSelect, kStart, kRight, kLeft, kUp, kDown, kButtonR, kButtonL, kButtonX, kButtonY, kButtonCount };
@@ -67,12 +69,26 @@ struct FrontendOptions {
     bool stick_run = true;
     // The right stick pushed right turns the view right; true: left.
     bool camera_invert = false;
+    // Single: while the touchscreen is the small picture, it shows the 3D world from above around Mario
+    // instead (top_view.hpp); V, R3 held or the panel switch it. How far it reaches: kTopZoom* (0 near,
+    // 1 middle, 2 far); its up turns with the camera, or (top_turn false) stays fixed.
+    bool top_view = false;
+    int top_zoom = 1;
+    bool top_turn = true;
     // The large 3D frames on the graphics card (OpenGL 3.3, render3d_gl.hpp) if it can; false, or if it
     // cannot: by the processor (render3d.cpp).
     bool gpu = true;
-    // Settings changed in the window are saved there (resolution=, renderer=, layout=, aspect=, map_size=,
-    // fullscreen=, pad=, analog=, stick_run=, camera_invert=); empty: not saved.
+    // The program's language (lang.hpp) and the game's (the firmware's number): the one the game runs in
+    // now. Another chosen in the panel starts the game again once the panel closes (frontend_restart_requested).
+    UiLang ui_lang = UiLang::En;
+    int game_language = 1;
+    // Settings changed in the window are saved there (resolution, renderer, layout, aspect, map_size,
+    // fullscreen, pad, analog, stick_run, camera_invert, top_view, top_zoom, top_turn, language,
+    // game_language): into a .json file as config.json's values (config_json.hpp), into another as key=value
+    // lines; empty: not saved.
     std::filesystem::path settings_file;
+    // Shown in the window's hint at the start (config.json could not be read).
+    std::string start_notice;
 };
 inline constexpr int kMapSizeMin = 15, kMapSizeMax = 50, kMapSizeStep = 5;
 
@@ -86,6 +102,8 @@ bool parse_aspect(const std::string& text, bool& widescreen);
 int parse_map_size(const std::string& text);
 // "ds" / "xbox"; false if neither.
 bool parse_pad(const std::string& text, PadLayout& pad);
+// "nah" (also "near", "0") -> 0, "mittel" ("middle", "1") -> 1, "weit" ("far", "2") -> 2; -1 if none.
+int parse_top_zoom(const std::string& text);
 // "gpu" (also "grafikkarte", "opengl") -> true, "cpu" (also "prozessor", "software") -> false; false if none.
 bool parse_renderer(const std::string& text, bool& gpu);
 // "1", "on", "an", "ja", "yes", "true" / "0", "off", "aus", "nein", "no", "false"; false if none of them.
@@ -105,13 +123,17 @@ void frontend_audio(const std::vector<int16_t>& frames);
 // True once after each press of F12.
 bool frontend_snapshot_requested();
 void frontend_close();
+// The panel closed with another game language than the one running: true once, with that language (the
+// firmware's number). The game is then started again in the same window: run_game ends with
+// kGameRestart without closing it, and the next run_game's frontend_open takes it over as it is.
+bool frontend_restart_requested(int& game_language);
 // For tests: what the window shows (0xFFRRGGBB, row by row); empty without a window.
 std::vector<uint32_t> frontend_capture(int& width, int& height);
 // For tests: where the resolution slider is in the window (pixels: from x0 to x1 at height y) while the
 // panel is open, and the resolution set (0 Auto, 1-8); false without a window or with the panel closed.
 bool frontend_slider(float& x0, float& x1, float& y, int& resolution);
 // For tests: where the window shows what (pixels of the window).
-inline constexpr int kPanelRows = 10;
+inline constexpr int kPanelRows = 15;
 struct FrontendView {
     float big[4]{}, small[4]{};  // x, y, width, height: the big picture and the small one (Dual: upper, lower screen)
     float touch[4]{};            // the touchscreen's picture (4:3)
@@ -123,13 +145,21 @@ struct FrontendView {
     bool analog = false;
     bool stick_run = false;
     bool camera_invert = false;
+    bool top_view = false;       // the setting: the small picture shows the top view (instead of the touchscreen)
+    int top_zoom = 0;
+    bool top_turn = false;
+    bool top_shown = false;      // it shows the top view now (Single, touchscreen small, the game's camera seen)
+    UiLang ui_lang = UiLang::En; // the program's language
+    int game_language = 0;       // the game's, as chosen (the firmware's number)
+    bool restart_pending = false; // chosen another than the running one: the game starts again as the panel closes
     bool gpu = false;            // the setting: the large 3D frames on the graphics card
     bool gpu_usable = false;     // the graphics card's context exists and has not failed
     bool fullscreen = false;     // asked for (F11, the panel or the setting)
     bool panel = false;          // the settings panel is open
     int row = 0;                 // the panel's chosen row
+    std::string notice;          // the hint's message while it shows one
     // The panel's rows while it is open: resolution, renderer, layout, aspect, map size, fullscreen, pad,
-    // stick, running, camera.
+    // stick, running, camera, small picture, top view's reach, its up, the program's language, the game's.
     float rows[kPanelRows][4]{};
 };
 bool frontend_view(FrontendView& view);

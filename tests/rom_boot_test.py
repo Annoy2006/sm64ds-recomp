@@ -96,7 +96,7 @@ def expected(first_run, scripted=False):
         ("sound: third alarm message", lambda v: v == alarm),
         ("VBlank counter step", lambda v: v == 1),
         ("X/Y buttons", lambda v: v == 0x2C00),
-        ("language German, brightest backlight", lambda v: v == 0x33),
+        ("language English (the default), brightest backlight", lambda v: v == 0x31),
         ("MAC address", lambda v: v == 0x45BF0900),
         ("callback in the middle of a function (learned entry)", lambda v: v == 0x1EA4ED00),
         ("end marker", lambda v: v == 0x600DF00D),
@@ -316,6 +316,25 @@ def main():
         ok &= check("in a window", code, values, log, expected(True)) and good
     else:
         print("in a window: skipped (this build has no SDL3)")
+
+    # Another game language, as the window asks for it when its panel closes: the run ends at frame 30 and
+    # the game boots again in German, in the same window, with the save file the first boot wrote.
+    window = ("--window", "--scale", "1") if sdl3_lib() else ()
+    if window:
+        import os
+        os.environ["SDL_VIDEO_DRIVER"] = "offscreen"
+    save.unlink(missing_ok=True)
+    code, values, log = start(game, rom, save, extra=("--restart-at", "30:de", *window))
+    if window:
+        del os.environ["SDL_VIDEO_DRIVER"]
+    good = "end: the game starts again in another language (Deutsch)" in log and "----- started again -----" in log \
+        and log.count("end: ") == 2 and "end: frame limit reached" in log
+    if window:
+        good &= log.count("window: 342x192") == 1 and "window: kept for the game started again, in Deutsch" in log
+    print(f"  {'ok  ' if good else 'FAIL'} started again in German{' in the same window' if window else ''}")
+    checks = [(what.replace("English (the default)", "German (after the restart)"), (lambda v: v == 0x33) if what.startswith("language") else test)
+              for what, test in expected(False)]
+    ok &= check("another game language", code, values, log, checks) and good
 
     # Encrypted secure area: the dump has other bytes there; dsd's extract has the decrypted ones.
     encrypted = WORK / "encrypted.nds"

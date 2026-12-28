@@ -11,6 +11,7 @@
 #include "pxi.hpp"
 #include "scene.hpp"
 #include "threads.hpp"
+#include "top_view.hpp"
 
 namespace ds {
 
@@ -25,6 +26,7 @@ void runtime_reset(recomp::Cpu& cpu, ClockMode mode) {
     scene_reset();
     analog_reset();
     camera_reset();
+    top_view_reset();
     cp15_reset();
     threads_reset();
     cpu = {};

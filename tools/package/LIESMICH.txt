@@ -5,10 +5,39 @@ Ein privates Experiment: Super Mario 64 DS als natives PC-Programm, durch statis
 Recompilation. Dieses Paket enthält KEIN Spiel. Es arbeitet nur mit deinem eigenen Dump
 deiner eigenen Kartusche.
 
+Sprache: Programm und Spiel starten auf Englisch. Auf Deutsch stellst du im Spielfenster mit F10
+um: "Language" auf "Deutsch" (Programm) und "Game text" auf "DE" (Spiel). Danach spricht auch
+SM64DS-Recomp.exe Deutsch. Oder in config.json: "language": "de" und "game_language": "de".
+Die englische Fassung dieser Datei ist README.txt.
+
+Pfade und Einstellungen: config.json neben SM64DS-Recomp.exe (Abschnitt "config.json" unten).
+
+
+Rechtliches
+-----------
+- SM64DS-Recomp ist ein inoffizielles Fan-Projekt. Es ist nicht mit Nintendo verbunden und wird
+  von Nintendo weder unterstützt noch geprüft.
+- "Super Mario 64 DS", "Nintendo DS", "Nintendo" und die Namen und Figuren des Spiels sind Marken
+  von Nintendo. Sie stehen hier nur, um zu sagen, mit welchem Spiel das Programm arbeitet.
+- Dieses Paket enthält kein Spiel und nichts daraus: keinen Code, keine Grafik, keine Musik und
+  keine anderen Daten von Nintendo. Es arbeitet nur mit einem Dump deiner eigenen Kartusche. Lade
+  keine ROMs aus dem Internet herunter.
+- Alles, was das Programm aus deinem ROM macht (der Ordner data\: entpackte Dateien, übersetzter
+  Code, das gebaute Spiel, Bildschirmfotos, Spielstände und alles Exportierte), ist
+  urheberrechtlich geschützt und nur für dich. Gib es nicht weiter und lade es nicht hoch. Dasselbe
+  gilt für Modelle und Bilder aus anderen Spielen.
+- Das Programm ist kostenlos. Hast du dafür bezahlt, wurdest du betrogen.
+- Der Code von SM64DS-Recomp steht unter der MIT-Lizenz (LICENSE.txt). Fremde Teile haben ihre
+  eigenen Lizenzen (Ordner licenses\): SDL3 (zlib), dsd (MIT) und die Konfiguration des
+  SM64DS-Decomp-Projekts (MIT). Ohne Gewähr: Nutzung auf eigenes Risiko.
+- Das ist keine Rechtsberatung. Was mit Dumps erlaubt ist, hängt vom Land ab.
+
 
 Was das Programm macht
 ----------------------
-1. Es fragt nach deinem Dump von Super Mario 64 DS (.nds).
+1. Es liest config.json neben sich (liegt im Paket; fehlt sie, legt es sie an). Steht dort der Pfad deines Dumps
+   von Super Mario 64 DS (.nds, "rom"), nimmt es ihn ohne zu fragen; sonst fragt es mit einem
+   Dateidialog und trägt den Pfad ein.
 2. Es prüft den Dump: Spielcode, Region, Revision, Header-Prüfsumme.
 3. Es entpackt ihn mit dsd (tools\dsd.exe).
 4. Es prüft, ob die Konfiguration des SM64DS-Decomp-Projekts (Funktionsgrenzen und
@@ -29,17 +58,160 @@ Was das Programm macht
    noch einmal, bis zu 40 Mal.
 8. Es schreibt einen Bericht nach data\report.txt. Darin steht, wie weit das Spiel im Testlauf
    gekommen ist, mit einem groben Textbild der Bildschirme.
-9. Es fragt, ob es das Spiel jetzt im Fenster starten soll. Später startest du es direkt mit
-   Spielen.bat (neben SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
+9. Es fragt, ob es das Spiel jetzt im Fenster starten soll ("start_game" in config.json: auch
+   ohne Frage oder gar nicht). Später startest du es direkt mit Spielen.bat (neben
+   SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Version 1.0: alles bis 0.19 in einem festen Stand.
-  - Der ganze Spielcode als C++ übersetzt, mit 2D- und 3D-Grafik, Ton und Spielstand.
-  - 3D in bis zu 8-facher Auflösung, auf der Grafikkarte oder mit dem Prozessor, und echtes 16:9
-    (das 3D zeigt seitlich mehr).
-  - Ein großes Bild, der Touchscreen klein unten rechts; in Menüs und Minispielen groß. Tab tauscht.
-  - Tastatur, Maus und Gamepad (Belegung wie beim DS oder nach Xbox-Beschriftung, z. B. ROG Ally).
-    Der linke Stick steuert Mario stufenlos, der rechte dreht die Kamera und zoomt.
-  - Einstellungen im Spiel mit F10; sie bleiben gespeichert.
+Neu in 0.26: Eigene Figuren mit ihren Bildern und Knochen, zum Beispiel ein anderer Toad.
+  - Lege die Figur und ihr Bild in einen Ordner mit dem Namen des Modells, das sie ersetzen soll.
+    Toad heißt im Spiel kinopio:
+      data\modelle\kinopio\npc.dae
+      data\modelle\kinopio\texture.png
+    Dann Modelle-einbauen.bat (oder SM64DS-Recomp.exe) und das Spiel neu starten.
+  - Das ersetzt JEDEN Toad, nicht nur den in der Eingangshalle: Das Spiel zeichnet alle mit demselben
+    Modell.
+  - Bilder und Farben: Die Figur bekommt die Bilder (Texturen) und Farben ihrer Materialien aus der
+    Datei (.dae; bei .obj aus der .mtl daneben). Das Bild muss neben der Modelldatei liegen oder in dem
+    Unterordner, den die Datei nennt. PNG bis 1024 Pixel; andere Größen werden auf die nächste
+    Zweierpotenz gestreckt (482 auf 512). Fehlt ein Bild, sagt es der Bericht, und diese Teile
+    bekommen die Textur des Originals.
+  - Knochen: Die Figur bewegt sich mit dem Original (Toad dreht den Kopf, bewegt Arme und Füße). Jeder
+    Teil folgt dem Knochen des Originals, der ihm am nächsten liegt. Hat die Figur ein Skelett
+    (Armature in Blender), folgt jedes Gelenk einem Knochen. Heißt ein Gelenk so wie ein Knochen des
+    Originals oder wie dessen Ende ("head" für "kinopio_head"), folgt es genau diesem. Der Bericht
+    zeigt die Zuordnung ("head -> ..."). Passt eine nicht, benenne das Gelenk in Blender um und rechne
+    neu. Die Namen der Knochen siehst du im exportierten Modell (kinopio.obj aus Texturen-exportieren.bat):
+    Jeder Teil dort heißt wie sein Knochen.
+  - Größe und Platz: Eine Figur, die höher als breit ist, wird so hoch wie das Original und steht auf
+    demselben Boden.
+  - Posen: Hat die Figur mehrere Fassungen desselben Teils (HandR00 bis HandR06 für verschiedene
+    Handhaltungen), nimmt es nur die erste; der Bericht nennt die weggelassenen. Eigene Animationen
+    der Figur nimmt es nicht, nur die Bewegungen des Originals.
+  - Dreiecke: Deine Figur hat etwa 21.000, ein Toad des DS einige hundert. Das kostet Rechenzeit in jedem
+    Bild (hier gemessen etwa 10 ms je Figur auf einem schnellen Prozessor), und das Spiel kann im Raum
+    damit langsamer werden. Wird es zu langsam, verkleinere die Figur in Blender mit dem Modifikator
+    "Decimate" (z. B. Ratio 0,2) und exportiere sie neu. Ab 6000 Dreiecken sagt es der Bericht.
+  - Neu und nur mit Testdaten und einem nachgebauten Toad-Skelett geprüft, nicht mit deinem Spiel und
+    nicht unter Windows: Schick mir die Zeilen zu kinopio aus dem Bericht und sag mir, was du siehst.
+
+In 0.25: config.json. Alle Pfade und Einstellungen stehen jetzt in einer Datei neben
+SM64DS-Recomp.exe (Abschnitt "config.json" weiter unten). Sie liegt schon im Paket und ist mit
+jedem Texteditor zu ändern.
+  - Trag den Pfad deines Dumps ein ("rom"), dann startet SM64DS-Recomp.exe ohne Fragen. Wählst du
+    ihn im Dateidialog, trägt das Programm ihn selbst ein.
+  - "start_game": "yes" startet das Spiel nach dem Bauen ohne Frage; mit "test_run_seconds": 0
+    entfällt auch der Testlauf. Gebaut wird nur, was sich geändert hat.
+  - Das Spiel (auch über Spielen.bat) liest seine Einstellungen beim Start aus config.json, und F10
+    speichert dorthin. Deine Kommentare (// ...) und deine Anordnung bleiben dabei erhalten.
+  - Hat die Datei einen Fehler, sagt SM64DS-Recomp.exe, in welcher Zeile und Spalte, und ändert
+    nichts. Das Spiel startet dann mit den Voreinstellungen und zeigt es im Fenster an.
+  - Bisher standen die Einstellungen in data\build\game_settings.txt. Die gibt es noch, aber nur mit
+    den Pfaden, die das Programm selbst schreibt. Startest du 0.25 mit einem data\-Ordner einer
+    älteren Version, übernimmt es dessen Einstellungen einmal in config.json (nur die, die dort
+    noch auf ihrer Voreinstellung stehen).
+  - Die älteren Abschnitte unten nennen die Einstellungen jetzt so, wie sie in config.json
+    stehen (z. B. "volume": 70, "pad": "xbox", "analog": false).
+  - Neu und nur mit Testdaten geprüft, nicht mit deinem Spiel und nicht unter Windows selbst.
+
+In 0.24: Sprache. Programm und Spiel starten jetzt auf Englisch; beides lässt sich umstellen.
+  - Sprache des Programms: Englisch oder Deutsch. In F10 die Zeile "Language" bzw. "Sprache". Das
+    gilt sofort für das Einstellungsfeld, die Hinweise im Fenster und den Fenstertitel, beim
+    nächsten Start auch für SM64DS-Recomp.exe (Fragen, Bericht).
+    Einmalig geht es auch mit:  SM64DS-Recomp.exe --language de
+  - Sprache des Spiels: Englisch, Französisch, Deutsch, Italienisch oder Spanisch (Texte, Menüs,
+    Sterne-Namen). In F10 die Zeile "Game text" bzw. "Spieltext": EN FR DE IT ES. Das Spiel liest
+    seine Sprache nur beim Start, wie auf dem DS. Darum startet es neu, wenn du F10 schließt: im
+    selben Fenster, von vorn wie beim Einschalten. Was du seit dem letzten Speichern im Spiel geschafft hast,
+    ist dann weg; der Spielstand selbst bleibt. Solange der Neustart ansteht, sagt F10 das in Orange.
+  - In config.json: "language": "en" oder "de", "game_language": "en", "fr", "de", "it" oder "es".
+  - Die Ordner im Paket und in data\ heißen weiter wie bisher (Spielen.bat, data\modelle,
+    data\textures\ersetzen ...).
+  - Neu und nur mit Testdaten geprüft, nicht mit deinem Spiel: Ob die Texte im Spiel wirklich die
+    Sprache wechseln, sieht man erst mit deinem Dump. Sag mir, wenn nicht.
+
+In 0.23: Die Draufsicht. Das kleine Bild unten rechts kann statt des Touchscreens die 3D-Welt
+von oben zeigen, mit Mario in der Mitte.
+  - Umschalten: V (Tastatur), den rechten Stick eine halbe Sekunde gedrückt halten (Gamepad, kurz
+    gedrückt tauscht er weiter die Bilder) oder in F10 die Zeile "Bild klein": "Touchscreen" oder
+    "Draufsicht". Bleibt gespeichert ("top_view" in config.json).
+  - In F10 außerdem: "Draufsicht" nah, mittel oder weit (wie viel um Mario zu sehen ist) und
+    "Ausrichtung": "dreht mit" (oben ist, wohin die Kamera schaut) oder "fest" (immer dieselbe
+    Richtung oben).
+  - Was über Mario liegt (Decken, Dächer, Baumkronen), schneidet die Draufsicht ab einer gewissen
+    Höhe weg, damit man ihn auch in Räumen sieht.
+  - Die Draufsicht zeigt sich nur in den Leveln, mit der Kamera des Spiels. In Menüs, im Titelbild,
+    in Minispielen (dort ist der Touchscreen groß) und solange die Kamera des Spiels noch nicht
+    gesehen wurde, bleibt das kleine Bild der Touchscreen.
+  - Solange sie zu sehen ist, ist der Touchscreen im kleinen Bild nicht zu bedienen und die Karte
+    des Spiels nicht zu sehen. Tab bzw. R3 kurz holt den Touchscreen groß, wie bisher.
+  - Das Spiel zeichnet seine Welt einmal; das Programm sieht jedem Dreieck noch einmal von oben zu.
+    Figuren, die das Spiel weglässt, weil sie außerhalb seiner Kamera stehen, zeichnet es in der Nähe
+    von Mario trotzdem. Was das Spiel weiter weg ganz weglässt, fehlt auch von oben. Partikel und
+    Dinge, die sich immer zur Kamera drehen (Bäume, Münzen), schauen weiter zur Kamera des Spiels.
+  - Gezeichnet wird die Draufsicht immer vom Prozessor, in der Größe des kleinen Bildes (1x bis 3x),
+    auch wenn das große Bild von der Grafikkarte kommt. Das kostet etwas Rechenzeit; ist das Spiel
+    damit zu langsam, schalte sie aus.
+  - Neu ausprobiert und nur mit Testdaten geprüft, nicht mit deinem Spiel: sag mir, was du siehst.
+    Im Protokoll (data\logs\game-window.log) stehen am Ende Zeilen "3D top view: ...".
+
+In 0.22: Eigene 3D-Modelle statt der des Spiels, zum Beispiel ein anderer Stern.
+  - Lege ein Modell (.dae oder .obj, etwa aus Blender) nach data\modelle und gib ihm den Namen des
+    Modells, das es ersetzen soll: obj_star.dae ersetzt den Stern (obj_star.bmd). Oder lege einen
+    Ordner mit diesem Namen an (data\modelle\obj_star\) und die Datei mit beliebigem Namen hinein.
+    Die Namen der Modelle stehen im Texturen-Export unter data\textures\export\3d.
+  - Den schon gesammelten (durchsichtigen) Stern zeigt das Spiel mit obj_star_kara.bmd: für ihn eine
+    Kopie als obj_star_kara.dae dazulegen.
+  - Modelle-einbauen.bat (neben SM64DS-Recomp.exe) rechnet sie um, nach data\modelle\gebaut; das
+    Spiel nimmt sie beim nächsten Start. Der Bericht sagt je Modell, was daraus wurde. Das normale
+    Bauen (SM64DS-Recomp.exe) rechnet sie auch um.
+  - Das neue Modell bekommt die Größe und den Platz des Originals (seine längste Seite wie die des
+    Originals, die Mitte an derselben Stelle), dessen Material (Textur, Glanz, Durchsichtigkeit)
+    und dessen Bewegung (das Drehen des Sterns). Eigene Texturen des Modells nimmt es nicht (seit 0.26
+    schon, siehe oben); für die des Spiels gibt es weiterhin data\textures\ersetzen. Teile, deren Material "Eye" oder "Auge" im Namen hat,
+    werden dunkel gezeichnet. Steht das Modell im Spiel verdreht, drehe es in Blender und rechne neu.
+  - Neue Modelle haben oft viel mehr Dreiecke als die des DS (mehrere Tausend; der DS zeichnet
+    höchstens 2048 je Bild). Mit eigenen Modellen nimmt das Spiel 16-mal so viele.
+  - Die umgerechneten Modelle bleiben bei dir: nicht weitergeben oder hochladen.
+
+In 0.21: Die Modelle (.obj) sind vollständig, und der Export liest auch die Archive.
+  - In 0.20 fehlten in den OBJ-Dateien fast alle Teile: Der Export ließ jeden Knochen weg, den das
+    Spiel nicht als "Billboard" zeichnet (Teile, die sich immer zur Kamera drehen), also fast alle.
+    Jetzt kommen alle Teile mit, die das Spiel zeichnet; ausgeblendete Materialien nicht.
+  - Der Export liest jetzt auch die Archive des Spiels (.narc, zum Beispiel ARCHIVE\arc0.narc). Ihre
+    Modelle und Bilder liegen in data\textures\export\3d\ARCHIVE\<Archiv>\... und 2d\ARCHIVE\...
+  - Geprüft mit Blenders eigenem Import (Blender 5.0): Teile, Flächen, Material, Textur und
+    Texturkoordinaten kommen an. In Blender: Datei, Importieren, Wavefront (.obj), nicht Datei,
+    Öffnen (das öffnet nur .blend-Dateien). Siehst du danach nichts, ist das Modell sehr groß oder
+    sehr klein: Maus über das Ansichtsfenster, Taste Pos1 (Alles anzeigen).
+  - Die Texturen des DS sind klein (oft 32 x 32 oder 64 x 64 Pixel). Bildbetrachter zeigen sie
+    vergrößert und verschwommen; das liegt nicht am Export. In Blender wirken sie pixelig-scharf,
+    wenn du im Material beim Bild-Knoten "Linear" auf "Closest" stellst.
+
+In 0.20: Texturen exportieren, bearbeiten und im Spiel ersetzen.
+  - Texturen-exportieren.bat (neben SM64DS-Recomp.exe) holt aus deinem ROM die Texturen aller
+    3D-Modelle (Mario, Level, Gegner, Gegenstände), die Modelle selbst und die 2D-Grafik (Karten
+    des Touchscreens, Menüs, Titelbilder, Schrift). Alles landet in data\textures\export:
+      3d\<Ordner im Spiel>\<Modell>\   die Texturen als PNG, dazu <Modell>.obj und .mtl
+      2d\<Ordner im Spiel>\             Bilder, Kachelblätter und Paletten als PNG
+      uebersicht.txt                     was wo liegt und was nicht ging, mit Grund
+    Das dauert je nach Rechner etwa eine Minute. Ein neuer Export ersetzt den alten.
+  - Die Modelle (.obj) öffnest du in Blender mit Datei, Importieren, Wavefront (.obj). Sie stehen
+    in der Ruhepose, mit ihren Texturen und je Knochen einem Teil.
+  - Jede Textur heißt nach dem Spiel und trägt hinter "__" eine Kennung aus 16 Zeichen, zum
+    Beispiel mario_body__3f9a0c1b2d4e5f60.png. Bearbeite sie in einem Bildprogramm und lege sie
+    nach data\textures\ersetzen (Unterordner sind erlaubt). Das Spiel zeichnet dann dein Bild statt
+    der originalen Textur, egal in welchem Modell und Level sie vorkommt. Den Namen vor "__" darfst
+    du ändern, die Kennung nicht.
+  - Größer geht auch: 2-, 4-, 8- oder 16-mal so groß wie das Original (höchstens 1024 x 1024
+    Pixel). Andere Größen werden passend umgerechnet. Durchsichtige Stellen bleiben durchsichtig.
+  - F5 im Spiel lädt die Bilder sofort neu: bearbeiten, speichern, F5, ansehen.
+  - Fehlt eine Textur im Export (manche entstehen erst im Spiel, etwa durch Animationen): Mit
+    "texture_dump": true in config.json schreibt das Spiel jede Textur, die es zeichnet,
+    einmal nach data\textures\gesehen, schon richtig benannt zum Ersetzen.
+  - Unbearbeitet zurückgelegt sieht eine Textur genau so aus wie vorher.
+  - Noch nicht: 2D-Grafik ersetzen (Menüs, Anzeigen). Die 2D-Bilder gibt es bisher nur zum Ansehen.
+  - Wichtig: Die Bilder und Modelle stammen aus deinem ROM. Sie sind nur für dich, nicht zum
+    Weitergeben oder Hochladen.
 
 In 0.19: Noch schneller in HD, und Auto passt sich dem Gerät an.
   - Das 2D-Bild (Menüs, Anzeigen, Hintergründe) braucht etwa ein Drittel weniger Rechenarbeit:
@@ -63,7 +235,7 @@ In 0.18: Schneller, auch auf schwächeren Geräten in HD.
     16-mal so viele wie beim DS.
   - Kann die Grafikkarte es nicht (zu alt, Treiberfehler), zeichnet wie bisher der Prozessor,
     ganz von selbst. In F10 gibt es dafür die neue Zeile "3D zeichnen": "Grafikkarte" oder
-    "Prozessor" (in game_settings.txt: renderer=gpu oder cpu). Ist sie grau, ist die
+    "Prozessor" (in config.json: "renderer": "gpu" oder "cpu"). Ist sie grau, ist die
     Grafikkarte nicht nutzbar; das Protokoll sagt warum.
   - Während die Grafikkarte zeichnet, rechnet der Prozessor das kleine DS-Bild nicht mehr
     nebenher mit, sondern nur, wenn es gebraucht wird (Bildschirmfoto mit F12).
@@ -105,7 +277,7 @@ In 0.16: Der rechte Stick dreht die Kamera.
   - Wo das Spiel die Kamera nur in acht festen Richtungen erlaubt, springt sie wie mit den Knöpfen
     um 45 Grad, gehalten nach einer kurzen Pause weiter.
   - Dreht sie dir falsch herum: in F10 unter "Kamera" auf "umgekehrt" stellen. In
-    game_settings.txt: camera_invert=0 oder 1.
+    config.json: "camera_invert": false oder true.
   - Hoch und runter am rechten Stick: siehe 0.17.
   - Wie beim linken Stick prüft das Programm die Adressen in deinem ROM; das Protokoll sagt es
     ("camera: ...").
@@ -120,7 +292,7 @@ In 0.15: Der linke Stick steuert Mario stufenlos, in jede Richtung und mit jeder
   - In Menüs, Gesprächen und im Pausenmenü wirkt der Stick weiter wie das Steuerkreuz.
   - Wer die Karte mit Maus oder Touchscreen berührt, steuert damit, solange er sie berührt.
   - In F10 gibt es die Zeile "Stick": "stufenlos" oder "8 Richtungen" (wie in 0.14, dann gilt
-    auch wieder die Zeile "Rennen"). In game_settings.txt: analog=1 oder 0.
+    auch wieder die Zeile "Rennen"). In config.json: "analog": true oder false.
   - Das Programm prüft beim ersten Level, ob dein ROM die erwarteten Adressen hat (die EU-Version,
     zu der die Decomp-Konfiguration passt). Wenn nicht, bleibt der Stick ein Steuerkreuz; das
     Protokoll sagt es ("analog: ...").
@@ -137,7 +309,7 @@ ohne Tastatur.
     (oder der Stick), A oder B schließt. Rechten Stick drücken (R3) tauscht die Bilder.
   - F10 hat auch eine Zeile "Vollbild"; sie bleibt gespeichert, das Spiel startet dann im Vollbild.
   - Der Touchscreen des Ally: Tippen auf das Bild der Karte wirkt wie der Touchscreen des DS.
-  - In game_settings.txt: pad=ds oder pad=xbox, stick_run=1 oder 0, fullscreen=1 oder 0.
+  - In config.json: "pad": "ds" oder "xbox", "stick_run" und "fullscreen": true oder false.
 
 In 0.13.1: 0.13 brach beim Bauen ab ("SDL3.dll ließ sich nicht neben das Spiel kopieren: File
 exists"), wenn neben dem Spiel schon eine SDL3.dll lag, z. B. aus einem übernommenen data-Ordner. Die
@@ -154,8 +326,8 @@ In 0.13: Ein großes Bild statt zwei übereinander, wie im Bild, das du geschick
   - In Menüs und Minispielen sind die Tasten und das Menü auf dem Touchscreen das Wichtige: Dann
     ist der Touchscreen groß (4:3 in der Mitte) und der obere Bildschirm klein. Das Programm
     erkennt die Szene des Spiels (Titel, Hauptmenü, Level, Minispiel ...) an den Klassen des
-    Decomp-Projekts. Die Liste der Szenen mit großem Touchscreen steht als "touch_scenes=" in
-    data\build\game_settings.txt; welche Szenen im Testlauf vorkamen, sagt der Bericht.
+    Decomp-Projekts. Die Liste der Szenen mit großem Touchscreen steht als "touch_scenes" in
+    config.json; welche Szenen im Testlauf vorkamen, sagt der Bericht.
   - Tab (oder den rechten Stick des Gamepads drücken) tauscht die beiden Bilder, bis zur
     nächsten Szene.
   - F10 hat neue Zeilen: Anordnung (ein Bild + Karte oder zwei Bilder übereinander wie bisher),
@@ -168,8 +340,8 @@ In 0.13: Ein großes Bild statt zwei übereinander, wie im Bild, das du geschick
 In 0.12: Das 3D-Bild in höherer Auflösung. Im Spielfenster öffnet F10 die Einstellungen:
 Ein Regler stellt die 3D-Auflösung von 1x (wie der DS, 256 x 192) bis 8x (2048 x 1536) ein, mit den
 Pfeiltasten links/rechts oder der Maus. "Auto" (Voreinstellung) nimmt die Stufe, die zur Größe des
-Fensters passt, im Vollbild also mehr. Die Wahl bleibt gespeichert ("resolution=" in
-data\build\game_settings.txt). Das 3D-Bild wird in Software auf allen Kernen des Prozessors
+Fensters passt, im Vollbild also mehr. Die Wahl bleibt gespeichert ("resolution" in
+config.json). Das 3D-Bild wird in Software auf allen Kernen des Prozessors
 gezeichnet, neben dem Spiel her; das Feld zeigt, wie viele Millisekunden ein Bild braucht (bei 60
 Bildern pro Sekunde sind 16 ms Platz). Menüs, Schrift und Karte (2D) bleiben in der Auflösung des DS.
 Der Testlauf zeichnet in seinen letzten 15 Sekunden zusätzlich in 4x; der Bericht sagt, wie lange
@@ -184,7 +356,7 @@ In 0.10: Ton. Musik und Geräusche spielt jetzt ein Nachbau des Sound-Treibers, 
 zweiten Prozessor des DS (ARM7) läuft: er liest die Musikstücke (Sequenzen), Instrumente und
 Klangdaten des Spiels aus dem Speicher und mischt 16 Kanäle wie die Sound-Hardware des DS, mit
 32728 Hz in Stereo. Im Fenster schaltet M den Ton aus und an; die Lautstärke steht als
-"volume=100" (Prozent, 0 = ohne Ton) in data\build\game_settings.txt. Der Testlauf nimmt seinen
+"volume": 100 (Prozent, 0 = ohne Ton) in config.json. Der Testlauf nimmt seinen
 Ton auf: data\logs\testlauf.wav (zum Anhören), und der Bericht sagt, wie viel davon hörbar war.
 
 In 0.9: Das Spiel sollte nicht mehr im Titelmenü hängen bleiben. Ursache: Die SDK-Version von
@@ -219,15 +391,20 @@ Tastatur (nach Lage der Tasten):
   Enter               Start
   Rücktaste           Select
   Tab                 großes und kleines Bild tauschen (bis zur nächsten Szene)
+  V                   kleines Bild: Touchscreen oder Draufsicht (die 3D-Welt von oben)
   F10                 Einstellungen: 3D-Auflösung (Auto, 1x bis 8x), 3D zeichnen (Grafikkarte
                       oder Prozessor), Anordnung, 16:9 oder 4:3, Größe des kleinen Bildes,
                       Vollbild, Gamepad-Tasten, Stick (stufenlos oder 8 Richtungen), Rennen mit
-                      dem Stick, Kamera (normal oder umgekehrt).
+                      dem Stick, Kamera (normal oder umgekehrt), kleines Bild (Touchscreen
+                      oder Draufsicht), Reichweite und Ausrichtung der Draufsicht, Sprache des
+                      Programms (English/Deutsch) und des Spiels (EN FR DE IT ES; das Spiel
+                      startet dann beim Schließen neu).
                       Pfeile hoch/runter: Zeile, links/rechts oder Maus: ändern. F10, Enter oder
                       Esc schließt (die Wahl bleibt gespeichert)
+  F5                  eigene Texturen aus data\textures\ersetzen neu laden
   F11                 Vollbild an/aus (Esc: Vollbild aus)
   F12                 Zustand des Spiels ins Protokoll schreiben, mit Bildschirmfoto (zur Fehlersuche)
-  M                   Ton aus/an (Lautstärke: "volume=" in data\build\game_settings.txt)
+  M                   Ton aus/an (Lautstärke: "volume" in config.json)
 Maus: linke Taste auf dem Bild des Touchscreens (klein unten rechts oder groß) = Touchscreen.
 Gamepad (XInput wie Xbox-Pads und der ROG Ally, PlayStation, Switch und andere, die SDL kennt):
   die vier Tasten rechts nach ihrer Lage wie beim DS (rechts A, unten B, oben X, links Y) oder,
@@ -238,7 +415,7 @@ Gamepad (XInput wie Xbox-Pads und der ROG Ally, PlayStation, Switch und andere, 
   drückt Y dazu). Rechter Stick: zur Seite Kamera drehen, je weiter, desto schneller (F10:
   "Kamera"); nach oben näher heran, nach unten weiter weg (nah, weit, Marios Augen).
   Linken Stick drücken = Einstellungen (Steuerkreuz wählt, A oder B schließt), rechten Stick
-  drücken = Bilder tauschen.
+  drücken = Bilder tauschen, rechten Stick eine halbe Sekunde halten = Draufsicht an/aus.
 Beenden: das Spielfenster schließen. Das schwarze Konsolenfenster daneben gehört dazu
 (bitte offen lassen); das Protokoll steht in data\logs\game-window.log.
 
@@ -250,14 +427,16 @@ Benutzung
 2. SM64DS-Recomp.exe doppelklicken.
    Windows SmartScreen kann "Der Computer wurde durch Windows geschützt" melden, weil das
    Programm nicht signiert ist: "Weitere Informationen" und dann "Trotzdem ausführen".
-3. Im Dateidialog deinen Dump auswählen.
-4. Beim nächsten Start fragt das Programm, ob es denselben Dump wieder verwenden soll.
-   Einen anderen Dump wählst du mit:  SM64DS-Recomp.exe --choose-rom
+3. Im Dateidialog deinen Dump auswählen. Oder vorher seinen Pfad in config.json eintragen
+   ("rom", siehe unten).
+4. Beim nächsten Start nimmt das Programm den Dump aus config.json, ohne zu fragen.
+   Einen anderen Dump wählst du mit:  SM64DS-Recomp.exe --choose-rom  (oder in config.json)
 
 Von einer älteren Version umsteigen: Den Ordner tools\{LLVM_MINGW}\ aus dem
 alten Ordner in den tools\-Ordner der neuen Version verschieben, dann wird der Compiler nicht
 noch einmal geladen. Die Datei data\learned_entries.txt kann mit in den neuen data\-Ordner
-(den Ordner vorher anlegen); dann muss nichts neu gelernt werden.
+(den Ordner vorher anlegen); dann muss nichts neu gelernt werden. Ab 0.25 kopierst du deine
+config.json über die der neuen Version; dann bleiben ROM-Pfad und Einstellungen.
 
 
 Deine Daten
@@ -276,7 +455,66 @@ Alles, was aus dem ROM entsteht, liegt im Ordner data\ neben dem Programm:
   data\learned_entries.txt  im Testlauf gelernte Einsprünge (darf gelöscht werden)
   data\report.txt der Bericht
 Diese Dateien stammen aus deinem Spiel: bitte nicht weitergeben.
-Den Ordner data\ kannst du jederzeit löschen; das Programm legt ihn neu an.
+Den Ordner data\ kannst du jederzeit löschen; das Programm legt ihn neu an. config.json liegt
+nicht darin und bleibt.
+
+
+config.json: Pfade und Einstellungen
+------------------------------------
+Neben SM64DS-Recomp.exe liegt config.json (mit --data ORDNER in diesem Ordner), alle Einstellungen
+auf ihrer Voreinstellung; fehlt sie, legt das Programm sie an. Ändern mit jedem Texteditor (z. B.
+Rechtsklick, "Öffnen mit", Editor). SM64DS-Recomp.exe liest sie bei jedem Start, das Spiel auch, und
+F10 im Spiel schreibt seine Änderungen hinein. So sieht sie aus (gekürzt):
+
+  {
+    "rom": "C:/Users/Name/Downloads/Super Mario 64 DS (Europe).nds",
+    "data": "data",
+    "test_run_seconds": 60,
+    "start_game": "ask",
+
+    "language": "de",
+    "volume": 100,
+    "fullscreen": false
+  }
+
+Regeln:
+  - Text in Anführungszeichen, Zahlen ohne, an und aus als true und false.
+  - Nach jedem Eintrag außer dem letzten ein Komma.
+  - Pfade mit / oder mit doppeltem \\ ("C:\\Spiele\\Mario.nds"); einfache \ gehen meistens auch.
+    Relative Pfade gelten ab dem Ordner von config.json ("Mario.nds" = neben dem Programm).
+  - Kommentare mit // oder /* */ sind erlaubt und bleiben erhalten.
+  - Ein Fehler (fehlendes Komma, Anführungszeichen ...): SM64DS-Recomp.exe sagt Zeile und Spalte
+    und ändert nichts. Gelöscht legt das Programm die Datei mit den Voreinstellungen neu an.
+  - Optionen beim Start (--rom, --data, --language, --game-seconds) gelten nur für diesen Start.
+
+Für SM64DS-Recomp.exe:
+  rom               Pfad deines Dumps (.nds). Leer: das Programm fragt und trägt ihn ein.
+  data              Ordner für alles, was aus dem ROM entsteht (Voreinstellung "data").
+  arm7_bios         Pfad des ARM7-BIOS deiner Konsole, nur für verschlüsselte Dumps.
+  test_run_seconds  Länge des Testlaufs in Sekunden (60; 0 = kein Testlauf).
+  start_game        nach dem Bauen das Spiel starten: "ask" (fragen), "yes" oder "no".
+Für das Spiel (bis auf scale, volume, touch_scenes und texture_dump auch in F10):
+  language          Sprache des Programms: "en" oder "de"
+  game_language     Sprache des Spiels: "en", "fr", "de", "it" oder "es"
+  fullscreen        Vollbild: true oder false
+  scale             Fenstergröße beim Start: 1, 2, 3 ... (0 = passend zum Bildschirm)
+  volume            Lautstärke in Prozent (0 = ohne Ton, bis 400)
+  resolution        3D-Auflösung: 1 bis 8 (mal die des DS) oder "auto" (passend zum Fenster)
+  renderer          3D zeichnen: "gpu" (Grafikkarte) oder "cpu" (Prozessor)
+  layout            "single" (ein großes Bild, das andere klein unten rechts) oder "dual"
+  aspect            das große Bild: "16:9" oder "4:3"
+  map_size          Höhe des kleinen Bildes in Prozent der Fensterhöhe (15 bis 50)
+  touch_scenes      Szenen mit großem Touchscreen (leer = Voreinstellung, siehe "In 0.13")
+  pad               Gamepad-Tasten: "ds" (nach Lage) oder "xbox" (nach Beschriftung)
+  analog            linker Stick stufenlos (true) oder in 8 Richtungen (false)
+  stick_run         bei "analog": false rennt der Stick ganz gedrückt (true) oder nicht (false)
+  camera_invert     rechter Stick dreht die Kamera umgekehrt (true) oder normal (false)
+  top_view          kleines Bild: Draufsicht (true) oder Touchscreen (false)
+  top_zoom          Reichweite der Draufsicht: "near", "middle" oder "far"
+  top_turn          Draufsicht dreht mit der Kamera (true) oder bleibt fest (false)
+  texture_dump      jede gezeichnete Textur nach data\textures\gesehen schreiben (true/false)
+Einträge, die mit _ anfangen (wie "_info"), sind Notizen. Unbekannte Namen (vertippt?) nennt der
+Bericht; sie werden übergangen.
 
 
 Wenn etwas schiefgeht
@@ -287,14 +525,21 @@ Wenn etwas schiefgeht
 - Das Bauen kann langsamer sein, während der Virenscanner die neuen Dateien prüft.
 - "Das ROM ist verschlüsselt": Manche Dumps enthalten die Secure Area verschlüsselt. Dann
   fragt das Programm nach dem ARM7-BIOS deiner eigenen Konsole (z. B. biosnds7.rom, mit
-  GodMode9 oder einem DS-Dumper von deiner Konsole gesichert).
+  GodMode9 oder einem DS-Dumper von deiner Konsole gesichert) und trägt den Pfad in config.json
+  ein ("arm7_bios").
 
 
 Inhalt und Lizenzen
 -------------------
 SM64DS-Recomp.exe   dieses Projekt (Starterprogramm mit eingebautem Recompiler)
+LIESMICH.txt        diese Datei; README.txt ist die englische Fassung
+config.json         Pfad deines Dumps und alle Einstellungen (siehe oben), mit jedem Texteditor
 runtime\            dieses Projekt: Quelltext der Runtime, aus dem das Spielprogramm gebaut wird
 Spielen.bat         wird beim ersten Bauen angelegt: startet data\build\SM64DS-Game.exe
+Texturen-exportieren.bat
+                    holt Texturen, Modelle und 2D-Grafik aus deinem ROM (data\textures\export)
+Modelle-einbauen.bat
+                    rechnet deine eigenen Modelle aus data\modelle für das Spiel um
 sdl3\               SDL {SDL3_VERSION} (Fenster, Eingabe), unverändert, zlib-Lizenz
                     https://github.com/libsdl-org/SDL
                     licenses\SDL3-LICENSE.txt

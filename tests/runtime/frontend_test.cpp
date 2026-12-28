@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <initializer_list>
 #include <sstream>
 #include <thread>
@@ -15,6 +16,7 @@
 #include "camera_stick.hpp"
 #include "arm7.hpp"
 #include "fixtures.hpp"
+#include "config_json.hpp"
 #include "frontend.hpp"
 #include "game.hpp"
 #include "gpu2d.hpp"
@@ -22,6 +24,7 @@
 #include "hw.hpp"
 #include "scene.hpp"
 #include "test.hpp"
+#include "top_view.hpp"
 
 #ifdef RECOMP_HAVE_SDL3
 #include <SDL3/SDL.h>
@@ -179,6 +182,30 @@ TEST(pad_settings) {
     CHECK(ss.str() == "# first line\n# second line\npad=xbox\n");
     in.close();
     std::filesystem::remove(file);
+}
+
+TEST(top_view_settings) {
+    CHECK_EQ(ds::parse_top_zoom("nah"), 0);
+    CHECK_EQ(ds::parse_top_zoom(" Mittel "), 1);
+    CHECK_EQ(ds::parse_top_zoom("far"), 2);
+    CHECK_EQ(ds::parse_top_zoom("2"), 2);
+    CHECK_EQ(ds::parse_top_zoom("3"), -1);
+    CHECK_EQ(ds::parse_top_zoom("ganz weit"), -1);
+    ds::UiLang lang = ds::UiLang::En;
+    CHECK(ds::parse_ui_lang(" Deutsch ", lang) && lang == ds::UiLang::De);
+    CHECK(ds::parse_ui_lang("EN", lang) && lang == ds::UiLang::En);
+    CHECK(!ds::parse_ui_lang("fr", lang) && lang == ds::UiLang::En);
+    CHECK_EQ(ds::parse_game_language("en"), 1);
+    CHECK_EQ(ds::parse_game_language("Francais"), 2);
+    CHECK_EQ(ds::parse_game_language("deutsch"), 3);
+    CHECK_EQ(ds::parse_game_language("IT"), 4);
+    CHECK_EQ(ds::parse_game_language("spanisch"), 5);
+    CHECK_EQ(ds::parse_game_language("5"), 5);
+    CHECK_EQ(ds::parse_game_language("ja"), -1);
+    CHECK_EQ(ds::parse_game_language("0"), -1);
+    CHECK(std::string(ds::game_language_key(3)) == std::string("de"));
+    CHECK(std::string(ds::game_language_key(0)) == std::string("en"));
+    CHECK(std::string(ds::game_language_name(5)) == std::string("Espanol"));
 }
 
 #ifdef RECOMP_HAVE_SDL3
@@ -940,7 +967,7 @@ TEST(window_gamepad) {
         CHECK(text.find("\nstick_run=0\n") != std::string::npos);
         CHECK(text.find("\nanalog=0\n") != std::string::npos);
         CHECK(text.find("\ncamera_invert=1\n") != std::string::npos);
-        CHECK(text.find("# (nach Beschriftung") != std::string::npos);
+        CHECK(text.find("# (by their letters") != std::string::npos);
     }
 
     // xbox: by the letters. Bottom is A, right is B, left is X, top is Y.
@@ -997,6 +1024,327 @@ TEST(window_gamepad) {
     }
     std::filesystem::remove(file);
     ds::apply_input({});    ds::set_camera_invert(false);
+}
+
+// The top view in the small picture: V switches it, the touchscreen stays until the game's camera was
+// seen, then the top view's picture shows there and the mouse touches nothing on it; the panel's three
+// rows (what the small picture shows, how far, its up), R3 held (briefly it swaps as before); the
+// settings saved.
+TEST(window_top_view) {
+    recomp::Cpu cpu = fresh();
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_top_view_test.txt";
+    std::ofstream(file, std::ios::binary) << "scale=2\n";
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    ds::screens.a_top = true;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.top_view && !v.top_shown);
+    CHECK(!ds::gpu3d_top_view());
+    CHECK_EQ(v.top_zoom, 1);
+    CHECK(v.top_turn);
+    push_key(SDL_SCANCODE_V, true);
+    push_key(SDL_SCANCODE_V, false);
+    ds::screens.bottom.fill(0xFF0000FBu);
+    ds::screens.frame = 40;
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.top_view);
+    CHECK(ds::gpu3d_top_view());
+    CHECK(!v.top_shown);  // the game's camera not seen yet: the touchscreen
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // V is no DS button
+    const int sx = static_cast<int>(v.small[0] + v.small[2] / 2), sy = static_cast<int>(v.small[1] + v.small[3] / 2);
+    int w = 0, h = 0;
+    std::vector<uint32_t> px = ds::frontend_capture(w, h);
+    if (w == 684 && h == 384) CHECK_EQ(px[sy * 684 + sx], 0xFF0000FBu);
+
+    // The game's camera (Camera::Render, then its view matrix installed) and the top view's picture.
+    constexpr uint32_t kCam = 0x02200000;
+    const int32_t view[12] = {0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000, 0, 0, 0};
+    for (uint32_t i = 0; i < 12; ++i) recomp::write32(cpu, kCam + 0x50 + 4 * i, static_cast<uint32_t>(view[i]));
+    recomp::write32(cpu, kCam + 0x80 + 8, static_cast<uint32_t>(-0x100000));  // looking down -Z
+    cpu.r[0] = kCam;
+    hle_top_camera(cpu);
+    cpu.r[0] = kCam + 0x50;
+    hle_top_view_matrix(cpu);
+    CHECK(ds::top_view_ready());
+    ds::top_screen.pixels.assign(256 * 192, 0xFF00FB00u);
+    ds::top_screen.scale = 1;  // the small picture is 115 pixels high: 1x
+    ds::screens.frame = ds::top_screen.frame = 41;
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.top_shown);
+    px = ds::frontend_capture(w, h);
+    if (w == 684 && h == 384) CHECK_EQ(px[sy * 684 + sx], 0xFF00FB00u);
+    push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, static_cast<float>(sx), static_cast<float>(sy));
+    CHECK(update());
+    CHECK(!ds::arm7_input.touching);
+    push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, static_cast<float>(sx), static_cast<float>(sy));
+    CHECK(update());
+
+    // The panel: three up from the first row (past the two languages) is the top view's up (fixed), then
+    // its reach (far), then the small picture (the touchscreen again).
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.panel);
+    CHECK(v.rows[14][1] + v.rows[14][3] < v.big[1] + v.big[3]);  // the last row in the picture
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT,
+                           SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 11);
+    CHECK(!v.top_turn);
+    CHECK_EQ(v.top_zoom, 2);
+    push_key(SDL_SCANCODE_UP, true);
+    push_key(SDL_SCANCODE_UP, false);
+    push_key(SDL_SCANCODE_LEFT, true);
+    push_key(SDL_SCANCODE_LEFT, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 10);
+    CHECK(!v.top_view && !v.top_shown);
+    CHECK(!ds::gpu3d_top_view());
+    push_key(SDL_SCANCODE_ESCAPE, true);
+    push_key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(update());
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        CHECK(text.find("\ntop_view=0\n") != std::string::npos);
+        CHECK(text.find("\ntop_zoom=far\n") != std::string::npos);
+        CHECK(text.find("\ntop_turn=0\n") != std::string::npos);
+    }
+
+    // The gamepad: R3 held switches it on, briefly it swaps the pictures (the top view waits meanwhile).
+    {
+        VirtualPad pad;
+        CHECK(update());
+        pad.button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
+        CHECK(update());
+        std::this_thread::sleep_for(std::chrono::milliseconds(550));
+        CHECK(update());
+        CHECK(ds::frontend_view(v));
+        CHECK(v.top_view);
+        pad.button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, false);
+        CHECK(update());
+        CHECK(ds::frontend_view(v));
+        CHECK(!v.touch_big);  // held: no swap
+        CHECK(ds::gpu3d_top_view());
+        pad.press(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        CHECK(ds::frontend_view(v));
+        CHECK(v.touch_big);
+        CHECK(!v.top_shown);
+        CHECK(!ds::gpu3d_top_view());
+        pad.press(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        CHECK(ds::frontend_view(v));
+        CHECK(!v.touch_big);
+        CHECK(ds::gpu3d_top_view());
+    }
+    ds::frontend_close();
+    CHECK(!ds::gpu3d_top_view());
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        CHECK(ss.str().find("\ntop_view=1\n") != std::string::npos);
+    }
+    std::filesystem::remove(file);
+    ds::top_screen.scale = 0;
+    ds::apply_input({});
+    ds::scene_reset();
+}
+
+// The two languages in the panel: the program's at once (and saved), the game's once the panel closes,
+// and then the window stays for the game started again.
+TEST(window_languages) {
+    [[maybe_unused]] recomp::Cpu cpu = fresh();
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_languages_test.txt";
+    std::ofstream(file, std::ios::binary) << "scale=2\n";
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    CHECK(ds::frontend_view(v));
+    CHECK(v.ui_lang == ds::UiLang::En);  // the defaults: English, the game in English
+    CHECK_EQ(v.game_language, 1);
+    CHECK(!v.restart_pending);
+    CHECK(std::string(ds::tr("Settings", "Einstellungen")) == std::string("Settings"));
+    int language = 0;
+    CHECK(!ds::frontend_restart_requested(language));
+
+    // The last row (up from the first): the game's language, German two to the right. Not while the panel is open.
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.panel);
+    CHECK_EQ(v.row, 14);
+    CHECK_EQ(v.game_language, 3);
+    CHECK(v.restart_pending);
+    CHECK(!ds::frontend_restart_requested(language));
+    CHECK(v.rows[14][1] + v.rows[14][3] < v.big[1] + v.big[3]);
+    // Back to English and on to Italian: still another one.
+    for (SDL_Scancode k : {SDL_SCANCODE_LEFT, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    // The row above: the program's language, German at once.
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.row, 13);
+    CHECK(v.ui_lang == ds::UiLang::De);
+    CHECK_EQ(v.game_language, 4);
+    CHECK(std::string(ds::tr("Settings", "Einstellungen")) == std::string("Einstellungen"));
+    push_key(SDL_SCANCODE_ESCAPE, true);
+    push_key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK(ds::frontend_restart_requested(language));
+    CHECK_EQ(language, 4);
+    CHECK(!ds::frontend_restart_requested(language));  // once
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        CHECK(text.find("\nlanguage=de\n") != std::string::npos);
+        CHECK(text.find("\ngame_language=it\n") != std::string::npos);
+        CHECK(text.find("# Sprache des Programms") != std::string::npos);  // the comments in the language chosen
+    }
+
+    // The game started again: frontend_open keeps the window as it is, now with Italian running.
+    options.game_language = 4;
+    options.ui_lang = ds::UiLang::En;  // what the window chose stays
+    CHECK(ds::frontend_open(options));
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK_EQ(v.game_language, 4);
+    CHECK(!v.restart_pending);
+    CHECK(v.ui_lang == ds::UiLang::De);
+    CHECK(!ds::frontend_restart_requested(language));
+    // The same language chosen again before closing: no restart.
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK(!ds::frontend_restart_requested(language));
+    ds::frontend_close();
+    std::filesystem::remove(file);
+    ds::set_ui_lang(ds::UiLang::En);
+    ds::apply_input({});
+    ds::scene_reset();
+}
+
+// F10 into config.json: the values that change in place, the others after the last one; the player's
+// comments, layout and paths with single backslashes stay. A file with an error stays as it is, with a
+// notice in the window, as one at the start (config.json could not be read).
+TEST(window_saves_into_config_json) {
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_window_config.json";
+    const std::string mine = "{\n  // mine\n  \"rom\": \"C:\\Spiele\\Mario.nds\",\n  \"volume\": 80,\n  \"top_zoom\": \"nah\"\n}\n";
+    std::ofstream(file, std::ios::binary) << mine;
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    options.start_notice = "config.json: test";
+    options.top_view = true;  // its rows only change with it on
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::FrontendView v;
+    CHECK(ds::frontend_view(v));
+    CHECK(v.notice == "config.json: test");
+    // Up from the first row: the program's language (German), the top view's up (fixed), its reach (far).
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP,
+                           SDL_SCANCODE_RIGHT, SDL_SCANCODE_ESCAPE}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(!v.panel);
+    CHECK(v.ui_lang == ds::UiLang::De);
+    auto read = [&] {
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    std::string text = read();
+    CHECK(text.find("  // mine\n  \"rom\": \"C:\\Spiele\\Mario.nds\",\n  \"volume\": 80,\n  \"top_zoom\": \"far\",\n") != std::string::npos);
+    std::vector<ds::ConfigValue> values;
+    ds::ConfigError error;
+    CHECK(ds::parse_config(text, values, error));
+    std::map<std::string, std::string> got;
+    for (const ds::ConfigValue& m : values) got[m.key] = m.text;
+    CHECK(got["rom"] == "C:\\Spiele\\Mario.nds");
+    CHECK(got["language"] == "de");
+    CHECK(got["top_turn"] == "0");
+    CHECK(got["top_zoom"] == "far");
+    CHECK(got["volume"] == "80");
+    CHECK(text.find("\"top_turn\": false") != std::string::npos);  // as JSON's true/false
+
+    // Broken by hand (the comma after 80 is missing): nothing is written, the window says so. The panel
+    // opens on the row it closed on (the reach): two down is the program's language, English again.
+    const std::string broken = "{\n  \"volume\": 80\n  \"pad\": \"ds\"\n}\n";
+    std::ofstream(file, std::ios::binary) << broken;
+    push_key(SDL_SCANCODE_F10, true);
+    push_key(SDL_SCANCODE_F10, false);
+    for (SDL_Scancode k : {SDL_SCANCODE_DOWN, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_ESCAPE}) {
+        push_key(k, true);
+        push_key(k, false);
+    }
+    CHECK(update());
+    CHECK(ds::frontend_view(v));
+    CHECK(v.ui_lang == ds::UiLang::En);
+    CHECK(read() == broken);
+    CHECK(v.notice.find("config.json has an error in line 3") != std::string::npos);
+    ds::frontend_close();
+    std::filesystem::remove(file);
+    ds::set_ui_lang(ds::UiLang::En);
+    ds::apply_input({});
+    ds::scene_reset();
 }
 
 #endif

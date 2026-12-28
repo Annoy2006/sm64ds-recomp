@@ -14,6 +14,7 @@
 #include "camera_stick.hpp"
 #include "card.hpp"
 #include "gpu3d.hpp"
+#include "model_pack.hpp"
 #include "workers.hpp"
 #include "io.hpp"
 #include "rom_files.hpp"
@@ -26,7 +27,9 @@
 #include "runtime.hpp"
 #include "snd_driver.hpp"
 #include "spu.hpp"
+#include "texture_pack.hpp"
 #include "threads.hpp"
+#include "top_view.hpp"
 
 namespace ds {
 
@@ -41,6 +44,7 @@ struct Run {
     std::atomic<bool> time_up{false};
     uint64_t next_shot = 0;  // the frame of the next screenshot
     bool stopping = false;  // a limit was reached: the Fatal that unwinds the game is the regular end
+    bool restarting = false;  // ... or the window asked for another game language
     std::string stop_reason;
     size_t script_started = 0;  // scripted inputs logged as started
     int script_active = -1;     // the inputs held now, as a key (-1: none applied yet)
@@ -59,6 +63,7 @@ struct Run {
     WavWriter wav;
 };
 Run* run = nullptr;
+int restart_language = 1;
 
 void pump_audio(bool force = false) {
     if (!force && display.frames == run->audio_frame) return;
@@ -314,6 +319,15 @@ void on_poll(recomp::Cpu& cpu) {
     if (!run->options.crash_test.empty() && display.frames >= 3) crash_test(run->options.crash_test);
     pump_audio();
     if (run->options.window && !frontend_update()) stop("window closed");
+    int language = 0;
+    if (!(run->options.window && frontend_restart_requested(language)) && run->options.restart_at &&
+        display.frames >= run->options.restart_at)
+        language = run->options.restart_language;
+    if (language > 0) {
+        restart_language = language;
+        run->restarting = true;
+        stop(std::string("the game starts again in another language (") + game_language_name(language) + ")");
+    }
     if (run->options.window && frontend_snapshot_requested()) {
         // While the graphics card draws the 3D, the DS's own picture is made without it: a few frames
         // with it first, for the screenshot.
@@ -469,6 +483,10 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
         return kGameSetup;
     }
 
+    if (!options.textures_dir.empty() || !options.textures_seen_dir.empty())
+        tex3d::texture_pack_open(options.textures_dir, options.textures_seen_dir);
+    model_pack_open(options.models_dir);
+
     // High resolution: the window sets it as it opens (Auto or the setting) and with F10; without one, as the
     // options say, from resolution_at on.
     gpu3d_set_hires_scale(1);
@@ -514,6 +532,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     } catch (const std::exception& e) {
         if (state.stopping) {
             end = state.stop_reason;
+            if (state.restarting) result = kGameRestart;
         } else {
             end = std::string("error: ") + e.what();
             result = kGameFailed;
@@ -524,9 +543,11 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     poll_hook = nullptr;
     pump_audio(true);
     state.wav.close();
-    if (options.window) frontend_close();
+    if (options.window && result != kGameRestart) frontend_close();
     stall_stats.at_end = state.stalled;
     log("end: " + end);
+    if (model_pack_active()) log("models: " + std::to_string(model_pack_hits()) + " display lists drawn as replacements");
+    model_pack_close();
     if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
         log("could not write " + (options.screenshot_dir / "last.png").string());
     if (!options.screenshot_dir.empty() && hires_screen.scale > 0 && (hires_screen.scale > 1 || hires_screen.width > kScreenWidth)) {
@@ -537,9 +558,12 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     gpu3d_set_hires_scale(1);
     gpu3d_set_wide(false);
     gpu3d_hires_idle();
+    tex3d::texture_pack_close();
     run = nullptr;
     return result;
 }
+
+int restart_game_language() { return restart_language; }
 
 std::string game_report(recomp::Cpu& cpu) {
     std::string s;
@@ -579,6 +603,19 @@ std::string game_report(recomp::Cpu& cpu) {
     if (gpu3d_stats.wide_lists) {
         std::snprintf(buf, sizeof buf, "3D widescreen: %llu lists made 16:9, %llu of them with the view widened at the sides\n",
                       static_cast<unsigned long long>(gpu3d_stats.wide_lists), static_cast<unsigned long long>(gpu3d_stats.widened_lists));
+        s += buf;
+    }
+    if (gpu3d_stats.top_lists) {
+        const TopViewStats ts = top_view_stats();
+        std::snprintf(buf, sizeof buf, "3D top view: %llu lists (%.0f polygons each), %llu box tests inside only for it\n",
+                      static_cast<unsigned long long>(gpu3d_stats.top_lists),
+                      static_cast<double>(gpu3d_stats.top_polygons) / static_cast<double>(gpu3d_stats.top_lists),
+                      static_cast<unsigned long long>(gpu3d_stats.top_boxes));
+        s += buf;
+        std::snprintf(buf, sizeof buf,
+                      "3D top view: %llu camera frames, %llu views from above, %llu other views, %llu actors drawn out of sight\n",
+                      static_cast<unsigned long long>(ts.cameras), static_cast<unsigned long long>(ts.matrices),
+                      static_cast<unsigned long long>(ts.other_views), static_cast<unsigned long long>(ts.drawn_anyway));
         s += buf;
     }
     const CameraStats& cs = camera_stats();

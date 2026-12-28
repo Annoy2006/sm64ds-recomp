@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "tool_lang.hpp"
+
 namespace fs = std::filesystem;
 
 namespace launcher {
@@ -27,7 +29,7 @@ bool read_all(const fs::path& p, std::string& out) {
 
 Placed place_copy(const fs::path& from, const fs::path& to) {
     std::string bytes;
-    if (!read_all(from, bytes)) throw std::runtime_error(u8(from) + " ließ sich nicht lesen");
+    if (!read_all(from, bytes)) throw std::runtime_error(u8(from) + toollang::tr(" could not be read", " ließ sich nicht lesen"));
     std::error_code ec;
     std::string old;
     if (fs::is_regular_file(to, ec) && read_all(to, old) && old == bytes) return Placed::Same;
@@ -41,7 +43,7 @@ Placed place_copy(const fs::path& from, const fs::path& to) {
         f.close();
         if (!f) {
             fs::remove(part, ec);
-            throw std::runtime_error(u8(part) + " ließ sich nicht schreiben");
+            throw std::runtime_error(u8(part) + toollang::tr(" could not be written", " ließ sich nicht schreiben"));
         }
     }
     fs::rename(part, to, ec);
@@ -49,7 +51,7 @@ Placed place_copy(const fs::path& from, const fs::path& to) {
     const std::string why = ec.message();
     fs::remove(part, ec);
     if (fs::is_regular_file(to, ec)) return Placed::KeptOld;
-    throw std::runtime_error(u8(to) + " ließ sich nicht anlegen: " + why);
+    throw std::runtime_error(u8(to) + toollang::tr(" could not be made: ", " ließ sich nicht anlegen: ") + why);
 }
 
 }  // namespace launcher

@@ -11,6 +11,7 @@
 """
 
 import pathlib
+import json
 import re
 import shutil
 import struct
@@ -138,10 +139,10 @@ def main():
 
     # 2. Config fits: recompile everything.
     out = launcher(*common, "--decomp-config", config, expect=0)
-    expect_text(out, "Spielcode:       ASMP (Europa), Revision 1", "Header-Prüfsumme: ok",
-                f"Module mit gleicher Prüfsumme: {len(binaries)} von {len(binaries)}", "Sie passt zu deinem ROM",
-                "Module:                          5", "Funktionen:                      20",
-                "Zusätzliche Einsprünge:          3", "Aufrufe an unbekannte Adressen:  2")
+    expect_text(out, "Language: English", "Game code:       ASMP (Europe), Revision 1", "Header checksum: ok",
+                f"Modules with the same checksum: {len(binaries)} of {len(binaries)}", "It fits your ROM",
+                "Modules:                         5", "Functions:                       20",
+                "Extra entries:                   3", "Calls to unknown addresses:      2")
     gen = data / "gen"
     if not (gen / "modules.cpp").exists() or not (data / "report.txt").exists():
         sys.exit("launcher wrote no modules.cpp or report.txt")
@@ -158,22 +159,111 @@ def main():
     shutil.copy(config, wrong)
     write_hashes(wrong, binaries, wrong={"ov001"})
     out = launcher(*common, "--decomp-config", wrong, expect=1)
-    expect_text(out, "Module mit gleicher Prüfsumme: 4 von 5", "Abweichend: ov001", "Sie passt nicht",
-                "dsd init ist fehlgeschlagen")
+    expect_text(out, "Modules with the same checksum: 4 of 5", "Different: ov001", "It does not fit",
+                "dsd init failed")
 
     # 3b. dsd cannot extract a file that only has a header.
     out = launcher("--rom", rom, "--data", WORK / "data2", "--dsd", dsd, expect=1)
-    expect_text(out, "dsd konnte das ROM nicht entpacken")
+    expect_text(out, "dsd could not extract the ROM")
 
     # 3c. Another game, and a broken header.
     other = WORK / "other.nds"
     fake_rom(other, game_code=b"AMCE")
-    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "Das ist kein Super Mario 64 DS")
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "This is not Super Mario 64 DS")
     broken = WORK / "broken.nds"
     fake_rom(broken, break_crc=True)
     expect_text(launcher("--rom", broken, *common[2:], "--decomp-config", config, expect=0),
-                "WARNUNG: Der Header ist beschädigt")
+                "WARNING: The header is damaged")
     print("launcher: error paths ok")
+
+    # 3d. German: chosen with --language, or in config.json (by hand or with F10 in the game; with --data the
+    # file is in that folder). Only "language" in it: the rest are the defaults.
+    out = launcher("--rom", broken, *common[2:], "--decomp-config", config, "--language", "de", expect=0)
+    expect_text(out, "Sprache: Deutsch", "Spielcode:       ASMP (Europa)", "WARNUNG: Der Header ist beschädigt",
+                "Sie passt zu deinem ROM", "Funktionen:                      20")
+    (WORK / "data3/config.json").write_text('{"language": "de"}\n')
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", expect=1), "Das ist kein Super Mario 64 DS",
+                f"Einstellungen: {WORK / 'data3/config.json'}\n")
+    expect_text(launcher("--rom", other, "--data", WORK / "data3", "--language", "en", expect=1), "This is not Super Mario 64 DS")
+    if (WORK / "data3/config.json").read_text() != '{"language": "de"}\n':
+        sys.exit("the launcher rewrote config.json")
+    # A data folder from before 0.25: its settings (game_settings.txt, settings.txt) go into the new config.json.
+    old = WORK / "data4"
+    (old / "build").mkdir(parents=True)
+    (old / "build/game_settings.txt").write_text("rom=/somewhere/old.nds\nlanguage=de\nvolume=55\ntop_view=1\nlog=/x\n")
+    out = launcher("--rom", other, "--data", old, expect=1)
+    expect_text(out, "Das ist kein Super Mario 64 DS", f"Einstellungen: {old / 'config.json'} (eben angelegt",
+                "Die Einstellungen einer älteren Version (data\\build\\game_settings.txt) stehen jetzt in config.json.")
+    made = json.loads((old / "config.json").read_text())
+    if made.get("language") != "de" or made.get("volume") != 55 or made.get("top_view") is not True \
+            or made.get("rom") != "/somewhere/old.nds" or "log" in made or made.get("pad") != "ds":
+        sys.exit(f"the old settings did not go into config.json: {made}")
+    # The same with the package's config.json already there (all defaults, the ROM's path put in by hand):
+    # only what is still the default is taken over, once.
+    old = WORK / "data5"
+    (old / "build").mkdir(parents=True)
+    (old / "build/game_settings.txt").write_text("rom=/somewhere/old.nds\nvolume=55\npad=xbox\n")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import package_kit
+    (old / "config.json").write_bytes(package_kit.default_config().replace('"rom": ""', '"rom": "mine.nds"')
+                                      .replace('"pad": "ds",', '"pad": "ds", // mine').encode())
+    out = launcher("--rom", other, "--data", old, expect=1)
+    expect_text(out, "This is not Super Mario 64 DS", "The settings of an older version")
+    text = (old / "config.json").read_bytes().decode()  # with its CRLF
+    made = json.loads(re.sub(r" // mine", "", text))
+    if made.get("rom") != "mine.nds" or made.get("volume") != 55 or made.get("pad") != "xbox" or "// mine" not in text \
+            or "\r\n" not in text:
+        sys.exit(f"the old settings did not go into the package's config.json as they should:\n{text}")
+    out = launcher("--rom", other, "--data", old, expect=1)
+    if "older version" in out or (old / "config.json").read_bytes().decode() != text:
+        sys.exit("the old settings were taken over a second time")
+    print("launcher: German and config.json ok")
+
+    # 4. The export of the pictures (--export-textures) from the extracted ROM's files (files_dir).
+    rom_config = WORK / "extract/config.yaml"
+    rom_config.write_text(rom_config.read_text() + "files_dir: rom_dateien\n")
+    files = WORK / "extract/rom_dateien"
+    (files / "data/obj").mkdir(parents=True)
+    (files / "data/obj/kiste.bmd").write_bytes(tiny_bmd())
+    out = launcher(*common, "--export-textures", expect=0)
+    expect_text(out, "Exporting textures", "1 models with 1 textures", "Replacing in the game")
+    pngs = sorted((data / "textures/export/3d/data/obj/kiste").glob("*.png"))
+    if len(pngs) != 1 or not re.fullmatch(r"kiste__[0-9a-f]{16}\.png", pngs[0].name):
+        sys.exit(f"export: expected kiste__<identity>.png, got {[p.name for p in pngs]}")
+    if not (data / "textures/ersetzen").is_dir() or not (data / "textures/export/uebersicht.txt").exists():
+        sys.exit("export: no ersetzen folder or overview")
+    if (data / "gen" / "modules.cpp").stat().st_mtime > pngs[0].stat().st_mtime:
+        sys.exit("export: the launcher recompiled as well")
+    print(f"launcher: export ok ({pngs[0].name})")
+
+    # 5. The user's models (--models): by the name of the game's model; this one has no bones, so nothing to
+    # replace (tests/assets has the full way), one names no model, and earlier results go.
+    models = data / "modelle"
+    (models / "gebaut").mkdir(parents=True, exist_ok=True)
+    (models / "gebaut/alt.smdl").write_bytes(b"SMDL")
+    (models / "kiste.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    (models / "gibtsnicht.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    out = launcher(*common, "--models", expect=0)
+    expect_text(out, "Own models", "kiste.obj -> data/obj/kiste.bmd: the original model draws nothing",
+                "gibtsnicht.obj: no model gibtsnicht.bmd in the ROM", "0 of 2 models converted")
+    if (models / "gebaut/alt.smdl").exists():
+        sys.exit("models: an earlier result was kept")
+    print("launcher: models ok")
+
+
+def tiny_bmd():
+    """A model file with one 8 x 8 texture of 16 colors and its palette, no bones (made up)."""
+    b = bytearray(0xD0)
+    struct.pack_into("<13I", b, 0, 0, 0, 0, 0, 0, 1, 0x40, 1, 0x54, 0, 0, 0, 0)
+    struct.pack_into("<IIIHHI", b, 0x40, 0x70, 0x90, 32, 8, 8, 3 << 26)
+    struct.pack_into("<IIII", b, 0x54, 0x78, 0xB0, 32, 0)
+    b[0x70:0x76] = b"kiste\0"
+    b[0x78:0x81] = b"kiste_pl\0"
+    for j in range(32):
+        b[0x90 + j] = ((2 * j) % 16) | (((2 * j + 1) % 16) << 4)
+    for k in range(16):
+        struct.pack_into("<H", b, 0xB0 + 2 * k, k * 0x421)
+    return bytes(b)
 
 
 if __name__ == "__main__":

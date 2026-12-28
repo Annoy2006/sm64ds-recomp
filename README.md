@@ -8,6 +8,10 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 > Dieses Repository enthält **kein ROM, keinen Spielcode und keine Spieldaten**. Das Spiel wird lokal aus
 > dem eigenen Dump der eigenen Kartusche gebaut. Alles, was aus dem ROM entsteht (`rom/`, `extract/`,
 > `config/arm9/`, `gen/`, `build/`), ist in `.gitignore` eingetragen und wird nicht weitergegeben.
+>
+> Inoffizielles Fan-Projekt, nicht mit Nintendo verbunden. *Unofficial fan project, not affiliated with
+> or endorsed by Nintendo. No game code or data is included; it only works with a dump of your own
+> cartridge.* Mehr unter [Rechtliches](#rechtliches).
 
 ## Stand
 
@@ -22,7 +26,7 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 - **Differenztests:** zufällige ARM- und Thumb-Befehlsfolgen, handgeschriebene Kontrollfluss-Tests und
   ein kleines Overlay-Projekt laufen recompiliert und im Emulator Unicorn (ARM926, ebenfalls ARMv5TE);
   Register, Flags und Speicher müssen übereinstimmen. Ein Standardlauf hat rund 5.600 Fälle, alle identisch.
-- **Starterprogramm (`SM64DS-Recomp.exe`):** fragt per Dateidialog nach dem ROM, prüft den Header,
+- **Starterprogramm (`SM64DS-Recomp.exe`):** nimmt das ROM aus `config.json` oder fragt per Dateidialog, prüft den Header,
   entpackt mit dsd, vergleicht die Prüfsummen der Decomp-Konfiguration mit dem ROM (sonst `dsd init`),
   recompiliert alles nach C++, baut daraus das Spielprogramm (unter Windows mit llvm-mingw, das es einmalig
   lädt und per SHA-256 prüft), startet es für einen Testlauf und schreibt einen Bericht. Ruft das Spiel
@@ -32,8 +36,13 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
   Divider/Wurzel, Anzeige-Timing, FIFO zum ARM7, CP15, BIOS-Funktionen und die SDK-Threads auf Koroutinen;
   Start vom ROM wie nach der Firmware, Kartenbus mit Spielstand, ein Ersatz für die ARM7-Seite und der
   Spiel-Host mit Bericht. Beschrieben in [docs/RUNTIME.md](docs/RUNTIME.md).
-- **Noch nicht:** Grafik, Eingabe und Sound. Das Spiel läuft im Testlauf unsichtbar und ist noch nicht
-  spielbar.
+- **Spielbar im Fenster (SDL3):** 2D- und 3D-Grafik (Prozessor oder Grafikkarte, bis 8x Auflösung, echtes
+  16:9), Ton, Tastatur, Maus und Gamepad (auch ROG Ally) mit stufenlosem Stick und Kamera am rechten Stick,
+  ein großes Bild mit kleinem Touchscreen oder einer Draufsicht, Texturen exportieren und ersetzen, eigene
+  Modelle und Figuren (mit eigenen Bildern, folgen den Knochen des Originals). Programm (Englisch/Deutsch) und Spiel (EN FR DE IT ES) starten auf Englisch und sind in F10
+  umstellbar; die Spielsprache startet das Spiel im selben Fenster neu. Pfad des ROMs und alle
+  Einstellungen stehen in `config.json` neben dem Programm (Starter und Spiel lesen sie, F10 schreibt hinein).
+- **Noch offen:** siehe [docs/RUNTIME.md](docs/RUNTIME.md), Abschnitt „Noch offen“.
 
 ## Bauen und testen
 
@@ -125,6 +134,32 @@ data/gen/*.cpp + runtime/src/*.cpp ──Compiler──> data/build/SM64DS-Game 
 ```
 
 Details und Reihenfolge: [docs/PLAN.md](docs/PLAN.md).
+
+## Rechtliches
+
+- SM64DS-Recomp ist ein inoffizielles Fan-Projekt. Es ist nicht mit Nintendo verbunden und wird von
+  Nintendo weder unterstützt noch geprüft.
+- „Super Mario 64 DS“, „Nintendo DS“, „Nintendo“ und die Namen und Figuren des Spiels sind Marken von
+  Nintendo. Sie stehen hier nur, um zu sagen, mit welchem Spiel das Programm arbeitet.
+- Repository und Paket enthalten kein Spiel und nichts daraus: keinen Code, keine Grafik, keine Musik und
+  keine anderen Daten von Nintendo. Das Programm arbeitet nur mit einem Dump der eigenen Kartusche. ROMs
+  aus dem Internet gehören nicht dazu.
+- Alles, was das Programm aus dem ROM macht (entpackte Dateien, übersetzter Code, das gebaute Spiel,
+  exportierte Texturen und Modelle, Bildschirmfotos, Spielstände), ist urheberrechtlich geschützt und nur
+  für den eigenen Gebrauch. Es darf nicht weitergegeben oder hochgeladen werden, auch nicht in Issues oder
+  Pull Requests. Dasselbe gilt für Modelle oder Bilder aus anderen Spielen.
+- Kein Geld: Das Projekt ist kostenlos und nimmt keine Spenden an.
+- Der Code und die Doku dieses Repositorys stehen unter der [MIT-Lizenz](LICENSE). Fremde Teile des
+  Windows-Pakets haben ihre eigenen Lizenzen (Ordner `licenses/` im Paket): SDL3 (zlib), dsd (MIT) und die
+  Konfiguration des SM64DS-Decomp-Projekts (MIT). Ohne Gewähr, Nutzung auf eigenes Risiko.
+- Das ist keine Rechtsberatung. Wie weit Dumps, Recompilation und eigene Änderungen erlaubt sind, hängt vom
+  Land ab.
+
+*English:* SM64DS-Recomp is an unofficial fan project, not affiliated with or endorsed by Nintendo.
+"Super Mario 64 DS" and related names are trademarks of Nintendo. This repository and its packages contain
+no game code or data; the program only works with a dump of your own cartridge. Everything it makes from
+the ROM is copyrighted and only for your own use: do not share or upload it. The project's own code is
+under the MIT license; third-party parts keep their licenses. No warranty; not legal advice.
 
 ## Vorbilder und Quellen
 

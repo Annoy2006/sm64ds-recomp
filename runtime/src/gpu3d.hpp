@@ -54,13 +54,16 @@ struct RenderList {
     // wider sides where the projection is a perspective one over the whole screen width.
     std::vector<Polygon3D> wide;
     bool has_wide = false;
+    // With the top view on (gpu3d_set_top_view): the same polygons seen from above, in a 256 x 192 frame.
+    std::vector<Polygon3D> top;
+    bool has_top = false;
 };
 
 // Everything the rendering engine reads, taken at one moment: the list, the 3D registers and the
 // texture memory. A frame can then be drawn while the game goes on.
 struct RenderInput {
-    std::vector<Polygon3D> polygons, wide;
-    bool has_wide = false;
+    std::vector<Polygon3D> polygons, wide, top;
+    bool has_wide = false, has_top = false;
     bool wbuffer = false;
     uint32_t disp3dcnt = 0, clear_color = 0, fog_color = 0;
     uint16_t clear_depth = 0, clear_offset = 0, alpha_ref = 0, fog_offset = 0;
@@ -78,6 +81,9 @@ void render3d_input(const RenderList& list, RenderInput& in);
 // not wide) and one for the others.
 void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide = false);
 constexpr int kMaxRenderScale = 8;
+// The top view's list (in.top) into (256 * scale) x (192 * scale) pixels: with a Z-buffer, without fog
+// and the rear-plane bitmap. On the thread of the large frames (its buffers are its own).
+void render3d_top(const RenderInput& in, int scale, uint32_t* out);
 
 struct Gpu3dStats {
     uint64_t commands = 0, swaps = 0, frames_rendered = 0;
@@ -87,6 +93,9 @@ struct Gpu3dStats {
     uint64_t widened_lists = 0;  // of them, those with a perspective view over the screen, made wider
     uint64_t native_skipped = 0;  // frames whose small frame waited (the graphics card drew the large one)
     uint64_t native_late = 0;     // of them, drawn later because something read them
+    uint64_t top_lists = 0;       // swaps with a top view list (gpu3d_set_top_view)
+    uint64_t top_polygons = 0;    // the polygons in them, all together
+    uint64_t top_boxes = 0;       // BOX_TESTs inside only for the top view (the game then draws what only it sees)
 };
 extern Gpu3dStats gpu3d_stats;
 
@@ -130,12 +139,32 @@ int gpu3d_hires_scale();
 // frame is drawn wide (also at scale 1).
 void gpu3d_set_wide(bool on);
 bool gpu3d_wide();
+// For replacement models (model_pack.hpp), in order with the commands around it: keeps the material (texture
+// image, palette, vertex color, light colors), or puts the one kept back.
+void gpu3d_push_material(bool restore);
+// How many polygons and vertices a frame may hold: the DS's 2048 and 6144 (`raised` off), or 16 times as
+// many for replacement models with more polygons than the game's (model_pack.hpp).
+void gpu3d_set_raised_limits(bool raised);
 // Whether a large frame is drawn at all (scale > 1 or widescreen).
 bool gpu3d_hires_active();
 // The large frame that belongs to what gpu3d_line shows now: (width * scale) x (192 * scale) pixels in the
 // format of gpu3d_line, width 256 or kWideWidth, waited for if it is still being drawn. nullptr (and
 // scale 0) if there is none: off, or not drawn yet since it was turned on or changed.
 const uint32_t* gpu3d_hires_frame(int& scale, int& width);
+
+// The top view: the touchscreen's picture showing the 3D world from above (the window's choice). The
+// geometry engine transforms every vertex once more, from the game's view space with `view_to_top`
+// (row vectors, v' = v * M, in the geometry's units: 1.0 = 4096 in its 12-bit fixed point) into clip
+// space of an orthographic view from above (-1 to 1 in X, Y and Z, W 1), and keeps those polygons as a
+// list of their own; the thread of the large frames draws it `scale` (1-8) times as large. Only what the
+// game draws with a perspective projection over the whole screen counts (its 3D world), and only while a
+// matrix is set (`valid`: the game's camera was seen this frame).
+void gpu3d_set_top_view(bool on, int scale);
+bool gpu3d_top_view();
+void gpu3d_set_top_matrix(const double (&view_to_top)[16], bool valid);
+// The top view's frame that belongs to what gpu3d_line shows now ((256 * scale) x (192 * scale), format of
+// gpu3d_line), waited for; nullptr (scale 0) if there is none.
+const uint32_t* gpu3d_top_frame(int& scale);
 
 // Another renderer for the large frames (the graphics card: render3d_gl.hpp, set by the window), called
 // like render3d(input, scale, out, wide) on the thread that draws them; when it returns false the

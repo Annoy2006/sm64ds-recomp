@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
+#include <mutex>
 
 #include "gpu3d.hpp"
 #include "render3d_tex.hpp"
@@ -170,7 +171,7 @@ struct Context {
     bool stencil_dirty = false;  // a shadow polygon was drawn since the stencil was last cleared
 };
 
-Buffers native_buf, hires_buf;  // scale 1 and the window's scale, drawn by separate callers
+Buffers native_buf, hires_buf, top_buf;  // scale 1, the window's scale and the top view, drawn by separate callers
 
 void plot(Buffers& buf, Context& ctx, const Prepared& poly, const Shader& sh, int idx, uint32_t color, uint32_t z, bool edge) {
     const uint32_t a = color >> 24;
@@ -231,7 +232,7 @@ Prepared prepare(const RenderInput& in, const Polygon3D& poly, int scale, Buffer
     sh.id = static_cast<uint8_t>((poly.attr >> 24) & 63);
     sh.tex = Texture::of(in.texture, in.palette, poly.texparam, poly.pltt);
     sh.textured = (in.disp3dcnt & 1) && sh.tex.format != 0;
-    if (sh.textured) sh.tex.texels = buf.textures.get(sh.tex);
+    if (sh.textured) sh.tex.texels = buf.textures.get(sh.tex, sh.tex.shift);
     p.mask = sh.mode == 3 && sh.id == 0;
     if (p.n < 2) return p;
     int ytop = 1 << 30, ybot = -(1 << 30);
@@ -270,7 +271,7 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
     }
     if (sh.mode == 3 && !mask) ctx.stencil_dirty = true;
     const bool equal = poly.equal, wbuffer = ctx.wbuffer, wireframe = sh.wireframe, textured = sh.textured;
-    const int W = buf.w;
+    const int W = buf.w, st_shift = 4 - sh.tex.shift;  // 1/16 texel to texels of a replacement's size
     uint32_t* const depth = buf.depth.data();
     uint8_t* const flags = buf.flags.data();
 
@@ -338,8 +339,8 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
             const uint32_t b = static_cast<uint32_t>(std::clamp((left.b + db * u) * w, 0.0, 511.0)) >> 3;
             int s = 0, t = 0;
             if (textured) {
-                s = ifloor((left.s + ds * u) * w) >> 4;
-                t = ifloor((left.t + dt * u) * w) >> 4;
+                s = ifloor((left.s + ds * u) * w) >> st_shift;
+                t = ifloor((left.t + dt * u) * w) >> st_shift;
             }
             plot(buf, ctx, poly, sh, y * W + x, sh.shade(r, g, b, s, t), z, edge);
         }
@@ -347,12 +348,12 @@ void draw_rows(Buffers& buf, Context& ctx, const Prepared& poly, int band_y0, in
 }
 
 // The rear plane on the rows y0..y1.
-void clear(Buffers& buf, const RenderInput& in, int y0, int y1) {
+void clear(Buffers& buf, const RenderInput& in, int y0, int y1, bool rear_plane) {
     const uint32_t clear_color = in.clear_color;
     const uint32_t alpha = (clear_color >> 16) & 31;
     const uint8_t id = static_cast<uint8_t>((clear_color >> 24) & 63);
     const size_t from = static_cast<size_t>(y0) * buf.w, to = static_cast<size_t>(y1 + 1) * buf.w;
-    if (in.disp3dcnt & 0x4000) {  // rear-plane bitmap: color in texture slot 2, depth in slot 3
+    if (rear_plane && (in.disp3dcnt & 0x4000)) {  // rear-plane bitmap: color in texture slot 2, depth in slot 3
         const Flat tex(in.texture);
         const uint16_t ofs = in.clear_offset;
         for (int y = y0; y <= y1; ++y)
@@ -467,6 +468,9 @@ void render3d_input(const RenderList& list, RenderInput& in) {
     } else {
         in.wide.clear();
     }
+    in.has_top = list.has_top;
+    if (list.has_top) in.top = list.top;
+    else in.top.clear();
     in.wbuffer = list.wbuffer;
     in.disp3dcnt = io::reg32(0x060);
     in.alpha_ref = io::reg16(0x340) & 31;
@@ -485,19 +489,21 @@ void render3d_input(const RenderList& list, RenderInput& in) {
     if (in.disp3dcnt & 0x10) log_once("3D anti-aliasing is not emulated", in.disp3dcnt);
 }
 
-void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide) {
-    scale = std::clamp(scale, 1, kMaxRenderScale);
-    wide = wide && in.has_wide;
-    Buffers& buf = scale == 1 && !wide ? native_buf : hires_buf;
+namespace {
+
+// `list` into `out` at `scale` with `buf`. The top view (render3d_top) draws its own list as seen from
+// above: with a Z-buffer (its W is the same everywhere), without fog and the rear-plane bitmap, which
+// belong to the game's camera.
+void draw_frame(const RenderInput& in, const std::vector<Polygon3D>& list, int scale, bool wide, bool top, Buffers& buf,
+                uint32_t* out) {
     buf.resize(scale, wide);
     buf.textures.next_frame();
     Context base;
     base.disp3dcnt = in.disp3dcnt;
-    base.wbuffer = in.wbuffer;
+    base.wbuffer = in.wbuffer && !top;
     base.alpha_ref = in.alpha_ref & 31;
 
     std::vector<Prepared> polys;
-    const std::vector<Polygon3D>& list = wide ? in.wide : in.polygons;
     polys.reserve(list.size());
     for (const Polygon3D& p : list) polys.push_back(prepare(in, p, scale, buf));
 
@@ -507,16 +513,31 @@ void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide) {
     parallel_for(bands, [&](int b) {
         const int y0 = b * rows, y1 = std::min(buf.h - 1, y0 + rows - 1);
         if (y0 > y1) return;
-        clear(buf, in, y0, y1);
+        clear(buf, in, y0, y1, !top);
         Context ctx = base;
         for (const Prepared& p : polys)
             if (p.n >= 2 && ((p.y1 >= y0 && p.y0 <= y1) || p.mask || p.sh.mode == 3)) draw_rows(buf, ctx, p, y0, y1);
     });
-    const Finish finish(in);
+    Finish finish(in);
+    if (top) finish.fog = false;
     parallel_for(bands, [&](int b) {
         const int y0 = b * rows, y1 = std::min(buf.h - 1, y0 + rows - 1);
         if (y0 <= y1) finish.rows(buf, y0, y1, out);
     });
+}
+
+}  // namespace
+
+void render3d(const RenderInput& in, int scale, uint32_t* out, bool wide) {
+    scale = std::clamp(scale, 1, kMaxRenderScale);
+    wide = wide && in.has_wide;
+    draw_frame(in, wide ? in.wide : in.polygons, scale, wide, false, scale == 1 && !wide ? native_buf : hires_buf, out);
+}
+
+void render3d_top(const RenderInput& in, int scale, uint32_t* out) {
+    static std::mutex top_mutex;  // its buffers: the thread of the large frames draws it, a test may too
+    const std::lock_guard<std::mutex> lock(top_mutex);
+    draw_frame(in, in.top, std::clamp(scale, 1, kMaxRenderScale), false, true, top_buf, out);
 }
 
 void render3d(const RenderList& list, uint32_t* out) {

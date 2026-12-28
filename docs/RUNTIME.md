@@ -116,7 +116,8 @@ Konfiguration) oder Adresse durch Funktionen der Runtime; der Recompiler erzeugt
 - Ist die Secure Area verschlüsselt (sie beginnt dann nicht mit 0xE7FFDEFF), kommen die ersten 0x800 Bytes
   aus dem entschlüsselten `arm9.bin`, das dsd beim Entpacken geschrieben hat.
 - Systemwerte: Chip-ID der Karte (0x027FF800/0x027FFC00), Boot-Flag, Benutzereinstellungen der Firmware
-  bei 0x027FFC80 (Sprache Deutsch, Name, Touch-Kalibrierung), MAC-Adresse, Stack-Zeiger.
+  bei 0x027FFC80 (Sprache: Englisch, mit `--game-language` eine andere; Name, Touch-Kalibrierung),
+  MAC-Adresse, Stack-Zeiger.
 - Danach springt der Host zum Einsprung des ARM9 (`Entry`, 0x02004800 bei SM64DS).
 
 ## Kartenbus
@@ -326,8 +327,8 @@ IMA-ADPCM mit Kopfwort und Zustand am Schleifenanfang, PSG mit Tastgrad, Rausche
 
 Der Spiel-Host holt die Samples einmal pro Bild ab: in das Fenster (SDL3-Audiostrom; die Warteschlange
 wird bei etwa 60 ms gehalten, indem bis zu 1 % schneller oder langsamer abgespielt wird; über 250 ms wird
-verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `volume=` in
-`game_settings.txt`) stellt die Lautstärke, 0 öffnet kein Gerät. Der Bericht enthält `sound driver:`
+verworfen) und mit `--wav DATEI` in eine WAV-Datei. `--volume PROZENT` (bzw. `"volume"` in
+`config.json`) stellt die Lautstärke, 0 öffnet kein Gerät. Der Bericht enthält `sound driver:`
 (Sequenzen, Noten, Noten ohne Instrument/Welle/Kanal) und `sound output:` (Sekunden, davon hörbar, Spitze).
 
 ## Fenster und Eingabe
@@ -362,8 +363,9 @@ der Zahl der Pixel). Wird es kurz danach (15 s) wieder zu langsam, wartet der n�
 lange, bis 5 Minuten. Die ersten 3 Sekunden zählen nicht. Das Protokoll schreibt jede Änderung
 (`window: Auto lowered to 3x at most (...)`), F10 zeigt „Auto: Geraet am Limit, darum 3x statt 5x“. Wer
 Auto neu wählt, setzt die Grenze zurück. Beim Schließen schreibt es die geänderten
-Einstellungen (`resolution=`, `layout=`, `aspect=`, `map_size=`, `fullscreen=`, `pad=`, `analog=`, `stick_run=`, `camera_invert=`) in
-`game_settings.txt` (`save_setting` in `settings.cpp`, andere Zeilen bleiben).
+Einstellungen (`resolution`, `layout`, `aspect`, `map_size`, `fullscreen`, `pad`, `analog`, `stick_run`, `camera_invert`
+und die übrigen von F10) in die Einstellungsdatei: seit 0.25 `config.json` (`save_config_settings` in
+`config_json.cpp`, siehe „config.json“), sonst Zeilen `name=wert` (`save_setting` in `settings.cpp`).
 
 **Szenen** (`scene.cpp`, 0.13): Der Recompiler kennt eine zweite Art Eintrag in `config/overrides.txt`,
 `modul:funktion = hook name`: die Runtime-Funktion läuft am Anfang der Spielfunktion, danach deren eigener
@@ -376,7 +378,7 @@ vtable-Symbolen des Decomp-Projekts (`_ZTV...`) schreibt der Recompiler je Modul
 im gerade geladenen. Ein Wechsel kommt ins Protokoll („scene: dScDSMT_c in ov007 from frame 1234
 (touchscreen big)“) und in den Bericht. Die Voreinstellung für den großen Touchscreen ist
 `dScDSMT_c,dScMiniGm_c,dScMg*,dScMB_c,dScEntry_c` (Hauptmenü, Minispiele, Download-Spiel, Mehrspieler);
-`touch_scenes=` in `game_settings.txt` ersetzt sie. Es läuft im
+`"touch_scenes"` in `config.json` ersetzt sie. Es läuft im
 Poll-Hook des Spiel-Hosts, also auf dem Thread des Spiels (dessen Threads sind Koroutinen auf diesem einen
 Thread); Ereignisse holt es höchstens alle 2 ms, ein neues Bild zeigt es sofort. `input.cpp` setzt daraus
 KEYINPUT (A, B, Select, Start, Steuerkreuz, L, R), die X/Y-Tasten und den Touchscreen des ARM7; Links und
@@ -483,13 +485,234 @@ Ohne Fenster kann `--input` Eingaben nach Zeitplan geben, z. B. `--input "330+10
 (ab Bild 330 zehn Bilder lang den Touchscreen bei (128, 136) berühren, ab Bild 630 fünf Bilder lang A). Der
 Testlauf des Starterprogramms kommt so über das Titelbild hinaus; er spielt mit einer Kopie des Spielstands.
 
-Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich (das Starterprogramm schreibt sie
-und behält dabei `scale`, `fullscreen`, `volume`, `resolution`, `layout`, `aspect`, `map_size`,
-`touch_scenes`, `pad`, `analog`, `stick_run` und `camera_invert`), öffnet das Fenster und schreibt sein
-Protokoll nach `data/logs/game-window.log`; `Spielen.bat` startet es. Ohne Fenster zeichnet
+Ohne Argumente liest das Spielprogramm `game_settings.txt` neben sich: die Pfade, die das Starterprogramm
+für diesen Bau schreibt (`rom`, `extract`, `save`, `log`, `screenshots`, `textures`, `models`) und mit
+`config=` die `config.json` des Spielers, deren Einstellungen danach kommen und damit gelten (siehe
+„config.json“). Es öffnet das Fenster und schreibt sein Protokoll nach `data/logs/game-window.log`;
+`Spielen.bat` startet es. Ohne Fenster zeichnet
 `--resolution N` das 3D zusätzlich groß (ab `--resolution-at SEKUNDEN`), schreibt `last-hires.png` und
 eine Zeile „3D high resolution“ in den Bericht, mit `--wide` auch in 16:9; der Testlauf des Starters tut
 das in seinen letzten 15 s mit 4x und 16:9.
+
+### Draufsicht im kleinen Bild
+
+Seit 0.23 kann das kleine Bild statt des Touchscreens die 3D-Welt von oben zeigen, Mario in der Mitte
+(V, R3 eine halbe Sekunde, F10: „Bild klein“, „Draufsicht“ nah/mittel/weit, „Ausrichtung“ dreht mit/fest;
+`top_view=`, `top_zoom=`, `top_turn=`). Das Spiel zeichnet nichts doppelt: Die Geometrie-Engine rechnet
+jeden Vertex ein zweites Mal für eine Kamera über Mario und baut daraus eine zweite Polygonliste
+(`runtime/src/gpu3d.cpp`, `runtime/src/top_view.cpp`):
+
+- Die Vertices kommen im Blickraum der Kamera des Spiels an: Die Modellmatrizen, die das Spiel schickt,
+  enthalten schon dessen Blickmatrix (`gViewMtx`, die `CopyToViewMat` setzt). Die Matrix der Draufsicht
+  macht diese Blickmatrix rückgängig (Inverse der 3x3-Drehung und der Verschiebung, in 1/8 der
+  Welteinheiten wie `ToCameraUnits`) und schaut dann orthografisch von oben: Mario in der Mitte, die
+  halbe Höhe 600, 1200 oder 2400 Welteinheiten (die Breite 4:3), oben auf dem Bild die Richtung von
+  der Kamera zu ihrem Blickpunkt (waagerecht; „fest“: −Z der Welt), alles mehr als 400 Einheiten über
+  Mario abgeschnitten (Decken), bis 8000 Einheiten unter ihm. Rechts ist oben im Uhrzeigersinn gedreht,
+  so ist das Bild nicht gespiegelt und Vorder- und Rückseiten bleiben, was sie sind.
+- In `update_clip` entsteht aus der Positionsmatrix mal dieser Matrix die Clip-Matrix der Draufsicht,
+  nur bei perspektivischer Projektion (die W-Spalte der Projektion nicht (0, 0, 0, 1)): 2D-artige
+  Zeichnungen gehören nicht hinein. Jeder Vertex bekommt seine Lage dort (in Gleitkomma, W = 1). Jedes
+  Polygon geht vor der Prüfung gegen die Kamera des Spiels auch in die Liste der Draufsicht, wenn der
+  Viewport der ganze Bildschirm ist: mit eigener Vorder-/Rückseite, gegen deren Sicht geklippt, bis zum
+  Doppelten der Grenzen des DS. Beim Tausch der Puffer wird sie sortiert wie die des Spiels.
+- `BOX_TEST` antwortet „innen“, wenn die Draufsicht die Kiste sieht, auch wo die Kamera des Spiels es
+  nicht tut: So schickt das Spiel auch Modelle, die es sonst wegließe (`top_boxes` in der Statistik).
+- Hooks (`config/overrides.txt`, mit der Lage aus dem Decomp von tangosdev): am Anfang von
+  `dCamera_c::Render` (0x0200da04; in der Decomp-Konfiguration `Camera::Render`) die Kamera, ihr
+  Blickpunkt (+0x80), ihre Lage (+0x8c) und Marios (+0x98, `mTargetPos`); am Anfang von `CopyToViewMat`
+  (0x0200f470) die Matrix, die das Spiel nun nimmt. Nur die der Kamera (r0 = Kamera + 0x50, `viewMat`,
+  die `Render` gerade aus diesen Punkten gebaut hat) setzt die Matrix der Draufsicht; jede andere setzt
+  sie ungültig, bis zur nächsten der Kamera. Das Fenster zeigt die Draufsicht, solange die Kamera in
+  dieser Szene in der letzten halben Sekunde gesehen wurde.
+- Um `dActor_c::BeforeRender` (0x02010f78): Gibt sie 0 zurück, nur weil die Figur außerhalb der Kamera
+  steht (`mFlags` +0xb0 mit 0x08 und 0x02, nicht 0x20; `shouldBeKilled` +0x0f null, `pauseFlags` +0x13
+  ohne 8) und steht sie im Bereich der Draufsicht (waagerecht bis 1,5 mal die halbe Breite, senkrecht
+  wie oben), gibt der Hook 1 zurück: Die Figur wird gezeichnet, das Spiel klippt sie aus seinem Bild,
+  die Draufsicht sieht sie. Ihr Verhalten bleibt, wie das Spiel es will (das prüft `BeforeBehavior`).
+- Der Thread der großen Bilder zeichnet die Liste mit dem Prozessor (`render3d_top`, eigene Puffer,
+  ohne Nebel und ohne hintere Ebene) in der Größe des kleinen Bildes (1x bis 3x), auch ohne HD und auch,
+  wenn die Grafikkarte das große Bild zeichnet. `gpu2d_vblank` legt sie über ein dunkles Grau
+  (`top_screen`), das Fenster zeigt sie, solange der Touchscreen das kleine Bild ist; Berührungen auf
+  ihr gehen nicht an den DS.
+
+Nicht dabei: was das Spiel weiter weg gar nicht zeichnet; Billboards und Partikel drehen sich weiter zur
+Kamera des Spiels; die Karte des Spiels und Berührungen im kleinen Bild, solange die Draufsicht zu sehen
+ist. Am Ende eines Laufs stehen zwei Zeilen „3D top view: …“ im Protokoll.
+
+### Sprache
+
+Seit 0.24 starten Programm und Spiel auf Englisch; beides ist umstellbar.
+
+- **Programm** (Englisch oder Deutsch): `runtime/src/lang.hpp` hat `tr(en, de)`, das nach `ui_lang()` wählt;
+  alle Texte des Fensters (F10, Hinweise, Titel) und die Meldungen von `game_main.cpp` gehen dadurch. Die Schrift des Fensters (SDLs
+  Debug-Schrift) kennt nur ASCII, darum stehen dort keine Umlaute. F10 „Language“/„Sprache“ wirkt sofort
+  und speichert `language=en|de`; ohne Fenster `--ui-language`. Das Starterprogramm hat dasselbe für sich
+  (`tools/common/tool_lang.hpp`, auch für Export und Modelle) und liest `"language"` aus `config.json`,
+  oder `--language en|de`. Protokolle bleiben Englisch.
+- **Spiel** (EN FR DE IT ES): Das Spiel liest die Sprache aus den Benutzereinstellungen der Firmware
+  (+0x64: `Sprache | 3 << 4`, Firmware-Nummern 1 Englisch, 2 Französisch, 3 Deutsch, 4 Italienisch,
+  5 Spanisch) nur beim Start: `OS_GetOwnerInfo` in `data_020a0f00`, `Message::LoadText` lädt einmal
+  `msg_data_eng/frn/gmn/itl/spn.bin`, die Tabellen der Grafiken mit Schrift nehmen `GetLanguageIndex`. Eine
+  andere Wahl in F10 „Game text“/„Spieltext“ (`game_language=`) startet das Spiel deshalb neu, sobald F10
+  schließt: `frontend_restart_requested` meldet sie, `run_game` beendet den Lauf mit `kGameRestart` (4)
+  ohne das Fenster zu schließen, `game_main.cpp` schreibt den Bericht ins Protokoll („----- started again
+  -----“) und ruft `run_game` mit der neuen Firmware-Sprache noch einmal. Das zweite `frontend_open` findet
+  das Fenster, setzt nur zurück, was zu einem Lauf gehört (Szenen, Tausch, Draufsicht, gehaltene Tasten),
+  und zeigt „Game text: …“. Der Spielstand ist schon gespeichert: der Kartenbus schreibt jede Änderung
+  sofort in die Datei. Zum Testen: `--restart-at BILD:SPRACHE`.
+
+### config.json
+
+Seit 0.25 stehen der Pfad des ROMs und alle Einstellungen in `config.json` neben `SM64DS-Recomp.exe`
+(liegt im Paket, `tools/package_kit.py` erzeugt sie aus derselben Tabelle; fehlt sie, legt der Starter sie
+an; mit `--data ORDNER` liegt sie dort, mit `--config DATEI` woanders). Ein flaches JSON-Objekt:
+`runtime/src/config_json.cpp` hat die Tabelle der Schlüssel (`config_keys`: Name, Typ, Voreinstellung, ob
+das Spiel ihn liest), den Leser und den Schreiber; Starter und Spiel nutzen dieselbe Datei.
+
+- **Leser** (`parse_config`, `read_config`): nachsichtig mit Dateien von Hand: `//`- und `/* */`-Kommentare,
+  ein Komma vor `}`, Byte-Order-Mark, Latin-1 (Notepads „ANSI“, wird UTF-8). Einfache Backslashes in
+  Windows-Pfaden bleiben, wie sie dastehen: als Escape gelten nur `\\`, `\"`, `\/` und `\uXXXX`
+  (`\n`, `\t` usw. nicht, `C:\neu` bleibt `C:\neu`), und `\"` vor dem Ende eines Werts ist ein Pfad, der mit
+  `\` endet. Fehler mit Zeile, Spalte und Text in beiden Sprachen (`ConfigError`). Werte als Text: Zahlen wie
+  geschrieben, `true`/`false` als `1`/`0`, `null` leer; Listen und Objekte werden übergangen.
+- **Schreiber** (`save_config_settings`): ersetzt nur die Bytes des Werts (jedes Mitglied kennt seinen
+  Bereich), ein neuer Schlüssel kommt hinter den letzten (mit dessen Einrückung, Zeilenende und Komma, auch
+  hinter einen Kommentar am Zeilenende). Kommentare, Anordnung und von Hand geschriebene Pfade bleiben. Eine
+  Datei, die sich nicht lesen lässt, bleibt unverändert (Rückgabe false mit dem Fehler), geschrieben wird über
+  eine `.new`-Datei. Werte nach Typ des Schlüssels (`config_json_value`): an/aus als `true`/`false`, Zahlen
+  ohne Anführungszeichen.
+- **Starter**: liest sie bei jedem Start (`load_player_config`): `rom` (relativ zum Ordner der Datei; im
+  Dateidialog gewählt wird er eingetragen, sobald das ROM als Super Mario 64 DS erkannt ist), `data`,
+  `arm7_bios` (ebenso), `test_run_seconds`, `start_game` (ask/yes/no), `language`. Unbekannte Schlüssel und
+  falsche Werte nennt der Bericht; Schlüssel mit `_` am Anfang sind Notizen. Eine kaputte Datei bricht mit
+  Zeile und Spalte ab, ohne sie anzufassen. Ein `data`-Ordner von vor 0.25 (dessen `game_settings.txt` noch
+  `volume=` usw. hat und kein `config=`): seine Werte kommen einmal in `config.json`, wo dort noch die
+  Voreinstellung steht. Der Starter schreibt `config.json` sonst nicht.
+- **Spiel**: `game_main.cpp` liest `game_settings.txt` und dann die genannte `config.json`; jeder Schlüssel
+  des Spiels wird zur Option wie auf der Kommandozeile. `rom` aus `config.json` nimmt es nur, wenn das ROM
+  aus `game_settings.txt` nicht mehr da ist. Lässt sich die Datei nicht lesen, startet es mit den
+  Voreinstellungen und zeigt das im Fenster („config.json: error in line N“); F10 schreibt dann nicht.
+- Tests: `config_json_*` (Leser, Fehler, Schreiber, neue Datei), `window_saves_into_config_json`,
+  `launcher_test.py` (Sprache, alte Einstellungen), `launcher_build_test.py` (Datei des Starters gleich der
+  des Pakets, von Hand geändert, vom Spiel gelesen, ROM aus der Datei, kaputte Datei).
+
+## Texturen: Export und Ersetzen
+
+**Export** (`tools/assets/`, im Starter als `--export-textures`, im Paket `Texturen-exportieren.bat`):
+liest die Dateien des entpackten ROMs (dsd, `files_dir` aus dessen `config.yaml`) auf dem Rechner des
+Nutzers und schreibt nach `data/textures/export`; nichts davon gehört ins Repository.
+- Archive (`*.narc`, `narc.cpp`, nach GBATEK "NitroARC"): BTAF (Anfang und Ende je Datei), BTNF (Ordner-
+  und Namenstabellen wie im ROM), GMIF (die Bytes). Ihre Dateien zählen wie Dateien in einem Ordner, der
+  wie das Archiv heißt; ohne Namen heißen sie `0000.bin` usw. und werden als Modell versucht (nur mit
+  Knochen und Display-Listen gezählt).
+- Modelle (`*.bmd`, mit "LZ77"-Kennung gepackt oder nicht; `bmd.cpp`): Aufbau nach dem Decomp
+  (`include/BMD_File.h`, `ModelComponents.cpp`, `Model4.cpp`): Knochen, Display-Listen je Material,
+  Texturen, Paletten, Materialien, alle Verweise relativ zum Dateianfang und gegen die Dateigröße geprüft.
+- Texturen: jede Kombination aus Textur, Palette und Farbe-0-Einstellung, die ein Material nennt, über
+  `tex3d::Texture` dekodiert, also genau wie der Renderer. Texturen ohne Material bekommen die Palette
+  gleichen Namens (oder `_pl`), sonst die erste (in der Übersicht als geraten markiert). Bei 4x4-Blöcken
+  liegen die Blockindizes direkt hinter den Texeln (`LoadCompressedTextureToVram(data, size, data + size)`).
+- OBJ: die Ruhepose wie `ModelComponents` (Knochenmatrix aus Skalierung, Drehung in 1/4096 Umdrehungen und
+  Verschiebung, mal der des Elternknochens; gewichtete Matrizen in der Ruhepose Einheitsmatrizen), die
+  Matrix-Slots der Display-Listen über die Transform-Tabelle, Vertices mal 2^scaleShift, Texturkoordinaten
+  durch die Texturmatrix des Materials (Modus 1 wie `func_02044b30`), Dreiecke, Vierecke und Streifen. Alle
+  Knochen mit Materialien, je Knochen ein Objekt: `ModelComponents::Render` zeichnet jeden; Bit 0 der
+  Flags schickt ihn nur über `func_02044534` (Billboard: Ort des Knochens, Drehung nur in der Bildebene,
+  ohne Skalierung; im OBJ zur z-Achse gewandt). Materialien mit Bit 31 an 0x24 zeichnet das Spiel nicht,
+  der Export auch nicht.
+- 2D: Kacheln (`_ncg`/`_icg`), Palette (`_ncl`/`_icl`) und Bildschirm (`_nsc`/`_isc`) desselben Ordners
+  nach dem längsten gemeinsamen Namensanfang gepaart, oft ohne Kennung mit LZ77 gepackt (nur entpackt, wenn
+  der Strom genau die Datei füllt). 4 oder 8 Bit nach dem Namen, sonst nach den Paletten-Nummern im
+  Bildschirm. Kacheln ohne Bildschirm als Blatt mit 16 Kacheln je Zeile.
+
+**Kennung** (`tex3d::identity`, `render3d_tex.hpp`): FNV-1a über Format, Größe, Farbe-0-Bit, die Bytes der
+Texel (bei 4x4-Blöcken mit ihren Indizes) und die Paletteneinträge vom Anfang bis zum letzten benutzten,
+unabhängig davon, wo die Textur im VRAM liegt. Export und Spiel rechnen sie mit derselben Funktion. Die
+Dateinamen enden auf `__<16 Hex-Ziffern>.png`.
+
+**Ersetzen** (`texture_pack.cpp`): `textures=` in `game_settings.txt` nennt den Ordner; Bilder in
+`ersetzen/` (mit Unterordnern) werden beim Start gefunden und beim ersten Gebrauch dekodiert (eigener
+PNG-Leser `png_codec.cpp`: alle Farbtypen, 1 bis 16 Bit, tRNS, Adam7). Der Textur-Cache fragt beim
+Dekodieren jeder Textur nach einem Ersatz. Größere Bilder werden auf das 2-, 4-, 8- oder 16-fache der
+Textur gebracht (höchstens 1024 je Seite, sonst mit Vormultiplikation des Alphas umgerechnet). Beide
+Renderer lesen sie mit der feineren Auflösung: `Texture::shift`, auf der Grafikkarte in den unteren drei
+Bits der Texturangabe am Vertex. Alpha bleibt wie das Format der Textur: Stufen bei A3I5/A5I3, sonst an
+oder aus (damit undurchsichtige Polygone im selben Durchgang bleiben). Farben, die eine 5-Bit-Farbe ergibt,
+werden wie vom DS auf 6 Bit erweitert, darum ändert ein unverändert zurückgelegtes Bild nichts. F5 im
+Fenster sucht den Ordner neu (eine Generationsnummer lässt den Cache neu dekodieren). Mit
+`texture_dump=1` schreibt das Spiel jede gezeichnete Textur einmal nach `gesehen/`, schon passend benannt.
+Noch nicht: 2D-Grafik ersetzen.
+
+## Eigene Modelle
+
+**Umrechnen** (`tools/assets/mesh.cpp`, `replace.cpp`; im Starter als `--models`, im Paket
+`Modelle-einbauen.bat`, auch bei jedem normalen Lauf): `data/modelle/<name>.dae|.obj` (oder ein Ordner
+`<name>/` mit einer solchen Datei) ersetzt das Modell `<name>.bmd`, wo es unter den Dateien des ROMs liegt
+(auch in Archiven). Ergebnis: `data/modelle/gebaut/<name>.smdl`, vorher Gebautes dort wird gelöscht.
+- Lesen: COLLADA mit eigenem kleinem XML-Leser (`triangles`, `polylist`, `polygons` als Fächer; die
+  Transformationen der Knoten: `matrix`, `translate`, `rotate`, `scale`; `instance_material` für die
+  Materialnamen; Z_UP und X_UP auf Y nach oben). Geskinnte Modelle (`instance_controller`, `skin` mit
+  `bind_shape_matrix`, Gelenken und Gewichten): die Ruhepose aus Gelenken und Gewichten, je Ecke das
+  Gelenk mit dem größten Gewicht. Bilder aus `library_images`/`effect` (`diffuse` mit `texture` über
+  `sampler2D`/`surface` oder direkt), sonst die Farbe von `diffuse`. OBJ: `v`, `vt`, `vn`, `f` mit
+  negativen Indizes, `o`/`g`, `usemtl`, `mtllib` mit `newmtl`, `Kd`, `map_Kd`; ein Teil je Objekt und
+  Material. Ein Bild wird neben der Modelldatei gesucht (relativer Pfad, sonst nur der Dateiname;
+  `file://`, `%XX`, `\`).
+- Teile, die einen früheren genau wiederholen (gleiche Dreiecke an gleicher Stelle), fallen weg. Danach die
+  Varianten (`drop_variant_parts`): Objekte, deren Namen sich nur in Ziffern oder einem `.NNN`-Anhang
+  unterscheiden (HandR01 … HandR06) und deren Kästen sich zu mindestens 60 % decken, sind Posen desselben
+  Teils (in Modellen anderer Spiele für Hände oder Münder); nur das erste nach Nummer bleibt. Flache
+  Kästen werden dafür um ein Millionstel ihrer größten Seite verdickt. Fehlende Normalen: je Ecke aus den
+  Dreiecken darum, nach Fläche gewichtet, nach außen (nach dem Vorzeichen des Volumens).
+- Original: Die Display-Listen des Modells (alle Knochen, Materialien ohne Bit 31) werden mit ihren Matrizen
+  gelesen, wie `ModelComponents` sie zeichnet: Slot j einer Liste bekommt `transforms[transformBoneMap[id]]`
+  der Ruhepose (`rest_pose`, bei gewichteten Matrizen die Einheitsmatrix) mal 2^scaleShift; jede Ecke liegt
+  dann an `(roh/4096) · M(slot)`. Billboards zählen nicht mit.
+- Platz: Steht das Original eher (Höhe · 3 ≥ längste Seite), wird das neue Modell so hoch wie es, mit
+  denselben Füßen und derselben Mitte quer; sonst seine längste Seite wie die des Originals, Mitte auf
+  Mitte. Entgegengesetzter Umlaufsinn (Vorzeichen des Volumens): die Ecken jedes Dreiecks umgedreht.
+- Knochen: Jede Ecke des neuen Modells folgt dem Knochen der nächsten Ecke des Originals. Bei einem
+  geskinnten Modell stimmen die Ecken eines Gelenks ab (Mehrheit). Heißt ein Gelenk wie ein Knochen des
+  Originals, der gezeichnet wird, oder wie das Ende genau eines solchen Namens (nur Buchstaben und Ziffern,
+  ohne Groß/Klein: `head` → `kinopio_head`, `FootR` → `kino_foot_r`), folgt es diesem, egal wo es liegt.
+  Der Bericht zeigt `Gelenk -> Knochen` (`(nach Name)`), ohne Skin `n Ecken -> Knochen`.
+- Listen: Gezeichnet wird in Listen des Originals, die einen Slot für den Knochen haben (Rangfolge: eigene
+  Kennung vor geteilter, undurchsichtig, beleuchtet, Texturmodus 0/1, dann die meisten Ecken). Jedes Dreieck
+  geht in die erste Liste, die alle seine Knochen hat, sonst in die mit den meisten; fehlende Ecken nehmen
+  den Knochen einer anderen. Vor der ersten Ecke und bei jedem Wechsel des Knochens `MTX_RESTORE` mit dem
+  Slot. Ecke: `(P − T) · R⁻¹ / Einheit` (über 16 Bit abgeschnitten, mit Hinweis), Normale mit dem
+  zeilennormierten `R⁻¹`. Alle anderen Listen werden leer.
+- Arten der Teile, in dieser Reihenfolge: ohne eigenes Bild mit der Textur des Originals (Texturkoordinaten
+  durch die Umkehrung der Texturmatrix in Modus 1); "eye"/"auge" im Material dunkel (`DIF_AMB`, `SPE_EMI`,
+  `COLOR`); in der Farbe des Materials (`TEXIMAGE_PARAM` 0, Farbe in `DIF_AMB` bzw. `COLOR`); mit eigenem
+  Bild (`TEXIMAGE_PARAM` direkte Farben, Wiederholen, Größe; `PLTT_BASE` mit der Marke `0xC5000000` und der
+  Nummer des Bildes ab Bit 13; weißes Licht, die Umgebungsfarbe des Materials bleibt). Die Koordinaten
+  eines Dreiecks werden um ganze Wiederholungen verschoben, damit sie klein bleiben. Ändert eine Liste das
+  Material, hat sie das Merkmal "Material"; das Spiel stellt es danach wieder her.
+- Bilder: PNG, als Größe die nächste Zweierpotenz zur Seite (8 bis 1024; 482 → 512). Mehr als
+  `kManyTriangles` (6000) Dreiecke geben einen Hinweis im Bericht.
+- Datei (`encode_model_pack`): "SMDL", Version 2, Anzahl Bilder, Anzahl Listen. Je Bild Breite, Höhe,
+  Größe des PNG und das PNG (auf 4 Byte aufgefüllt). Je Liste Kennung (FNV-1a über ihre Bytes, 8 Byte),
+  Größe in Bytes, Merkmale (Bit 0: Material), Anzahl Wörter, die Wörter, Anzahl und Stellen der Wörter mit
+  einer Bildnummer. Alles Little Endian, 32 Bit. Version 1 (ohne Bilder und Merkmale) wird weiter gelesen.
+
+**Im Spiel** (`model_pack.cpp`): `models=` in `game_settings.txt` nennt den Ordner. Hooks am Anfang von
+`MI_SendGXCommand` (ITCM, 0x01ffde98) und `MI_SendGXCommandAsync` (0x0205a358) in `config/overrides.txt`,
+nach Adresse, weil die Namen im Decomp noch `func_...` sind. Mit diesen beiden schickt `ModelComponents` jede
+Display-Liste (`func_0204488c`, `func_02044534` für Billboards). Ist die Größe (r2) eine, für die es einen
+Ersatz gibt, wird die Kennung der Bytes ab r1 berechnet. Passt sie, gehen die Wörter des Ersatzes an den
+GXFIFO, und r2 wird 0, womit beide Funktionen sofort zurückkehren (die asynchrone ruft vorher ihren
+Rückruf, wie bei jeder leeren Liste). Material, Matrizen und Animation hat das Spiel vorher gesetzt. Hat die
+Liste das Merkmal "Material", stehen vor und nach ihren Wörtern interne Befehle (0xFF mit zwei Kennwörtern,
+`gpu3d_push_material`): die Geometrie merkt sich Textur, Palette, Farbe, Licht- und Glanzwerte und setzt sie
+danach zurück, in der Reihenfolge des FIFO. Die Bilder einer Datei werden beim Laden (`model_pack_open`) als
+direkte Farben umgerechnet (`texture_pack_convert`) und bei `texture_pack` als Bilder des Hosts eingetragen;
+die Bildnummern in den Wörtern bekommen dabei einen Versatz je Datei. Ein `PLTT_BASE` mit der Marke lässt
+die Marke stehen; der Textur-Cache nimmt dann das Bild des Hosts statt des VRAMs (fehlt es oder passt die
+Größe nicht: grau). Solange
+Ersatzmodelle geladen sind, nimmt die Geometrie 16-mal so viele Polygone und Ecken je Bild wie der DS
+(`gpu3d_set_raised_limits`); `RAM_COUNT` zählt wie der DS höchstens bis zu dessen Grenzen.
 
 ## Spiel-Host
 
@@ -528,7 +751,7 @@ Koroutinen-Stacks unter Linux eine Schutzseite (Windows-Fibers haben sie ohnehin
 bekommt unter Windows 16 MiB Stack für den ersten Thread statt 1 MiB.
 
     SM64DS-Game --rom DATEI [--extract ORDNER] [--save DATEI] [--seconds N] [--frames N]
-                [--language N] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
+                [--game-language en|fr|de|it|es] [--ui-language en|de] [--virtual] [--status N] [--dump ADRESSE ANZAHL]
                 [--screenshots ORDNER] [--shot-every N] [--shot-pairs] [--window] [--scale N] [--fullscreen]
                 [--input BILD+BILDER=WAS,...]
 
@@ -557,7 +780,40 @@ neben das Spiel kopiert.
   Capture), die Tabellen des Treibers, Sequenzen mit Noten, Variablen, Schleifen und Aufrufen, Parameter
   über den FIFO in der Nummerierung von 2004, direkte Kanäle mit Timer und die Hüllkurve; eingebaute Fehler
   (vertauschte Befehlsnummern, falsche Hüllkurve) finden sie.
+  Ersatztexturen: Umrechnen der Größen und des Alphas, Cache mit Ersatz, F5 (Bild weg: wieder das
+  Original), ein Bild aus `gesehen/` unverändert zurückgelegt ergibt dieselben Texel, der Prozessor-
+  Renderer zeichnet ein 4-mal so großes Bild mit der Kante an der richtigen Stelle (1x und 2x).
   Mit SDL3 bauen: `cmake -B build -DSDL3_DIR=.../lib/cmake/SDL3`.
+- `build/assets_test`: der Export mit selbst gebauten Dateien: PNG-Dateien, die Pythons zlib erzeugt hat
+  (`tests/assets/make_png_vectors.py`: alle Filter, Paletten mit tRNS, 1 und 16 Bit, Adam7), PNG und
+  Deflate hin und zurück, LZ77 mit und ohne Kennung, ein Modell mit zwei Knochen (Texturen, Kennung gleich
+  an anderer VRAM-Stelle, 4x4-Blöcke in allen Modi, OBJ mit von Hand gerechneten Positionen), 2D-Bilder,
+  Billboards und ausgeblendete Materialien, NARC-Archive mit und ohne Namen, der ganze Export (auch mit
+  Archiven); je 6000 beschädigte Modelle und Archive und 20000 beschädigte PNG/zlib-Daten (auch mit
+  AddressSanitizer) stürzen nicht ab. Eigene Modelle: OBJ (Fächer, negative Indizes, Normalen nach
+  außen), COLLADA (Knoten-Transformationen, Z_UP, polylist mit Viereck, doppelte Teile), 3000 beschädigte
+  Dateien; der Ersatz (Platz und Größe, umgedrehter Umlaufsinn, `MTX_RESTORE`, Normalen, Texturkoordinaten
+  in 1/16 Texel, dunkle Augen mit dem Material danach, zweite Liste leer), die Datei, und der Ordner
+  `data/modelle` gegen ein gepacktes Modell und eines in einem Archiv.
+- `build/runtime_tests` (Ersatzmodelle): eine Liste im RAM, deren Kennung eine Datei nennt, wird als deren
+  Befehle gezeichnet (das Bild zeigt es) und die Länge der Sendung 0; eine gleich lange andere und eine
+  anders lange gehen unverändert durch; mit Ersatz passen 3000 Polygone in ein Bild, ohne 2048.
+- `build/runtime_tests` (Draufsicht): die Matrix mit einer Blickmatrix wie `G3i_LookAt_` (Mario in der Mitte,
+  oben die Blickrichtung, rechts im Uhrzeigersinn, nicht gespiegelt, Schnitt über Mario und Tiefe darunter,
+  „fest“, senkrecht nach unten, nicht umkehrbar); die zweite Liste nur aus perspektivischen Zeichnungen
+  über den ganzen Bildschirm, ihr Bild von Hand berechnet, vom Thread der großen Bilder und über dem
+  Hintergrund; ohne gültige Matrix und ausgeschaltet keine; `BOX_TEST` für sie; die Hooks mit einer
+  Kamera und einer Figur im RAM (jede Bedingung von `BeforeRender`, außer Reichweite, nach einer halben
+  Sekunde ohne Kamera); im Fenster V, das Bild erst nach der Kamera, keine Berührung darauf, die drei
+  Zeilen in F10, R3 lang und kurz, gespeichert.
+- `build/runtime_tests` (Sprache): die Zeilen „Language“ und „Game text“ in F10, sofort auf Deutsch, der
+  Neustart erst beim Schließen und nur bei einer anderen Spielsprache, die Kommentare in der Datei auf
+  Deutsch, ein zweites `frontend_open` behält das Fenster; das Lesen der Sprachnamen.
+- `tests/assets/blender_import_test.py`: die exportierten OBJ/MTL/PNG in Blenders eigenem Importer (Blender
+  als Python-Modul, `pip install bpy`, über `BPY_PYTHON`): Teile, Ecken, Flächen, Material, geladene Textur,
+  Texturkoordinaten. Ohne bpy übersprungen.
+- `build/render3d_gl_test`: zusätzlich Ersatztexturen auf beiden Renderern; wo sie sich unterscheiden, nur
+  um einen Nachbartexel an Texelgrenzen.
 - `tests/runtime_asm_test.py`: zwei Assemblerprogramme, recompiliert und auf der Runtime ausgeführt.
   `boot.s` macht, was ein SDK-Spiel beim Start macht (CP15, IRQ-Stack und -Handler, Warteschleife auf
   einen Zähler aus dem Handler, BIOS-Waits aus ARM und Thumb, Divider, Wurzel, DMA, Timer). `threads.s`
@@ -572,10 +828,16 @@ neben das Spiel kopiert.
   Bildschirmfotos (mit zlib dekodiert, auch die Bildpaare) und das Textbild müssen es zeigen. Das ROM hat
   ein kleines Dateisystem; das Protokoll muss die gelesene Datei nennen und der Bericht Anzeige und Threads.
   Ein Lauf über 260 Bilder muss das stehende Bild der Endschleife als `stall:` melden, mit der Aufrufkette.
-  Mit SDL3 läuft es zusätzlich einmal im (Offscreen-)Fenster.
+  Mit SDL3 läuft es zusätzlich einmal im (Offscreen-)Fenster. Ein Lauf mit `--restart-at 30:de` startet
+  mitten im Lauf neu, im selben Fenster, und das Spiel sieht danach Deutsch in der Firmware (vorher
+  Englisch); den Spielstand liest es wieder.
 - `tests/launcher_build_test.py`: das Starterprogramm baut dasselbe Spiel und startet es (zweiter Lauf
-  verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` im Fenster; mit `MINGW_CXX`
-  zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster.
+  verwendet alles wieder), mit SDL3 auch für sich aus `game_settings.txt` und `config.json` im Fenster; mit
+  `MINGW_CXX` zusätzlich als Windows-Programm gebaut, mit `MINGW_SDL3` mit Fenster. Erst auf Englisch; mit
+  `"language": "de"` in der von Hand geänderten `config.json` spricht der zweite Lauf Deutsch und lässt die
+  Datei, wie sie ist. Dazu das ROM aus `config.json` und eine kaputte Datei.
+- `tests/launcher_test.py`: Prüfung, Recompilation, Fehlerwege, Export und Modelle auf Englisch, dazu
+  `--language de` und `language=de` aus der Datei des Spiels.
 
 ## Noch offen
 

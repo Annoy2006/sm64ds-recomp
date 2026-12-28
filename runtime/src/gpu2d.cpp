@@ -21,6 +21,7 @@ Screens screens;
 Screens previous_screens;
 CaptureStats capture_stats;
 HiresScreen hires_screen;
+TopScreen top_screen;
 
 namespace {
 
@@ -1018,6 +1019,29 @@ void gpu2d_vblank() {
             hires_screen.top = a_on_top;
             hires_screen.frame = display.frames;
         }
+    }
+    // The top view's frame, from the 3D engine's 6-bit colors with their alpha over the background.
+    top_screen.scale = 0;
+    int top_scale = 0;
+    if (const uint32_t* top = gpu3d_top_view() ? gpu3d_top_frame(top_scale) : nullptr) {
+        const size_t n = static_cast<size_t>(256 * top_scale) * 192 * top_scale;
+        top_screen.pixels.resize(n);
+        constexpr uint32_t br = (kTopBackground >> 16) & 255, bg = (kTopBackground >> 8) & 255, bb = kTopBackground & 255;
+        for (size_t i = 0; i < n; ++i) {
+            const uint32_t p = top[i];
+            if (p == 0) {
+                top_screen.pixels[i] = kTopBackground;
+                continue;
+            }
+            const uint32_t a = (p >> 24) & 31;
+            auto ch = [&](uint32_t c6, uint32_t back) {
+                const uint32_t c = (c6 << 2) | (c6 >> 4);
+                return (c * a + back * (31 - a) + 15) / 31;
+            };
+            top_screen.pixels[i] = 0xFF000000u | (ch(p & 63, br) << 16) | (ch((p >> 8) & 63, bg) << 8) | ch((p >> 16) & 63, bb);
+        }
+        top_screen.scale = top_scale;
+        top_screen.frame = display.frames;
     }
 }
 

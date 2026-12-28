@@ -5,6 +5,8 @@
 #include <fstream>
 #include <stdexcept>
 
+#include "tool_lang.hpp"
+
 #include "common.hpp"
 
 namespace launcher {
@@ -32,14 +34,15 @@ uint64_t load_le(const uint8_t* p, int n) {
 }  // namespace
 
 std::string RomInfo::region() const {
-    if (game_code.size() != 4) return "unbekannt";
+    using toollang::tr;
+    if (game_code.size() != 4) return tr("unknown", "unbekannt");
     switch (game_code[3]) {
         case 'E': return "USA";
-        case 'P': return "Europa";
+        case 'P': return tr("Europe", "Europa");
         case 'J': return "Japan";
         case 'K': return "Korea";
         case 'C': return "China";
-        default: return "unbekannt";
+        default: return tr("unknown", "unbekannt");
     }
 }
 
@@ -83,7 +86,7 @@ uint64_t fxhash64(const std::vector<uint8_t>& bytes) {
 
 RomInfo read_rom_info(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("Die Datei lässt sich nicht öffnen: " + rc::path_text(path));
+    if (!in) throw std::runtime_error(toollang::tr("The file cannot be opened: ", "Die Datei lässt sich nicht öffnen: ") + rc::path_text(path));
     RomInfo info;
     std::vector<uint8_t> buf(1 << 20);
     std::vector<uint8_t> header;
@@ -97,7 +100,7 @@ RomInfo read_rom_info(const std::filesystem::path& path) {
         crc = crc32(buf.data(), got, crc);
         info.size += got;
     }
-    if (header.size() < kHeaderSize) throw std::runtime_error("Die Datei ist zu klein für ein DS-ROM.");
+    if (header.size() < kHeaderSize) throw std::runtime_error(toollang::tr("The file is too small for a DS ROM.", "Die Datei ist zu klein für ein DS-ROM."));
     info.title = ascii(&header[0x000], 12);
     info.game_code = ascii(&header[0x00C], 4);
     info.maker_code = ascii(&header[0x010], 2);
