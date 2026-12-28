@@ -58,11 +58,9 @@ std::vector<uint8_t> read_file(const fs::path& p) {
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 
-// ---- Matrices of the rest pose (row vectors, as the DS: v' = v * M) ---------------------------------
+}  // namespace
 
-struct M43 {
-    double m[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}};
-};
+// ---- Matrices of the rest pose (row vectors, as the DS: v' = v * M) ---------------------------------
 
 M43 concat(const M43& a, const M43& b) {  // a, then b
     M43 r;
@@ -77,7 +75,7 @@ M43 concat(const M43& a, const M43& b) {  // a, then b
 
 // A bone's own matrix (ModelComponents.cpp: func_02045178, with the scale func_02048234): rows of the
 // rotation scaled by the bone's scale, then its translation.
-M43 bone_matrix(const BmdBone& b) {
+static M43 bone_matrix(const BmdBone& b) {
     auto angle = [](uint16_t a) { return (a & 0xFFF) * 2 * kPi / 4096; };
     const double sa = std::sin(angle(b.rot[0])), ca = std::cos(angle(b.rot[0]));
     const double sb = std::sin(angle(b.rot[1])), cb = std::cos(angle(b.rot[1]));
@@ -134,6 +132,8 @@ M43 facing(const M43& a) {
     }
     return r;
 }
+
+namespace {
 
 int sext(uint32_t v, int bits) { return static_cast<int>(v << (32 - bits)) >> (32 - bits); }
 

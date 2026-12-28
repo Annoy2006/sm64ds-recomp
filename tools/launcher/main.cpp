@@ -38,7 +38,7 @@ using toollang::tr;
 
 namespace {
 
-constexpr const char* kVersion = "0.25";
+constexpr const char* kVersion = "0.26";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {

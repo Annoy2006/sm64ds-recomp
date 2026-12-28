@@ -21,6 +21,7 @@
 #include <fstream>
 
 #include "gpu3d.hpp"
+#include "model_pack.hpp"
 #include "png.hpp"
 #include "png_codec.hpp"
 #include "render3d_gl.hpp"
@@ -477,6 +478,55 @@ int main(int argc, char** argv) {
         }
         tex3d::texture_pack_close();
         fs::remove_all(dir);
+    }
+    // Pictures of replacement models (host_texture, marked PLTT_BASE): 32 x 16, left red, right green, with
+    // transparent dots; repeated, drawn the same by both, in their colors; and gray once they are gone.
+    {
+        RenderInput in = base_input(22);
+        in.clear_color = 0x001F0000u;
+        const uint32_t tp = texparam_of(7, 0, 2, 1, true);
+        Polygon3D a = rect(10, 10, 120, 180, 0x300000, attr_of(31, 1, 0), tp, 64), b = rect(130, 40, 250, 150, 0x300000, attr_of(31, 2, 0), tp, 24);
+        a.pltt = tex3d::kHostTextureMark;
+        b.pltt = tex3d::kHostTextureMark | (1u << 13);
+        in.polygons = {a, b};
+        finish_scene(in);
+        std::vector<std::shared_ptr<const tex3d::Replacement>> pics;
+        for (int k = 0; k < 2; ++k) {
+            const int w = 32 * (k + 1), h = 16 * (k + 1);  // the second at twice the size
+            std::vector<uint32_t> px(static_cast<size_t>(w) * h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    px[static_cast<size_t>(y) * w + x] = (x % 6 == 2 && y % 6 == 3) ? 0u : (x < w / 2 ? 0xFFFF0000u : 0xFF00FF00u);
+            std::string err;
+            pics.push_back(model_pack_picture(ModelPackPicture{32, 16, image::encode_png(px.data(), w, h)}, err));
+            if (!pics.back()) std::printf("FAIL host pictures: %s\n", err.c_str());
+        }
+        tex3d::host_textures_set(pics);
+        for (int round = 0; round < 2; ++round) {
+            if (round == 1) tex3d::host_textures_set({});
+            for (int scale : {1, 2}) {
+                const int w = 256 * scale, h = 192 * scale;
+                std::vector<uint32_t> cpu(static_cast<size_t>(w) * h), gpu(cpu.size(), 0xDEADBEEFu);
+                render3d(in, scale, cpu.data());
+                if (!gl3d_render(in, scale, gpu.data(), false)) {
+                    std::printf("FAIL host pictures x%d: OpenGL error\n", scale);
+                    return 1;
+                }
+                const Diff d = compare(cpu, gpu);
+                const double part = static_cast<double>(d.differ) / static_cast<double>(d.pixels);
+                // Red at the left of the first rectangle, green further right; gray without the pictures.
+                const uint32_t left = cpu[static_cast<size_t>(100 * scale) * w + 14 * scale], right = cpu[static_cast<size_t>(100 * scale) * w + 50 * scale];
+                const auto r6 = [](uint32_t c) { return c & 63; };
+                const auto g6 = [](uint32_t c) { return (c >> 8) & 63; };
+                const bool colors = round == 0 ? (r6(left) > 50 && g6(left) < 8 && g6(right) > 50 && r6(right) < 8)
+                                               : (r6(left) == g6(left) && r6(left) > 5 && r6(left) < 58);
+                const bool ok = part <= 0.02 && colors;
+                ++run;
+                if (!ok) ++failed;
+                std::printf("%s %-28s x%d     : %6.3f%% of pixels differ (allowed 2.0%%)%s\n", ok ? "ok  " : "FAIL",
+                            round == 0 ? "model pictures" : "model pictures gone", scale, part * 100, colors ? "" : ", wrong colors");
+            }
+        }
     }
 
     const Gl3dStats st = gl3d_stats();

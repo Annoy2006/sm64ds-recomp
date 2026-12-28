@@ -206,6 +206,36 @@ bool texture_pack_active() { return pack().active.load(std::memory_order_relaxed
 
 uint32_t texture_pack_generation() { return pack().generation.load(std::memory_order_relaxed); }
 
+namespace {
+
+struct HostTextures {
+    std::mutex lock;
+    std::vector<std::shared_ptr<const Replacement>> pictures;
+    std::atomic<uint32_t> generation{1};
+};
+
+HostTextures& host_textures() {
+    static HostTextures h;
+    return h;
+}
+
+}  // namespace
+
+void host_textures_set(std::vector<std::shared_ptr<const Replacement>> pictures) {
+    HostTextures& h = host_textures();
+    std::lock_guard<std::mutex> g(h.lock);
+    h.pictures = std::move(pictures);
+    h.generation.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::shared_ptr<const Replacement> host_texture(uint32_t number) {
+    HostTextures& h = host_textures();
+    std::lock_guard<std::mutex> g(h.lock);
+    return number < h.pictures.size() ? h.pictures[number] : nullptr;
+}
+
+uint32_t host_textures_generation() { return host_textures().generation.load(std::memory_order_relaxed); }
+
 std::shared_ptr<const Replacement> texture_pack_find(const Texture& t, uint64_t id) {
     Pack& p = pack();
     std::lock_guard<std::mutex> g(p.lock);

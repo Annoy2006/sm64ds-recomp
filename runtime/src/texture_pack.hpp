@@ -31,6 +31,15 @@ uint32_t texture_pack_generation();
 std::shared_ptr<const Replacement> texture_pack_find(const Texture& t, uint64_t id);
 void texture_pack_close();
 
+// The pictures replacement models bring along (model_pack.hpp). A polygon draws one when its PLTT_BASE
+// carries kHostTextureMark in bits 24-31 and the picture's number in bits 13-23 (no game writes those
+// bits); its TEXIMAGE_PARAM gives the size the picture was made for. Set while nothing draws; the texture
+// cache takes them anew when the generation changes.
+constexpr uint32_t kHostTextureMark = 0xC5000000u;
+void host_textures_set(std::vector<std::shared_ptr<const Replacement>> pictures);
+std::shared_ptr<const Replacement> host_texture(uint32_t number);
+uint32_t host_textures_generation();
+
 // The picture (0xAARRGGBB, `width` x `height`) as texels for `t`: scaled to t's size times a power of
 // two near the picture's, alpha as t's format has it (a few levels for A3I5/A5I3, else on or off).
 Replacement texture_pack_convert(const uint32_t* pixels, int width, int height, const Texture& t);

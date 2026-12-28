@@ -1,5 +1,6 @@
 // Tests of the picture export: PNG, LZ77, the model reader, texture decoding and identity (the same in the
 // export and in VRAM), the OBJ, the 2D pictures and the whole export on made-up files.
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -927,11 +928,15 @@ TEST(mesh_files) {
 
 namespace {
 
-// A model made by hand: one bone drawing `dl` with one material (no texture unless `tex`).
-assets::Bmd hand_model(const std::vector<uint8_t>& dl, uint32_t teximage = 0, bool tex = false) {
+// A model made by hand: one bone drawing `dl` with one material (no texture unless `tex`); the list's
+// matrix slots `slots` (entries of the transform map, which has bone 0 only).
+assets::Bmd hand_model(const std::vector<uint8_t>& dl, uint32_t teximage = 0, bool tex = false, std::vector<uint8_t> slots = {0}) {
     assets::Bmd b;
     b.bytes = dl;
-    b.groups = {{assets::BmdList{{0}, 0, static_cast<uint32_t>(dl.size())}}};
+    b.transform_map = static_cast<uint32_t>(b.bytes.size());
+    b.bytes.push_back(0);
+    b.bytes.push_back(0);
+    b.groups = {{assets::BmdList{slots, 0, static_cast<uint32_t>(dl.size())}}};
     assets::BmdBone bone;
     bone.materials = {0};
     bone.lists = {0};
@@ -967,7 +972,8 @@ TEST(model_replacement) {
         }
     cmds.push_back({0x41, {}});
     const std::vector<uint8_t> dl = pack_commands(cmds);
-    const assets::Bmd model = hand_model(dl);
+    // Slot 2 has bone 0 (the identity in the rest pose), the others nothing.
+    const assets::Bmd model = hand_model(dl, 0, false, {0xFF, 0xFF, 0});
 
     assets::Mesh mesh;
     std::string error;
@@ -980,19 +986,21 @@ TEST(model_replacement) {
     CHECK_EQ(r.triangles, 5);
     CHECK(r.flipped);  // the new shape is counter-clockwise, the original clockwise
     CHECK_EQ(r.dark_parts, 1);
-    CHECK(near(r.scale, 0x800 / 2.0));
+    CHECK(r.by_height);
+    CHECK(near(r.scale, 0.5 / 2.0));  // 2 high to 0x800 / 4096
+    CHECK_EQ(r.hosts, 1);
 
     const auto out = unpack(r.lists[0].words);
-    CHECK(out.size() > 2 && out[0].first == 0x14 && out[0].second[0] == 2);
+    CHECK(out.size() > 2 && out[0].first == 0x40 && out[1].first == 0x14 && out[1].second[0] == 2);  // bone 0's slot
+    CHECK_EQ(count_of(out, 0x14), 1);
     CHECK_EQ(count_of(out, 0x23), 15);
     CHECK_EQ(count_of(out, 0x21), 15);  // the original has normals: one per corner
     CHECK_EQ(count_of(out, 0x22), 0);   // and no texture coordinates
     CHECK_EQ(count_of(out, 0x40), 2);   // the body, then the eye
     CHECK_EQ(count_of(out, 0x41), 2);
-    // The eye dark, then the material's own light back.
-    CHECK_EQ(count_of(out, 0x30), 2);
-    CHECK(out[out.size() - 2].first == 0x30 && out[out.size() - 2].second[0] == model.materials[0].difamb);
-    CHECK(out.back().first == 0x31 && out.back().second[0] == model.materials[0].speemi);
+    // The eye dark; the game program puts the material's light back after the list.
+    CHECK_EQ(count_of(out, 0x30), 1);
+    CHECK(r.lists[0].material && r.lists[0].texture_words.empty());
     // Every corner in the original's box; the corners of the first triangle in the other order.
     std::vector<std::array<int, 3>> v;
     for (const auto& c : out)
@@ -1019,18 +1027,20 @@ TEST(model_replacement) {
     const auto out2 = unpack(r.lists[0].words);
     CHECK_EQ(count_of(out2, 0x22), 6);
     CHECK_EQ(count_of(out2, 0x21), 0);
-    CHECK_EQ(count_of(out2, 0x14), 0);
+    CHECK_EQ(count_of(out2, 0x14), 1);
+    CHECK(!r.lists[0].material);
     std::vector<uint32_t> tc;
     for (const auto& c : out2)
         if (c.first == 0x22) tc.push_back(c.second[0]);
     CHECK_EQ(tc[0], vtx_xy(0, 16 * 16));   // (0, 0): the bottom left
     CHECK_EQ(tc[2], vtx_xy(32 * 16, 0));   // (1, 1): the top right
-    CHECK(near(r.scale, 0x1000));
+    CHECK(near(r.scale, 1));
 
     // A second list of the model draws nothing now; an empty new shape is an error.
     assets::Bmd two = hand_model(dl2, 0, true);
+    const uint32_t second = static_cast<uint32_t>(two.bytes.size());
     two.bytes.insert(two.bytes.end(), dl.begin(), dl.end());
-    two.groups.push_back({assets::BmdList{{0}, static_cast<uint32_t>(dl2.size()), static_cast<uint32_t>(dl.size())}});
+    two.groups.push_back({assets::BmdList{{0}, second, static_cast<uint32_t>(dl.size())}});
     two.bones[0].materials = {0, 0};
     two.bones[0].lists = {0, 1};
     CHECK(assets::build_replacement(two, quad, r, error));
@@ -1044,11 +1054,373 @@ TEST(model_replacement) {
     // The file the game reads.
     r = both;
     const std::vector<uint8_t> pack = assets::encode_model_pack(r.lists);
-    CHECK(pack.size() == 12 + 16 + 4 * r.lists[0].words.size() + 16);
-    CHECK(std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[4] == 1 && pack[8] == 2);
+    CHECK(pack.size() == 16 + 24 + 4 * r.lists[0].words.size() + 24);
+    CHECK(std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[4] == 2 && pack[8] == 0 && pack[12] == 2);
     uint64_t id = 0;
-    for (int k = 7; k >= 0; --k) id = (id << 8) | pack[12 + static_cast<size_t>(k)];
+    for (int k = 7; k >= 0; --k) id = (id << 8) | pack[16 + static_cast<size_t>(k)];
     CHECK_EQ(id, r.lists[0].id);
+}
+
+namespace {
+
+// A skinned figure (Y up, meters): a triangle on the joint Root (y 0 to 1) and one on Head (y 2 to 3 where
+// it was bound; the joint stands 1 higher in the scene, so 3 to 4 there), one corner weighed 0.3 Root and
+// 0.7 Head; its material draws textures/skin.png through a sampler. Beside it a cap without a skin in red.
+const char* kSkinDae = R"(<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><unit meter="1"/><up_axis>Y_UP</up_axis></asset>
+  <library_images><image id="skin_png" name="skin_png"><init_from>textures/skin.png</init_from></image></library_images>
+  <library_effects>
+    <effect id="fx"><profile_COMMON>
+      <newparam sid="skin-surface"><surface type="2D"><init_from>skin_png</init_from></surface></newparam>
+      <newparam sid="skin-sampler"><sampler2D><source>skin-surface</source></sampler2D></newparam>
+      <technique sid="common"><lambert><diffuse><texture texture="skin-sampler" texcoord="UVMap"/></diffuse></lambert></technique>
+    </profile_COMMON></effect>
+    <effect id="fx-red"><profile_COMMON><technique sid="common"><lambert><diffuse><color>1 0 0 1</color></diffuse></lambert></technique></profile_COMMON></effect>
+  </library_effects>
+  <library_materials>
+    <material id="mat" name="Skin"><instance_effect url="#fx"/></material>
+    <material id="red" name="Red"><instance_effect url="#fx-red"/></material>
+  </library_materials>
+  <library_geometries>
+    <geometry id="body" name="body"><mesh>
+      <source id="body-pos"><float_array id="body-pos-a" count="18">0 0 0  1 0 0  0 1 0  0 2 0  1 2 0  0 3 0</float_array>
+        <technique_common><accessor source="#body-pos-a" count="6" stride="3"/></technique_common></source>
+      <source id="body-uv"><float_array id="body-uv-a" count="6">0 0  1 0  0.5 1.5</float_array>
+        <technique_common><accessor source="#body-uv-a" count="3" stride="2"/></technique_common></source>
+      <vertices id="body-v"><input semantic="POSITION" source="#body-pos"/></vertices>
+      <triangles material="skin-sym" count="2">
+        <input semantic="VERTEX" source="#body-v" offset="0"/>
+        <input semantic="TEXCOORD" source="#body-uv" offset="1" set="0"/>
+        <p>0 0 1 1 2 2  3 0 4 1 5 2</p>
+      </triangles>
+    </mesh></geometry>
+    <geometry id="cap" name="cap"><mesh>
+      <source id="cap-pos"><float_array id="cap-pos-a" count="9">0 3.5 0  1 3.5 0  0 4 0</float_array>
+        <technique_common><accessor source="#cap-pos-a" count="3" stride="3"/></technique_common></source>
+      <vertices id="cap-v"><input semantic="POSITION" source="#cap-pos"/></vertices>
+      <triangles material="red-sym" count="1"><input semantic="VERTEX" source="#cap-v" offset="0"/><p>0 1 2</p></triangles>
+    </mesh></geometry>
+  </library_geometries>
+  <library_controllers>
+    <controller id="skin"><skin source="#body">
+      <bind_shape_matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</bind_shape_matrix>
+      <source id="skin-joints"><Name_array id="skin-joints-a" count="2">Root Head</Name_array>
+        <technique_common><accessor source="#skin-joints-a" count="2" stride="1"><param name="JOINT" type="name"/></accessor></technique_common></source>
+      <source id="skin-ibm"><float_array id="skin-ibm-a" count="32">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1  1 0 0 0 0 1 0 -2 0 0 1 0 0 0 0 1</float_array>
+        <technique_common><accessor source="#skin-ibm-a" count="2" stride="16"><param name="TRANSFORM" type="float4x4"/></accessor></technique_common></source>
+      <source id="skin-w"><float_array id="skin-w-a" count="3">1 0.3 0.7</float_array>
+        <technique_common><accessor source="#skin-w-a" count="3" stride="1"><param name="WEIGHT" type="float"/></accessor></technique_common></source>
+      <joints><input semantic="JOINT" source="#skin-joints"/><input semantic="INV_BIND_MATRIX" source="#skin-ibm"/></joints>
+      <vertex_weights count="6">
+        <input semantic="JOINT" source="#skin-joints" offset="0"/><input semantic="WEIGHT" source="#skin-w" offset="1"/>
+        <vcount>1 1 1 1 1 2</vcount>
+        <v>0 0 0 0 0 0 1 0 1 0 0 1 1 2</v>
+      </vertex_weights>
+    </skin></controller>
+  </library_controllers>
+  <library_visual_scenes><visual_scene id="s">
+    <node id="Armature" name="Armature">
+      <node id="Armature_Root" name="Root" sid="Root" type="JOINT">
+        <node id="Armature_Head" name="Head" sid="Head" type="JOINT"><translate>0 3 0</translate></node>
+      </node>
+    </node>
+    <node id="Figure" name="Figure">
+      <instance_controller url="#skin"><skeleton>#Armature_Root</skeleton>
+        <bind_material><technique_common><instance_material symbol="skin-sym" target="#mat"/></technique_common></bind_material>
+      </instance_controller>
+    </node>
+    <node id="Cap" name="Cap">
+      <instance_geometry url="#cap"><bind_material><technique_common>
+        <instance_material symbol="red-sym" target="#red"/></technique_common></bind_material></instance_geometry>
+    </node>
+  </visual_scene></library_visual_scenes>
+  <scene><instance_visual_scene url="#s"/></scene>
+</COLLADA>)";
+
+// The game's model with two bones: "body" at the root, "head" one higher and turned a quarter round y.
+// One list draws both (slot 0 body, slot 1 head): a small lit triangle on each.
+assets::Bmd two_bone_model() {
+    std::vector<std::pair<uint8_t, std::vector<uint32_t>>> cmds = {{0x40, {0}}, {0x14, {0}}};
+    for (const auto& p : {std::array<int16_t, 3>{0, 0, 0}, {0x400, 0, 0}, {0, 0x400, 0}}) {
+        cmds.push_back({0x21, {0}});
+        cmds.push_back({0x23, {vtx_xy(p[0], p[1]), static_cast<uint16_t>(p[2])}});
+    }
+    cmds.push_back({0x14, {1}});
+    for (const auto& p : {std::array<int16_t, 3>{0, 0, 0}, {0x400, 0, 0}, {0, 0x400, 0}}) {
+        cmds.push_back({0x21, {0}});
+        cmds.push_back({0x23, {vtx_xy(p[0], p[1]), static_cast<uint16_t>(p[2])}});
+    }
+    cmds.push_back({0x41, {}});
+    assets::Bmd b;
+    b.bytes = pack_commands(cmds);
+    const uint32_t size = static_cast<uint32_t>(b.bytes.size());
+    b.transform_map = size;
+    for (const uint8_t v : {0, 0, 1, 0}) b.bytes.push_back(v);
+    b.groups = {{assets::BmdList{{0, 1}, 0, size}}};
+    assets::BmdBone body, head;
+    body.name = "body";
+    body.child = 1;
+    body.materials = {0};
+    body.lists = {0};
+    head.name = "head";
+    head.parent = -1;
+    head.trans[1] = 0x1000;
+    head.rot[1] = 1024;
+    b.bones = {body, head};
+    assets::BmdMaterial mat;
+    mat.polyattr = (31u << 16) | 1u;  // opaque, light 0
+    mat.difamb = (10u | (11u << 5) | (12u << 10)) << 16 | 0x4210;
+    b.materials = {mat};
+    return b;
+}
+
+// The words' corners where the game puts them in the rest pose: (raw corner / 4096) times the matrix of
+// the slot taken last, by the slots' transforms.
+std::vector<std::pair<int, assets::Vec3>> placed_corners(const assets::Bmd& m, const std::vector<uint32_t>& words, const std::vector<uint32_t>& slot_k) {
+    const std::vector<assets::M43> pose = assets::rest_pose(m);
+    std::vector<std::pair<int, assets::Vec3>> out;
+    int slot = static_cast<int>(slot_k.size()) - 1;
+    for (const auto& c : unpack(words)) {
+        if (c.first == 0x14) slot = static_cast<int>(c.second[0] & 31);
+        if (c.first != 0x23) continue;
+        const double x = static_cast<int16_t>(c.second[0]) / 4096.0, y = static_cast<int16_t>(c.second[0] >> 16) / 4096.0,
+                     z = static_cast<int16_t>(c.second[1]) / 4096.0;
+        const assets::M43& a = pose[slot_k[static_cast<size_t>(slot)]];
+        out.push_back({slot, {x * a.m[0][0] + y * a.m[1][0] + z * a.m[2][0] + a.m[3][0], x * a.m[0][1] + y * a.m[1][1] + z * a.m[2][1] + a.m[3][1],
+                              x * a.m[0][2] + y * a.m[1][2] + z * a.m[2][2] + a.m[3][2]}});
+    }
+    return out;
+}
+
+bool close_to(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
+
+}  // namespace
+
+TEST(mesh_skins_and_pictures) {
+    assets::Mesh m;
+    std::string error;
+    CHECK(assets::parse_dae(kSkinDae, m, error));
+    CHECK_EQ(m.parts.size(), size_t{2});
+    CHECK_EQ(m.triangles(), size_t{3});
+    CHECK(m.joints == (std::vector<std::string>{"Root", "Head"}));
+    CHECK(m.images == (std::vector<std::string>{"textures/skin.png"}));
+    CHECK_EQ(m.joint.size(), m.positions.size());
+    assets::Vec3 lo, hi;
+    assets::mesh_bounds(m, lo, hi);
+    CHECK(close_to(lo.y, 0, 1e-9) && close_to(hi.y, 4, 1e-9));  // the head where its joint stands
+    bool head_at_3 = false;
+    for (const assets::MeshPart& p : m.parts) {
+        if (p.name == "Figure") {
+            CHECK(p.material == "Skin" && p.image == 0 && !p.has_color);
+            for (const auto& t : p.pos)
+                for (const int i : t) {
+                    const size_t u = static_cast<size_t>(i);
+                    // Every corner follows the joint it weighs most on: the mixed one Head.
+                    CHECK_EQ(m.joint[u], m.positions[u].y > 1.5 ? 1 : 0);
+                    head_at_3 = head_at_3 || (close_to(m.positions[u].y, 3, 1e-9) && close_to(m.positions[u].x, 0, 1e-9));
+                }
+        } else {
+            CHECK(p.name == "Cap" && p.material == "Red" && p.image < 0 && p.has_color);
+            CHECK(close_to(p.color[0], 1, 1e-9) && close_to(p.color[1], 0, 1e-9));
+            for (const auto& t : p.pos)
+                for (const int i : t) CHECK_EQ(m.joint[static_cast<size_t>(i)], -1);
+        }
+    }
+    CHECK(head_at_3);
+
+    // OBJ: object names, and the material library read through the caller.
+    std::string asked;
+    CHECK(assets::parse_obj("mtllib figure.mtl\no Hat\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nusemtl Skin\nf 1/1 2/1 3/1\no Cape\nusemtl Red\nf 1 3 2\n", m,
+                            error, [&](const std::string& name) {
+                                asked = name;
+                                return std::string("newmtl Skin\r\nmap_Kd -s 1 1 1 -bm 0.5 my skin.png\nnewmtl Red\nKd 1 0.5 0\n");
+                            }));
+    CHECK(asked == "figure.mtl");
+    CHECK(m.parts.size() == 2 && m.parts[0].name == "Hat" && m.parts[1].name == "Cape");
+    CHECK(m.images == (std::vector<std::string>{"my skin.png"}) && m.parts[0].image == 0);
+    CHECK(m.parts[1].has_color && close_to(m.parts[1].color[1], 0.5, 1e-9) && m.parts[1].image < 0);
+
+    // Poses of one part side by side: the first stays.
+    assets::Mesh hands;
+    CHECK(assets::parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 1\nv 0.05 0 0\nv 1 0.1 0.05\nv 0 1 1\nv 5 0 0\nv 6 0 0\nv 5 1 1\n"
+                            "o HandL00\nf 1 2 3\no HandL01\nf 4 5 6\no HandR00\nf 7 8 9\no Finger2\nf 4 6 5\n",
+                            hands, error));
+    const std::vector<std::string> gone = assets::drop_variant_parts(hands);
+    CHECK(gone == (std::vector<std::string>{"HandL01"}));
+    CHECK_EQ(hands.parts.size(), size_t{3});  // HandR00 elsewhere, Finger2 of another name
+    // Flat poses (all in one plane) as well; Blender's ".001" says nothing.
+    assets::Mesh mouths;
+    CHECK(assets::parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0.05 0 0\nv 1 0.1 0\nv 0 1 0\n"
+                            "o Mouth1.001\nf 1 2 3\no Mouth2\nf 4 5 6\n", mouths, error));
+    CHECK(assets::drop_variant_parts(mouths) == (std::vector<std::string>{"Mouth2"}));
+
+    // Pictures beside the model file.
+    const fs::path dir = temp_dir("find_image");
+    fs::create_directories(dir / "textures");
+    write_file(dir / "textures" / "skin.png", {1});
+    write_file(dir / "flat.png", {1});
+    write_file(dir / "my skin.png", {1});
+    CHECK(assets::find_image(dir / "fig.dae", "textures/skin.png") == dir / "textures" / "skin.png");
+    CHECK(assets::find_image(dir / "fig.dae", "./textures\\skin.png") == dir / "./textures/skin.png");
+    CHECK(assets::find_image(dir / "fig.dae", "C:/Users/someone/Desktop/flat.png") == dir / "flat.png");  // only its name here
+    CHECK(assets::find_image(dir / "fig.dae", "my%20skin.png") == dir / "my skin.png");
+    CHECK(assets::find_image(dir / "fig.dae", "missing.png").empty());
+    CHECK(assets::find_image(dir / "fig.dae", "").empty());
+    fs::remove_all(dir);
+}
+
+TEST(model_replacement_bones) {
+    const assets::Bmd model = two_bone_model();
+    assets::Mesh mesh;
+    std::string error;
+    CHECK(assets::parse_dae(kSkinDae, mesh, error));
+    assets::ModelReplacement r;
+    CHECK(assets::build_replacement(model, mesh, r, error));
+    CHECK_EQ(r.triangles, 3);
+    CHECK_EQ(r.hosts, 1);
+    CHECK(r.by_height);
+    // The original stands 0 to 1.25 high (the head's triangle is a quarter turned, 0.25 high), the figure 4.
+    CHECK(close_to(r.scale, 1.25 / 4, 1e-9));
+    CHECK(r.bones == (std::vector<std::string>{"Root -> body", "Head -> head (by name)"}));
+    CHECK_EQ(r.lists.size(), size_t{1});
+    CHECK(r.lists[0].material);  // the cap in its color
+
+    // Where the game puts each corner: each joint's corners with their bone's slot, every corner where
+    // the figure has it, scaled and moved by the same amount.
+    const auto corners = placed_corners(model, r.lists[0].words, {0, 1});
+    CHECK_EQ(corners.size(), size_t{9});
+    assets::Vec3 nlo, nhi;
+    assets::mesh_bounds(mesh, nlo, nhi);
+    std::vector<assets::Vec3> figure;
+    for (const assets::MeshPart& p : mesh.parts)
+        for (const auto& t : p.pos)
+            for (const int q : {0, r.flipped ? 2 : 1, r.flipped ? 1 : 2}) figure.push_back(mesh.positions[static_cast<size_t>(t[static_cast<size_t>(q)])]);
+    int on_head = 0;
+    bool same_offset = corners.size() == figure.size();
+    for (size_t i = 0; i < corners.size() && i < figure.size(); ++i) {
+        const assets::Vec3& c = corners[i].second;
+        on_head += corners[i].first == 1;
+        CHECK_EQ(corners[i].first, figure[i].y > 1.5 ? 1 : 0);
+        const assets::Vec3 d{c.x - figure[i].x * r.scale, c.y - figure[i].y * r.scale, c.z - figure[i].z * r.scale};
+        const assets::Vec3 d0{corners[0].second.x - figure[0].x * r.scale, corners[0].second.y - figure[0].y * r.scale,
+                              corners[0].second.z - figure[0].z * r.scale};
+        same_offset = same_offset && close_to(d.x, d0.x, 1.5 / 4096) && close_to(d.y, d0.y, 1.5 / 4096) && close_to(d.z, d0.z, 1.5 / 4096);
+    }
+    CHECK(same_offset);
+    CHECK_EQ(on_head, 6);  // the head's triangle and the cap above it
+    CHECK(close_to(corners[0].second.y, 0, 1.5 / 4096));  // standing where the original stands
+
+    // Joints named like the original's bones follow them, wherever they are: here the other way round.
+    {
+        std::string swapped = kSkinDae;
+        const auto replace_all = [&](const std::string& from, const std::string& to) {
+            for (size_t at = swapped.find(from); at != std::string::npos; at = swapped.find(from, at + to.size()))
+                swapped.replace(at, from.size(), to);
+        };
+        replace_all("Head", "Body");
+        replace_all("Root", "HEAD");
+        assets::Mesh m2;
+        CHECK(assets::parse_dae(swapped, m2, error));
+        assets::ModelReplacement r2;
+        CHECK(assets::build_replacement(model, m2, r2, error));
+        CHECK(r2.bones == (std::vector<std::string>{"HEAD -> head (by name)", "Body -> body (by name)"}));
+        const auto c2 = placed_corners(model, r2.lists[0].words, {0, 1});
+        // The lower triangle on the head's bone, the upper one on the body's; the cap (no skin) where it is.
+        int low_on_head = 0, high_on_body = 0;
+        for (const auto& c : c2) low_on_head += c.first == 1 && c.second.y < 0.5, high_on_body += c.first == 0 && c.second.y > 0.5;
+        CHECK_EQ(low_on_head, 3);
+        CHECK_EQ(high_on_body, 3);
+    }
+
+    // Without a skin each corner on its own: the figure's lower corners body, the upper ones head.
+    assets::Mesh plain;
+    CHECK(assets::parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 3 0\nv 1 3 0\nv 0 4 0\nf 1 2 3\nf 4 5 6\n", plain, error));
+    CHECK(assets::build_replacement(model, plain, r, error));
+    CHECK(r.bones == (std::vector<std::string>{"3 corners -> body", "3 corners -> head"}));
+    CHECK_EQ(count_of(unpack(r.lists[0].words), 0x14), 2);
+}
+
+// A figure with very many triangles gets a note (they cost time in every picture), a small one none.
+TEST(model_replacement_many_triangles) {
+    const assets::Bmd model = two_bone_model();
+    const auto has_note = [](const assets::ModelReplacement& r) {
+        for (const std::string& n : r.notes)
+            if (n.find("many triangles") != std::string::npos) return true;
+        return false;
+    };
+    std::string obj;
+    constexpr int kSide = 60;  // 60 x 60 squares, 7200 triangles
+    for (int y = 0; y <= kSide; ++y)
+        for (int x = 0; x <= kSide; ++x) obj += "v " + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string((x * y) % 3) + "\n";
+    for (int y = 0; y < kSide; ++y)
+        for (int x = 0; x < kSide; ++x) {
+            const int a = y * (kSide + 1) + x + 1, b = a + 1, c = a + kSide + 1, d = c + 1;
+            obj += "f " + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(d) + "\n";
+            obj += "f " + std::to_string(a) + " " + std::to_string(d) + " " + std::to_string(c) + "\n";
+        }
+    assets::Mesh mesh;
+    std::string error;
+    CHECK(assets::parse_obj(obj, mesh, error));
+    assets::ModelReplacement r;
+    CHECK(assets::build_replacement(model, mesh, r, error));
+    CHECK_EQ(r.triangles, 2 * kSide * kSide);
+    CHECK(r.triangles > assets::kManyTriangles);
+    CHECK(has_note(r));
+    assets::Mesh small;
+    CHECK(assets::parse_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", small, error));
+    CHECK(assets::build_replacement(model, small, r, error));
+    CHECK(!has_note(r));
+}
+
+TEST(model_replacement_pictures) {
+    assets::Bmd model = two_bone_model();
+    assets::Mesh mesh;
+    std::string error;
+    CHECK(assets::parse_dae(kSkinDae, mesh, error));
+    std::vector<assets::PackTexture> images(1);
+    images[0].width = 32, images[0].height = 16, images[0].png = {1, 2, 3};
+    assets::ModelReplacement r;
+    CHECK(assets::build_replacement(model, mesh, r, error, images));
+    CHECK_EQ(r.textured_parts, 1);
+    CHECK_EQ(r.color_parts, 1);
+    CHECK(r.textures == std::vector<int>{0});
+    const assets::ListReplacement& l = r.lists[0];
+    CHECK(l.material);
+    CHECK(l.texture_words.size() == 1 && l.words[l.texture_words[0]] == assets::kPackTextureMark);
+    const auto out = unpack(l.words);
+    // The cap first: no texture, red. Then the picture: direct colors, 32 x 16, repeated, coordinates as
+    // given; white light on it (the material's ambient kept).
+    std::vector<uint32_t> teximage, difamb, texcoords;
+    for (const auto& c : out) {
+        if (c.first == 0x2A) teximage.push_back(c.second[0]);
+        if (c.first == 0x30) difamb.push_back(c.second[0]);
+        if (c.first == 0x22) texcoords.push_back(c.second[0]);
+    }
+    CHECK(teximage == (std::vector<uint32_t>{0, (1u << 16) | (1u << 17) | (2u << 20) | (1u << 23) | (7u << 26)}));
+    const uint32_t ambient = model.materials[0].difamb & 0x7FFF0000u;
+    CHECK(difamb == (std::vector<uint32_t>{31u | 0x8000u | ambient, 0xFFFFu | ambient}));
+    CHECK_EQ(count_of(out, 0x21), 9);  // lit: normals everywhere
+    // Corners (0, 0), (1, 0), (0.5, 1.5) of the picture in 1/16 texel, t = 1 - v from the top, moved by
+    // whole repeats so that the smallest is between 0 and 1 (t -0.5 of the third corner: one down).
+    CHECK(!r.flipped);
+    CHECK_EQ(texcoords.size(), size_t{6});
+    if (texcoords.size() == 6) {
+        CHECK_EQ(texcoords[0], vtx_xy(0, 2 * 16 * 16));
+        CHECK_EQ(texcoords[1], vtx_xy(32 * 16, 2 * 16 * 16));
+        CHECK_EQ(texcoords[2], vtx_xy(16 * 16, 8 * 16));
+    }
+    // Without the picture's bytes the part keeps the material's texture.
+    images[0].png.clear();
+    CHECK(assets::build_replacement(model, mesh, r, error, images));
+    CHECK(r.textured_parts == 0 && r.textures.empty() && r.lists[0].texture_words.empty());
+
+    // The file: the picture before the lists, its mark's word named.
+    images[0].png = {9, 8, 7, 6, 5};
+    CHECK(assets::build_replacement(model, mesh, r, error, images));
+    const std::vector<uint8_t> f = assets::encode_model_pack(r.lists, images);
+    CHECK(f[4] == 2 && f[8] == 1 && f[12] == 1);
+    CHECK(f[16] == 32 && f[20] == 16 && f[24] == 5 && f[28] == 9 && f[32] == 5 && f[33] == 0);  // 5 bytes, then zeros to 8
 }
 
 TEST(model_folder) {
@@ -1068,7 +1440,13 @@ TEST(model_folder) {
     // The user's: a star by name, a Goomba in a folder of its name, one without a model, one broken.
     fs::create_directories(models / "kuribo");
     write_file(models / "OBJ_STAR.dae", std::vector<uint8_t>(kDae, kDae + std::strlen(kDae)));
-    write_file(models / "kuribo" / "mein_gumba.obj", std::vector<uint8_t>(kTetraObj, kTetraObj + std::strlen(kTetraObj)));
+    // The Goomba's body with a picture beside it, its eye with one that is missing.
+    const std::string gumba = std::string("mtllib gumba.mtl\n") + kTetraObj;
+    write_file(models / "kuribo" / "mein_gumba.obj", std::vector<uint8_t>(gumba.begin(), gumba.end()));
+    const std::string mtl = "newmtl Body\nmap_Kd skin.png\nnewmtl Eye\nmap_Kd fehlt.png\n";
+    write_file(models / "kuribo" / "gumba.mtl", std::vector<uint8_t>(mtl.begin(), mtl.end()));
+    const std::vector<uint32_t> skin(4 * 4, 0xFF336699u);
+    write_file(models / "kuribo" / "skin.png", ds::image::encode_png(skin.data(), 4, 4));
     write_file(models / "nichts.obj", std::vector<uint8_t>(kTetraObj, kTetraObj + std::strlen(kTetraObj)));
     write_file(models / "kaputt.dae", {'<', 'a', '>'});
     write_file(models / "notiz.txt", {'x'});
@@ -1088,6 +1466,8 @@ TEST(model_folder) {
     CHECK(all.find("1 double part left out") != std::string::npos);
     CHECK(all.find("kuribo/mein_gumba.obj -> ARCHIVE/arc0.narc/data/enemy/kuribo/kuribo.bmd: 5 triangles") != std::string::npos);
     CHECK(all.find("1 part dark (eyes)") != std::string::npos);
+    CHECK(all.find("1 part with own picture (kuribo/skin.png)") != std::string::npos);
+    CHECK(all.find("kuribo/mein_gumba.obj: picture fehlt.png not found") != std::string::npos);
     CHECK(all.find("nichts.obj: no model nichts.bmd in the ROM") != std::string::npos);
     CHECK(all.find("kaputt.dae: ") != std::string::npos);
     {  // The same in German, as the launcher writes it when German is chosen.
@@ -1097,19 +1477,25 @@ TEST(model_folder) {
         toollang::current = toollang::Lang::En;
         CHECK(de.find("obj_star.bmd: 3 Dreiecke") != std::string::npos);
         CHECK(de.find("1 Teil dunkel (Augen)") != std::string::npos);
+        CHECK(de.find("1 Teil mit eigenem Bild (kuribo/skin.png)") != std::string::npos);
+        CHECK(de.find("Bild fehlt.png nicht gefunden") != std::string::npos);
         CHECK(de.find("nichts.obj: kein Modell nichts.bmd im ROM") != std::string::npos);
     }
     // The file: the original list's identity, as the game will see it in RAM.
     const std::vector<uint8_t> pack = read_all(out / "obj_star.smdl");
-    CHECK(pack.size() > 28 && std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[8] == 1);
-    if (pack.size() < 28) return;
+    CHECK(pack.size() > 40 && std::memcmp(pack.data(), "SMDL", 4) == 0 && pack[4] == 2 && pack[8] == 0 && pack[12] == 1);
+    if (pack.size() < 40) return;
     assets::Bmd parsed;
     std::string error;
     CHECK(assets::parse_bmd(bmd, parsed, error));
     const assets::BmdList& l = parsed.groups[0][0];
     uint64_t id = 0;
-    for (int k = 7; k >= 0; --k) id = (id << 8) | pack[12 + static_cast<size_t>(k)];
+    for (int k = 7; k >= 0; --k) id = (id << 8) | pack[16 + static_cast<size_t>(k)];
     CHECK_EQ(id, assets::list_identity(parsed.at(l.data, l.size), l.size));
+
+    // The Goomba's file: its two pictures (the missing one empty), the first 4 x 4 as 8 x 8.
+    const std::vector<uint8_t> gp = read_all(out / "kuribo.smdl");
+    CHECK(gp.size() > 40 && gp[4] == 2 && gp[8] == 2 && gp[16] == 8 && gp[20] == 8);
 
     // An empty folder: nothing to do, and what was built before goes.
     fs::remove_all(models / "kuribo");

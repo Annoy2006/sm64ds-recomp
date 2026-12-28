@@ -35,7 +35,7 @@ Runtime kompiliert, die die DS-Hardware nachbildet. Recompiler, erzeugter Code u
 - **Spielbar im Fenster (SDL3):** 2D- und 3D-Grafik (Prozessor oder Grafikkarte, bis 8x Auflösung, echtes
   16:9), Ton, Tastatur, Maus und Gamepad (auch ROG Ally) mit stufenlosem Stick und Kamera am rechten Stick,
   ein großes Bild mit kleinem Touchscreen oder einer Draufsicht, Texturen exportieren und ersetzen, eigene
-  Modelle. Programm (Englisch/Deutsch) und Spiel (EN FR DE IT ES) starten auf Englisch und sind in F10
+  Modelle und Figuren (mit eigenen Bildern, folgen den Knochen des Originals). Programm (Englisch/Deutsch) und Spiel (EN FR DE IT ES) starten auf Englisch und sind in F10
   umstellbar; die Spielsprache startet das Spiel im selben Fenster neu. Pfad des ROMs und alle
   Einstellungen stehen in `config.json` neben dem Programm (Starter und Spiel lesen sie, F10 schreibt hinein).
 - **Noch offen:** siehe [docs/RUNTIME.md](docs/RUNTIME.md), Abschnitt „Noch offen“.

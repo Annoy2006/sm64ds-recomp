@@ -42,7 +42,39 @@ Was das Programm macht
    ohne Frage oder gar nicht). Später startest du es direkt mit Spielen.bat (neben
    SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
-Neu in 0.25: config.json. Alle Pfade und Einstellungen stehen jetzt in einer Datei neben
+Neu in 0.26: Eigene Figuren mit ihren Bildern und Knochen, zum Beispiel ein anderer Toad.
+  - Lege die Figur und ihr Bild in einen Ordner mit dem Namen des Modells, das sie ersetzen soll.
+    Toad heißt im Spiel kinopio:
+      data\modelle\kinopio\npc.dae
+      data\modelle\kinopio\texture.png
+    Dann Modelle-einbauen.bat (oder SM64DS-Recomp.exe) und das Spiel neu starten.
+  - Das ersetzt JEDEN Toad, nicht nur den in der Eingangshalle: Das Spiel zeichnet alle mit demselben
+    Modell.
+  - Bilder und Farben: Die Figur bekommt die Bilder (Texturen) und Farben ihrer Materialien aus der
+    Datei (.dae; bei .obj aus der .mtl daneben). Das Bild muss neben der Modelldatei liegen oder in dem
+    Unterordner, den die Datei nennt. PNG bis 1024 Pixel; andere Größen werden auf die nächste
+    Zweierpotenz gestreckt (482 auf 512). Fehlt ein Bild, sagt es der Bericht, und diese Teile
+    bekommen die Textur des Originals.
+  - Knochen: Die Figur bewegt sich mit dem Original (Toad dreht den Kopf, bewegt Arme und Füße). Jeder
+    Teil folgt dem Knochen des Originals, der ihm am nächsten liegt. Hat die Figur ein Skelett
+    (Armature in Blender), folgt jedes Gelenk einem Knochen. Heißt ein Gelenk so wie ein Knochen des
+    Originals oder wie dessen Ende ("head" für "kinopio_head"), folgt es genau diesem. Der Bericht
+    zeigt die Zuordnung ("head -> ..."). Passt eine nicht, benenne das Gelenk in Blender um und rechne
+    neu. Die Namen der Knochen siehst du im exportierten Modell (kinopio.obj aus Texturen-exportieren.bat):
+    Jeder Teil dort heißt wie sein Knochen.
+  - Größe und Platz: Eine Figur, die höher als breit ist, wird so hoch wie das Original und steht auf
+    demselben Boden.
+  - Posen: Hat die Figur mehrere Fassungen desselben Teils (HandR00 bis HandR06 für verschiedene
+    Handhaltungen), nimmt es nur die erste; der Bericht nennt die weggelassenen. Eigene Animationen
+    der Figur nimmt es nicht, nur die Bewegungen des Originals.
+  - Dreiecke: Deine Figur hat etwa 21.000, ein Toad des DS einige hundert. Das kostet Rechenzeit in jedem
+    Bild (hier gemessen etwa 10 ms je Figur auf einem schnellen Prozessor), und das Spiel kann im Raum
+    damit langsamer werden. Wird es zu langsam, verkleinere die Figur in Blender mit dem Modifikator
+    "Decimate" (z. B. Ratio 0,2) und exportiere sie neu. Ab 6000 Dreiecken sagt es der Bericht.
+  - Neu und nur mit Testdaten und einem nachgebauten Toad-Skelett geprüft, nicht mit deinem Spiel und
+    nicht unter Windows: Schick mir die Zeilen zu kinopio aus dem Bericht und sag mir, was du siehst.
+
+In 0.25: config.json. Alle Pfade und Einstellungen stehen jetzt in einer Datei neben
 SM64DS-Recomp.exe (Abschnitt "config.json" weiter unten). Sie liegt schon im Paket und ist mit
 jedem Texteditor zu ändern.
   - Trag den Pfad deines Dumps ein ("rom"), dann startet SM64DS-Recomp.exe ohne Fragen. Wählst du
@@ -114,8 +146,8 @@ In 0.22: Eigene 3D-Modelle statt der des Spiels, zum Beispiel ein anderer Stern.
     Bauen (SM64DS-Recomp.exe) rechnet sie auch um.
   - Das neue Modell bekommt die Größe und den Platz des Originals (seine längste Seite wie die des
     Originals, die Mitte an derselben Stelle), dessen Material (Textur, Glanz, Durchsichtigkeit)
-    und dessen Bewegung (das Drehen des Sterns). Eigene Texturen des Modells nimmt es nicht; für die
-    gibt es weiterhin data\textures\ersetzen. Teile, deren Material "Eye" oder "Auge" im Namen hat,
+    und dessen Bewegung (das Drehen des Sterns). Eigene Texturen des Modells nimmt es nicht (seit 0.26
+    schon, siehe oben); für die des Spiels gibt es weiterhin data\textures\ersetzen. Teile, deren Material "Eye" oder "Auge" im Namen hat,
     werden dunkel gezeichnet. Steht das Modell im Spiel verdreht, drehe es in Blender und rechne neu.
   - Neue Modelle haben oft viel mehr Dreiecke als die des DS (mehrere Tausend; der DS zeichnet
     höchstens 2048 je Bild). Mit eigenen Modellen nimmt das Spiel 16-mal so viele.

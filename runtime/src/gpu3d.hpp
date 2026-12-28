@@ -139,6 +139,9 @@ int gpu3d_hires_scale();
 // frame is drawn wide (also at scale 1).
 void gpu3d_set_wide(bool on);
 bool gpu3d_wide();
+// For replacement models (model_pack.hpp), in order with the commands around it: keeps the material (texture
+// image, palette, vertex color, light colors), or puts the one kept back.
+void gpu3d_push_material(bool restore);
 // How many polygons and vertices a frame may hold: the DS's 2048 and 6144 (`raised` off), or 16 times as
 // many for replacement models with more polygons than the game's (model_pack.hpp).
 void gpu3d_set_raised_limits(bool raised);

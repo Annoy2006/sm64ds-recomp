@@ -39,7 +39,39 @@ What the program does
    asking, or not at all). Later you start it directly with Spielen.bat ("play", next to
    SM64DS-Recomp.exe), without translating and building.
 
-New in 0.25: config.json. All paths and settings are now in one file next to SM64DS-Recomp.exe
+New in 0.26: own figures with their pictures and bones, for example another Toad.
+  - Put the figure and its picture into a folder named like the model it is to replace. Toad is
+    called kinopio in the game:
+      data\modelle\kinopio\npc.dae
+      data\modelle\kinopio\texture.png
+    Then run Modelle-einbauen.bat (or SM64DS-Recomp.exe) and start the game again.
+  - This replaces EVERY Toad, not only the one in the entrance hall: the game draws them all with the
+    same model.
+  - Pictures and colors: the figure gets the pictures (textures) and colors of its materials from its
+    file (.dae; for .obj from the .mtl beside it). The picture must be beside the model file or in the
+    subfolder the file names. PNG up to 1024 pixels; other sizes are stretched to the next power of
+    two (482 to 512). If a picture is missing, the report says so, and those parts get the original's
+    texture.
+  - Bones: the figure moves with the original (Toad turns its head, moves arms and feet). Each part
+    follows the original's bone nearest to it. If the figure has a skeleton (an armature in Blender),
+    each joint follows one bone. A joint named like a bone of the original, or like the end of its
+    name ("head" for "kinopio_head"), follows exactly that one. The report shows the mapping
+    ("head -> ..."). If one is wrong, rename the joint in Blender and convert again. You see the
+    bones' names in the exported model (kinopio.obj from Texturen-exportieren.bat): each part there is
+    named like its bone.
+  - Size and place: a figure higher than wide is made as high as the original and stands on the same
+    ground.
+  - Poses: if the figure has several versions of the same part (HandR00 to HandR06 for different hand
+    poses), only the first is taken; the report names those left out. The figure's own animations are
+    not taken, only the original's movements.
+  - Triangles: your figure has about 21,000, a DS Toad a few hundred. That costs time in every picture
+    (measured here: about 10 ms per figure on a fast processor), and the game can get slower in that
+    room. If it is too slow, make the figure smaller in Blender with the "Decimate" modifier (e.g.
+    ratio 0.2) and export it again. From 6000 triangles on, the report says so.
+  - New and only checked with test data and a rebuilt Toad skeleton, not with your game and not on
+    Windows: send me the report's lines about kinopio and tell me what you see.
+
+In 0.25: config.json. All paths and settings are now in one file next to SM64DS-Recomp.exe
 (section "config.json" below). It is in the package already; any text editor can change it.
   - Put the path of your dump in ("rom"), and SM64DS-Recomp.exe starts without questions. If you
     choose it in the file dialog, the program puts it in by itself.

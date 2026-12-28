@@ -19,6 +19,7 @@
 #include "io.hpp"
 #include "log.hpp"
 #include "memory.hpp"
+#include "texture_pack.hpp"
 
 namespace ds {
 
@@ -115,6 +116,16 @@ int clip_polygon(ClipVertex* v, int n, int64_t xnum = 1, int64_t xden = 1) {
     return n;
 }
 
+// Not a DS command: gpu3d_push_material's entry, with one of the two values as its parameter.
+constexpr uint8_t kInternal = 0xFF;
+constexpr uint32_t kSaveMaterial = 0x534D4C31u, kRestoreMaterial = 0x534D4C32u;
+
+struct SavedMaterial {
+    uint32_t texparam = 0, pltt = 0;
+    std::array<int, 3> color{}, diffuse{}, ambient{}, specular{}, emission{};
+    bool shine_table_on = false;
+};
+
 struct Geometry {
     Mat proj = kIdentity, pos = kIdentity, vec = kIdentity, tex = kIdentity, clip = kIdentity;
     bool clip_dirty = false;
@@ -130,6 +141,7 @@ struct Geometry {
     uint32_t attr_pending = 0, attr = 0, texparam = 0, pltt = 0;
     std::array<int, 3> diffuse{}, ambient{}, specular{}, emission{};
     bool shine_table_on = false;
+    SavedMaterial saved;
     std::array<uint8_t, 128> shine_table{};
     std::array<std::array<int32_t, 3>, 4> light_dir{};  // direction in view space, negated, 9 fractional bits
     std::array<std::array<int, 3>, 4> light_color{};
@@ -775,6 +787,15 @@ void vec_test(uint32_t p) {
 
 void run_command(uint8_t cmd, const uint32_t* p) {
     switch (cmd) {
+        case kInternal:  // gpu3d_push_material: in the order of the commands around it
+            if (p[0] == kSaveMaterial) {
+                geo.saved = {geo.texparam, geo.pltt, geo.color, geo.diffuse, geo.ambient, geo.specular, geo.emission, geo.shine_table_on};
+            } else if (p[0] == kRestoreMaterial) {
+                const SavedMaterial& s = geo.saved;
+                geo.texparam = s.texparam, geo.pltt = s.pltt, geo.color = s.color, geo.diffuse = s.diffuse, geo.ambient = s.ambient;
+                geo.specular = s.specular, geo.emission = s.emission, geo.shine_table_on = s.shine_table_on;
+            }
+            break;
         case 0x10: geo.matrix_mode = static_cast<int>(p[0] & 3); break;
         case 0x11: push_matrix(); break;
         case 0x12: pop_matrix(p[0]); break;
@@ -818,7 +839,8 @@ void run_command(uint8_t cmd, const uint32_t* p) {
             break;
         case 0x29: geo.attr_pending = p[0]; break;
         case 0x2A: geo.texparam = p[0]; break;
-        case 0x2B: geo.pltt = p[0] & 0x1FFF; break;
+        // A replacement model's picture keeps its mark (texture_pack.hpp: host_texture).
+        case 0x2B: geo.pltt = (p[0] & 0xFF000000u) == tex3d::kHostTextureMark ? p[0] & 0xFFFFE000u : p[0] & 0x1FFF; break;
         case 0x30:
             for (int c = 0; c < 3; ++c) {
                 geo.diffuse[c] = static_cast<int>((p[0] >> (5 * c)) & 31);
@@ -962,6 +984,8 @@ void gpu3d_write_fifo(recomp::Cpu&, uint32_t value) {
 }
 
 void gpu3d_write_port(recomp::Cpu&, uint8_t command, uint32_t value) { push_entry(command, value); }
+
+void gpu3d_push_material(bool restore) { push_entry(kInternal, restore ? kRestoreMaterial : kSaveMaterial); }
 
 bool gpu3d_read(uint32_t off, uint32_t& value) {
     if (off == 0x600) {

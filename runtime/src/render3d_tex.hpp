@@ -53,6 +53,7 @@ struct Texture {
     bool rep_s = false, rep_t = false, flip_s = false, flip_t = false, color0 = false;
     const uint32_t* texels = nullptr;  // decoded (TexCache), as sample() returns them; null: fetch each time
     int shift = 0;                     // texels holds a replacement (w << shift) x (h << shift) large
+    uint32_t host = 0;                 // 1 + the number of a replacement model's picture (host_texture), 0: VRAM's
 
     // The texture a polygon uses: TEXIMAGE_PARAM and PLTT_BASE, read from the given texture image and
     // palette VRAM.
@@ -69,7 +70,8 @@ struct Texture {
         t.flip_s = tp & (1u << 18);
         t.flip_t = tp & (1u << 19);
         t.color0 = tp & (1u << 29);
-        t.pal = pltt;
+        t.pal = pltt & 0x1FFF;
+        if ((pltt & 0xFF000000u) == kHostTextureMark) t.host = ((pltt >> 13) & 0x7FF) + 1;
         return t;
     }
 
@@ -229,6 +231,7 @@ public:
         return get(t, key, version, shift);
     }
     const uint32_t* get(const Texture& t, uint64_t& key_out, uint32_t& version, int& shift) {
+        if (t.host) return get_host(t, key_out, version, shift);
         const uint32_t wlog = static_cast<uint32_t>(std::countr_zero(static_cast<unsigned>(t.w))),
                        hlog = static_cast<uint32_t>(std::countr_zero(static_cast<unsigned>(t.h)));
         const uint64_t key = t.addr | (uint64_t{t.format} << 19) | (uint64_t{t.color0} << 22) | (uint64_t{wlog} << 23) |
@@ -269,6 +272,29 @@ public:
     }
 
 private:
+    // A replacement model's picture: from host_texture, the same until it is set anew; mid-gray if it is
+    // missing or not of the size the polygon gives.
+    const uint32_t* get_host(const Texture& t, uint64_t& key_out, uint32_t& version, int& shift) {
+        const uint64_t key = (uint64_t{1} << 63) | (uint64_t{t.host} << 8) |
+                             static_cast<uint64_t>(std::countr_zero(static_cast<unsigned>(t.w)) * 8 + std::countr_zero(static_cast<unsigned>(t.h)));
+        Entry& e = map_[key];
+        e.used = frame_;
+        const uint32_t generation = host_textures_generation();
+        if (e.generation != generation || (e.texels.empty() && !e.hd)) {
+            e.generation = generation;
+            e.hd = host_texture(t.host - 1);
+            if (e.hd && e.hd->texels.size() != (static_cast<size_t>(t.w) << e.hd->shift) * (static_cast<size_t>(t.h) << e.hd->shift))
+                e.hd = nullptr;
+            e.texels.clear();
+            if (!e.hd) e.texels.assign(static_cast<size_t>(t.w) * t.h, 0x1F202020u);
+            e.version = ++versions_;
+        }
+        key_out = key;
+        version = e.version;
+        shift = e.hd ? e.hd->shift : 0;
+        return e.hd ? e.hd->texels.data() : e.texels.data();
+    }
+
     struct Region {  // bytes of a VRAM view as they were
         uint32_t off = 0, len = 0;
         std::vector<uint8_t> bytes;

@@ -34,6 +34,18 @@ bool decode_texture(const Bmd& m, uint32_t texture, uint32_t palette, bool color
 std::string model_obj(const Bmd& m, const std::string& mtl, const std::vector<std::string>& texture_file,
                       std::string& mtl_text, std::vector<std::string>& notes);
 
+// A matrix of the rest pose, in row vectors as the DS has them (v' = v * M): rows 0-2 the turn and scale,
+// row 3 the place.
+struct M43 {
+    double m[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}};
+};
+M43 concat(const M43& a, const M43& b);  // a, then b
+// The model's transforms in its rest pose, indexed as the transform map's entries: the bones (each times
+// its parents), then the weighted matrices, which are identities there.
+std::vector<M43> rest_pose(const Bmd& m);
+// What a billboard bone's matrix becomes (func_02044534 without a model matrix).
+M43 facing(const M43& a);
+
 // How many parameter words a geometry command takes (0 for unknown ones).
 int gx_param_count(uint8_t command);
 // The texture matrix a material sets in the "texture coordinates" mode (ModelComponents::func_02044b30):

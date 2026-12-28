@@ -652,21 +652,50 @@ Noch nicht: 2D-Grafik ersetzen.
 (auch in Archiven). Ergebnis: `data/modelle/gebaut/<name>.smdl`, vorher Gebautes dort wird gelöscht.
 - Lesen: COLLADA mit eigenem kleinem XML-Leser (`triangles`, `polylist`, `polygons` als Fächer; die
   Transformationen der Knoten: `matrix`, `translate`, `rotate`, `scale`; `instance_material` für die
-  Materialnamen; Z_UP und X_UP auf Y nach oben), OBJ (`v`, `vt`, `vn`, `f` mit negativen Indizes,
-  `usemtl`). Teile, die einen früheren genau wiederholen (gleiche Dreiecke an gleicher Stelle, in Modellen
-  anderer Konsolen oft für zwei Effekte), fallen weg. Fehlende Normalen: je Ecke aus den Dreiecken darum,
-  nach Fläche gewichtet, nach außen (nach dem Vorzeichen des Volumens).
-- Ersatz: Die Display-Listen, die das Modell zeichnet (alle Knochen, Materialien ohne Bit 31), werden ohne
-  Matrizen gelesen. Die mit den meisten Ecken bekommt das ganze neue Modell, alle anderen werden leer. Es
-  wird so skaliert, dass seine längste Seite der des Originals (über die Listen derselben Gruppe) gleicht,
-  mit der Mitte an derselben Stelle (16-Bit-Grenzen beachtet). Haben Original und neues Modell
-  entgegengesetzten Umlaufsinn (Vorzeichen des Volumens), werden die Ecken jedes Dreiecks umgedreht. Die
-  Befehle folgen dem Original: zuerst sein `MTX_RESTORE`, Normalen nur wenn es welche hat,
-  Texturkoordinaten je Ecke in Modus 0 und 1 (bei 1 durch die Umkehrung der Texturmatrix des Materials),
-  sonst einmal die erste des Originals. Teile mit "eye"/"auge" im Material kommen zuletzt, mit dunklem
-  `DIF_AMB`/`SPE_EMI`/`COLOR`, danach die Werte des Materials zurück.
-- Datei: "SMDL", Version 1, Anzahl, je Liste Kennung (FNV-1a über ihre Bytes, 8 Byte), Größe in Bytes,
-  Anzahl Wörter, die Wörter.
+  Materialnamen; Z_UP und X_UP auf Y nach oben). Geskinnte Modelle (`instance_controller`, `skin` mit
+  `bind_shape_matrix`, Gelenken und Gewichten): die Ruhepose aus Gelenken und Gewichten, je Ecke das
+  Gelenk mit dem größten Gewicht. Bilder aus `library_images`/`effect` (`diffuse` mit `texture` über
+  `sampler2D`/`surface` oder direkt), sonst die Farbe von `diffuse`. OBJ: `v`, `vt`, `vn`, `f` mit
+  negativen Indizes, `o`/`g`, `usemtl`, `mtllib` mit `newmtl`, `Kd`, `map_Kd`; ein Teil je Objekt und
+  Material. Ein Bild wird neben der Modelldatei gesucht (relativer Pfad, sonst nur der Dateiname;
+  `file://`, `%XX`, `\`).
+- Teile, die einen früheren genau wiederholen (gleiche Dreiecke an gleicher Stelle), fallen weg. Danach die
+  Varianten (`drop_variant_parts`): Objekte, deren Namen sich nur in Ziffern oder einem `.NNN`-Anhang
+  unterscheiden (HandR01 … HandR06) und deren Kästen sich zu mindestens 60 % decken, sind Posen desselben
+  Teils (in Modellen anderer Spiele für Hände oder Münder); nur das erste nach Nummer bleibt. Flache
+  Kästen werden dafür um ein Millionstel ihrer größten Seite verdickt. Fehlende Normalen: je Ecke aus den
+  Dreiecken darum, nach Fläche gewichtet, nach außen (nach dem Vorzeichen des Volumens).
+- Original: Die Display-Listen des Modells (alle Knochen, Materialien ohne Bit 31) werden mit ihren Matrizen
+  gelesen, wie `ModelComponents` sie zeichnet: Slot j einer Liste bekommt `transforms[transformBoneMap[id]]`
+  der Ruhepose (`rest_pose`, bei gewichteten Matrizen die Einheitsmatrix) mal 2^scaleShift; jede Ecke liegt
+  dann an `(roh/4096) · M(slot)`. Billboards zählen nicht mit.
+- Platz: Steht das Original eher (Höhe · 3 ≥ längste Seite), wird das neue Modell so hoch wie es, mit
+  denselben Füßen und derselben Mitte quer; sonst seine längste Seite wie die des Originals, Mitte auf
+  Mitte. Entgegengesetzter Umlaufsinn (Vorzeichen des Volumens): die Ecken jedes Dreiecks umgedreht.
+- Knochen: Jede Ecke des neuen Modells folgt dem Knochen der nächsten Ecke des Originals. Bei einem
+  geskinnten Modell stimmen die Ecken eines Gelenks ab (Mehrheit). Heißt ein Gelenk wie ein Knochen des
+  Originals, der gezeichnet wird, oder wie das Ende genau eines solchen Namens (nur Buchstaben und Ziffern,
+  ohne Groß/Klein: `head` → `kinopio_head`, `FootR` → `kino_foot_r`), folgt es diesem, egal wo es liegt.
+  Der Bericht zeigt `Gelenk -> Knochen` (`(nach Name)`), ohne Skin `n Ecken -> Knochen`.
+- Listen: Gezeichnet wird in Listen des Originals, die einen Slot für den Knochen haben (Rangfolge: eigene
+  Kennung vor geteilter, undurchsichtig, beleuchtet, Texturmodus 0/1, dann die meisten Ecken). Jedes Dreieck
+  geht in die erste Liste, die alle seine Knochen hat, sonst in die mit den meisten; fehlende Ecken nehmen
+  den Knochen einer anderen. Vor der ersten Ecke und bei jedem Wechsel des Knochens `MTX_RESTORE` mit dem
+  Slot. Ecke: `(P − T) · R⁻¹ / Einheit` (über 16 Bit abgeschnitten, mit Hinweis), Normale mit dem
+  zeilennormierten `R⁻¹`. Alle anderen Listen werden leer.
+- Arten der Teile, in dieser Reihenfolge: ohne eigenes Bild mit der Textur des Originals (Texturkoordinaten
+  durch die Umkehrung der Texturmatrix in Modus 1); "eye"/"auge" im Material dunkel (`DIF_AMB`, `SPE_EMI`,
+  `COLOR`); in der Farbe des Materials (`TEXIMAGE_PARAM` 0, Farbe in `DIF_AMB` bzw. `COLOR`); mit eigenem
+  Bild (`TEXIMAGE_PARAM` direkte Farben, Wiederholen, Größe; `PLTT_BASE` mit der Marke `0xC5000000` und der
+  Nummer des Bildes ab Bit 13; weißes Licht, die Umgebungsfarbe des Materials bleibt). Die Koordinaten
+  eines Dreiecks werden um ganze Wiederholungen verschoben, damit sie klein bleiben. Ändert eine Liste das
+  Material, hat sie das Merkmal "Material"; das Spiel stellt es danach wieder her.
+- Bilder: PNG, als Größe die nächste Zweierpotenz zur Seite (8 bis 1024; 482 → 512). Mehr als
+  `kManyTriangles` (6000) Dreiecke geben einen Hinweis im Bericht.
+- Datei (`encode_model_pack`): "SMDL", Version 2, Anzahl Bilder, Anzahl Listen. Je Bild Breite, Höhe,
+  Größe des PNG und das PNG (auf 4 Byte aufgefüllt). Je Liste Kennung (FNV-1a über ihre Bytes, 8 Byte),
+  Größe in Bytes, Merkmale (Bit 0: Material), Anzahl Wörter, die Wörter, Anzahl und Stellen der Wörter mit
+  einer Bildnummer. Alles Little Endian, 32 Bit. Version 1 (ohne Bilder und Merkmale) wird weiter gelesen.
 
 **Im Spiel** (`model_pack.cpp`): `models=` in `game_settings.txt` nennt den Ordner. Hooks am Anfang von
 `MI_SendGXCommand` (ITCM, 0x01ffde98) und `MI_SendGXCommandAsync` (0x0205a358) in `config/overrides.txt`,
@@ -674,7 +703,14 @@ nach Adresse, weil die Namen im Decomp noch `func_...` sind. Mit diesen beiden s
 Display-Liste (`func_0204488c`, `func_02044534` für Billboards). Ist die Größe (r2) eine, für die es einen
 Ersatz gibt, wird die Kennung der Bytes ab r1 berechnet. Passt sie, gehen die Wörter des Ersatzes an den
 GXFIFO, und r2 wird 0, womit beide Funktionen sofort zurückkehren (die asynchrone ruft vorher ihren
-Rückruf, wie bei jeder leeren Liste). Material, Matrizen und Animation hat das Spiel vorher gesetzt. Solange
+Rückruf, wie bei jeder leeren Liste). Material, Matrizen und Animation hat das Spiel vorher gesetzt. Hat die
+Liste das Merkmal "Material", stehen vor und nach ihren Wörtern interne Befehle (0xFF mit zwei Kennwörtern,
+`gpu3d_push_material`): die Geometrie merkt sich Textur, Palette, Farbe, Licht- und Glanzwerte und setzt sie
+danach zurück, in der Reihenfolge des FIFO. Die Bilder einer Datei werden beim Laden (`model_pack_open`) als
+direkte Farben umgerechnet (`texture_pack_convert`) und bei `texture_pack` als Bilder des Hosts eingetragen;
+die Bildnummern in den Wörtern bekommen dabei einen Versatz je Datei. Ein `PLTT_BASE` mit der Marke lässt
+die Marke stehen; der Textur-Cache nimmt dann das Bild des Hosts statt des VRAMs (fehlt es oder passt die
+Größe nicht: grau). Solange
 Ersatzmodelle geladen sind, nimmt die Geometrie 16-mal so viele Polygone und Ecken je Bild wie der DS
 (`gpu3d_set_raised_limits`); `RAM_COUNT` zählt wie der DS höchstens bis zu dessen Grenzen.
 
