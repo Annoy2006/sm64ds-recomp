@@ -1,5 +1,6 @@
 #include "scene.hpp"
 
+#include "challenge.hpp"
 #include "hw.hpp"
 #include "log.hpp"
 #include "memory.hpp"
@@ -90,6 +91,6 @@ void scene_seen(recomp::Cpu& cpu, uint32_t vptr) {
 
 void hle_scene_hook(recomp::Cpu& cpu) {
     const uint32_t self = cpu.r[0];
-    if (!ds::cpu_readable(self)) return;
-    ds::scene_seen(cpu, recomp::read32(cpu, self));
+    if (ds::cpu_readable(self)) ds::scene_seen(cpu, recomp::read32(cpu, self));
+    challenge_scene_frame(cpu);  // the figure's challenge (challenge.hpp) follows the level
 }

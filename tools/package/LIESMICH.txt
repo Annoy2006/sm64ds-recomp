@@ -62,6 +62,28 @@ Was das Programm macht
    ohne Frage oder gar nicht). Später startest du es direkt mit Spielen.bat (neben
    SM64DS-Recomp.exe), ohne Übersetzen und Bauen.
 
+Neu in 0.27: Eine Challenge bei der Figur in der Eingangshalle, mit grünen Sternen.
+  - Sprich den Toad (oder deine eigene Figur, die ihn ersetzt) in der Eingangshalle des Schlosses an.
+    Wenn sein Text zu Ende ist, öffnet sich ein Textfeld: Er schlägt dir eine Challenge vor, König
+    Bob-omb besiegen, ohne Schaden zu nehmen.
+  - A des DS (Tastatur D) = "Ja, los!": Das Programm schickt dich direkt nach Bob-omb-Schlacht, zum
+    ersten Stern (König Bob-omb), ohne Sternauswahl. B des DS (Tastatur S) = "Nein": nichts passiert.
+    Das Textfeld zeigt die Knöpfe so, wie sie auf deinem Gamepad heißen: Mit der Belegung "DS" ist
+    das A des DS der rechte Knopf, auf Xbox-Pads und dem ROG Ally also "B".
+  - In Bob-omb-Schlacht: Jeder Schaden (Treffer, Feuer, Sturz mit Energieverlust) beendet die
+    Challenge; ein Hinweis sagt es. Verlässt du das Level vor dem Sieg, ist sie abgebrochen.
+  - Besiegst du König Bob-omb ohne Schaden, sagt ein Hinweis "Geschafft!". Den Stern des Spiels
+    sammelst du wie immer. Zurück in der Eingangshalle sprichst du die Figur wieder an: Sie gibt dir
+    einen grünen Stern. Er erscheint über ihr; sammle ihn ein.
+  - Die grünen Sterne sind eine eigene Sammlung: Das Programm zählt sie in data\saves\green_stars.txt
+    und zeigt die Zahl in der Eingangshalle oben in der Mitte. Dein Spielstand (ASMP.sav) und deine
+    Sterne im Spiel bleiben, wie sie sind. Beim Einsammeln zeigt das Spiel seine Sternmeldung und
+    fragt nach dem Speichern; das ist harmlos.
+  - Für jede Challenge gibt es einen grünen Stern. Bisher gibt es eine; du kannst sie wiederholen,
+    aber nur einmal einen Stern bekommen.
+  - Ist der Code des Spiels anders als erwartet (eine andere Version als die europäische), bleibt die
+    Challenge aus; das Protokoll (data\logs) sagt es. Das Spiel läuft dann wie vorher.
+
 Neu in 0.26: Eigene Figuren mit ihren Bildern und Knochen, zum Beispiel ein anderer Toad.
   - Lege die Figur und ihr Bild in einen Ordner mit dem Namen des Modells, das sie ersetzen soll.
     Toad heißt im Spiel kinopio:

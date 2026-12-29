@@ -40,3 +40,20 @@ main:0x0200da04 = hook hle_top_camera
 main:0x0200f470 = hook hle_top_view_matrix
 main:0x02010f78 = hook hle_top_actor_before
 main:0x02010f78 = after hle_top_actor_after
+
+# The figure's challenge (runtime/src/challenge.hpp): a Toad's talk ending in the castle's main hall
+# (daKinopio_c::SetState from 1 to 0) opens the window's text box; daKinopio_c::Behavior is where the challenge
+# calls the game (the level change into Bob-omb Battlefield, the green star). GiveHealth with a negative
+# amount is damage, daBombking_c::EnterDefeated King Bob-omb beaten. After dScStage_c::Behavior the star
+# select asked for becomes the course itself. daStar_c::Collect and daStar_c::Render: the green star taken,
+# drawn green. By address (EU), as the configuration names some of them differently (_ZN4Toad8SetStateEi,
+# _ZN5Stage8BehaviorEv, _ZN9PowerStar6RenderEv, func_ov078_02123a3c, func_ov002_020e8ef0).
+ov085:0x02129524 = hook hle_toad_state
+ov085:0x02129878 = hook hle_toad_behavior
+main:0x0202a814 = hook hle_give_health
+ov078:0x02123a3c = hook hle_king_defeated
+main:0x0202bbbc = after hle_stage_behavior_after
+ov002:0x020e8ef0 = hook hle_star_collect_before
+ov002:0x020e8ef0 = after hle_star_collect_after
+ov002:0x020eacf4 = hook hle_star_render_before
+ov002:0x020eacf4 = after hle_star_render_after

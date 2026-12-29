@@ -23,6 +23,7 @@ target_include_directories(recomp_headers INTERFACE runtime/include)
 add_library(recomp_runtime_core STATIC
   runtime/src/analog.cpp
   runtime/src/camera_stick.cpp
+  runtime/src/challenge.cpp
   runtime/src/arm7.cpp
   runtime/src/card.cpp
   runtime/src/config_json.cpp
@@ -83,7 +84,7 @@ add_executable(runtime_tests tests/runtime/main.cpp tests/runtime/fixtures.cpp t
   tests/runtime/hires_test.cpp tests/runtime/wide_test.cpp tests/runtime/analog_test.cpp
   tests/runtime/camera_test.cpp
   tests/runtime/zoom_test.cpp tests/runtime/texture_pack_test.cpp tests/runtime/model_pack_test.cpp
-  tests/runtime/top_view_test.cpp tests/runtime/config_json_test.cpp)
+  tests/runtime/top_view_test.cpp tests/runtime/config_json_test.cpp tests/runtime/challenge_test.cpp)
 target_include_directories(runtime_tests PRIVATE runtime/src)
 target_link_libraries(runtime_tests PRIVATE recomp_runtime)
 

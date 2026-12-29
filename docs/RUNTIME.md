@@ -714,6 +714,52 @@ Größe nicht: grau). Solange
 Ersatzmodelle geladen sind, nimmt die Geometrie 16-mal so viele Polygone und Ecken je Bild wie der DS
 (`gpu3d_set_raised_limits`); `RAM_COUNT` zählt wie der DS höchstens bis zu dessen Grenzen.
 
+## Challenge bei der Figur
+
+Seit 0.27 (Zweig `mods`) schlägt der Toad in der Eingangshalle des Schlosses (oder die Figur, die ihn
+ersetzt) nach seinem Text eine Challenge vor: König Bob-omb besiegen, ohne Schaden zu nehmen. Gewonnen gibt
+er einen grünen Stern, den das Programm selbst zählt (`runtime/src/challenge.hpp`, `challenge.cpp`). Alles
+läuft über Hooks (`config/overrides.txt`, nach Adresse, weil die Decomp-Konfiguration einige der Funktionen
+anders nennt als das Decomp von tangosdev, aus dem die Lage stammt):
+
+- `daKinopio_c::SetState` (ov085, 0x02129524, `Toad::SetState`): von Zustand 1 (Reden, `mState` +0x1fc) nach
+  0 heißt, der Text ist zu Ende. In der Eingangshalle (`gCurrentSublevel` 0x0209f2f8 = 2) öffnet sich das
+  Textfeld des Fensters, mit der Lage des Toads (+0x5c) und seinem Bereich (+0xcc) für den Stern.
+- Das Textfeld zeichnet das Fenster (`frontend_sdl.cpp`, `draw_challenge`) in der Sprache des Programms,
+  ASCII wie alle Texte dort. A und B antworten erst, nachdem beide einmal los waren (das A, das den Text des
+  Spiels schloss, antwortet nicht mit). Solange es offen ist und während des Levelwechsels bekommt das
+  Spiel keine Eingabe, und das A oder B der Antwort sieht es nicht, bis die Taste los ist.
+- `daKinopio_c::Behavior` (0x02129878): Hier ruft die Challenge das Spiel auf, mitten in dessen Bild wie
+  die Türen des Schlosses: `LoadLevelNoReturn(6, 0, 1, 0)` (0x0202acc0: Bob-omb-Schlacht, Eingang 0,
+  Stern 1) und `StartExitFaderWipe(6)` (0x020298fc), oder `dActor_c::Spawn(0xb2, 0x28, …)` (0x02010e2c)
+  für den grünen Stern, 0xc8000 über dem Toad. `call_game` sichert die CPU, legt Register und
+  Stapelargumente (unter dem Stapel des Aufrufers) an, ruft die Funktion mit `recomp::call` und stellt
+  alles wieder her bis auf r0.
+- Sternauswahl überspringen: `dScStage_c::Behavior` (0x0202bbbc, `Stage::Behavior`) fordert beim Wechsel
+  in ein anderes Level die Sternauswahl an (`SetSceneToSpawn(4)`, `gNextSceneId` 0x02092664), nur solange
+  die Blende noch nicht läuft. Danach (Hook „after“) und im Szenen-Hook wird daraus die Bühne (3), solange
+  der Levelwechsel der Challenge läuft. `gNextStarId` ist dann 1, wie nach der Auswahl des ersten Sterns.
+- Schaden: Jede Änderung der Energie geht über `GiveHealth` (0x0202a814, nur von `daPly_c::Heal`
+  gerufen); ein negativer Betrag in Bob-omb-Schlacht (6) beendet die Challenge.
+- Sieg: `daBombking_c::EnterDefeated` (ov078, 0x02123a3c) läuft einmal, wenn König Bob-omb besiegt ist.
+- Der grüne Stern ist ein normaler Stern (`daStar_c`, 0xb2) mit der Kennung 8 und der Art 2 (wie der eines
+  Toads): Mit einer Kennung ab 8 überspringen `InitResources` und `Collect` den Spielstand (kein Bit,
+  keine Münzbestleistung), der Spielstand bleibt also gleich. `Collect` (ov002, 0x020e8ef0) gibt 1
+  zurück, wenn er eingesammelt ist (Hook davor merkt sich den Stern, „after“ zählt ihn). Um sein `Render`
+  (0x020eacf4, `PowerStar::Render`) herum schaltet `gpu3d_set_tint` die Färbung ein und aus, als eigener
+  Befehl in der Reihenfolge der Geometrie-Befehle: Die Farben der Vertices werden grün (Rot 72/256,
+  Blau 96/256) und ein Polygon im Modus „Decal“ wird „Modulate“, damit die Textur die Farbe nicht
+  verdeckt.
+- Die Datei `green_stars.txt` liegt neben dem Spielstand (`data\saves`), nur im Fenster (der Testlauf
+  bleibt, wie er war): `green_stars=`, `king_bobomb=open|won|claimed`. Ein Sieg wird sofort gespeichert,
+  der Stern beim Einsammeln.
+- Vor dem ersten Hook prüft `challenge_code_ok`, ob die Literal-Pools von `GiveHealth` und
+  `LoadLevelNoReturn` `gPlayerHealth` (0x02092144) und `gCheckpointSublevel` (0x02092118) enthalten. Sonst
+  bleibt die Challenge aus und das Protokoll sagt es.
+
+Getestet ist das mit nachgebauten Spielfunktionen (`tests/runtime/challenge_test.cpp`, das Fenster in
+`window_challenge_box`), noch nicht mit dem echten Spiel.
+
 ## Spiel-Host
 
 `game.cpp` (`run_game`) verbindet alles: ROM laden, Runtime zurücksetzen, Module des übersetzten Codes

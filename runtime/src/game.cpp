@@ -13,6 +13,7 @@
 #include "arm7.hpp"
 #include "camera_stick.hpp"
 #include "card.hpp"
+#include "challenge.hpp"
 #include "gpu3d.hpp"
 #include "model_pack.hpp"
 #include "workers.hpp"
@@ -486,6 +487,11 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     if (!options.textures_dir.empty() || !options.textures_seen_dir.empty())
         tex3d::texture_pack_open(options.textures_dir, options.textures_seen_dir);
     model_pack_open(options.models_dir);
+    // The figure's challenge (challenge.hpp): only with a window (the test runs stay as they are), its green
+    // stars next to the save file.
+    challenge_check_reset();
+    challenge().open(options.window && !options.save_path.empty() ? options.save_path.parent_path() / "green_stars.txt"
+                                                                  : std::filesystem::path{});
 
     // High resolution: the window sets it as it opens (Auto or the setting) and with F10; without one, as the
     // options say, from resolution_at on.
@@ -548,6 +554,7 @@ int run_game(recomp::Cpu& cpu, const GameOptions& options, const recomp::ModuleI
     log("end: " + end);
     if (model_pack_active()) log("models: " + std::to_string(model_pack_hits()) + " display lists drawn as replacements");
     model_pack_close();
+    challenge().close();
     if (!options.screenshot_dir.empty() && screens.frame > 0 && !write_screens_png(options.screenshot_dir / "last.png", screens))
         log("could not write " + (options.screenshot_dir / "last.png").string());
     if (!options.screenshot_dir.empty() && hires_screen.scale > 0 && (hires_screen.scale > 1 || hires_screen.width > kScreenWidth)) {

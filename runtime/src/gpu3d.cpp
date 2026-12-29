@@ -119,6 +119,8 @@ int clip_polygon(ClipVertex* v, int n, int64_t xnum = 1, int64_t xden = 1) {
 // Not a DS command: gpu3d_push_material's entry, with one of the two values as its parameter.
 constexpr uint8_t kInternal = 0xFF;
 constexpr uint32_t kSaveMaterial = 0x534D4C31u, kRestoreMaterial = 0x534D4C32u;
+constexpr uint32_t kTintOn = 0x54494E31u, kTintOff = 0x54494E30u;  // gpu3d_set_tint
+constexpr int32_t kTint[3] = {72, 256, 96};  // per channel, of 256
 
 struct SavedMaterial {
     uint32_t texparam = 0, pltt = 0;
@@ -142,6 +144,7 @@ struct Geometry {
     std::array<int, 3> diffuse{}, ambient{}, specular{}, emission{};
     bool shine_table_on = false;
     SavedMaterial saved;
+    bool tint = false;  // gpu3d_set_tint
     std::array<uint8_t, 128> shine_table{};
     std::array<std::array<int32_t, 3>, 4> light_dir{};  // direction in view space, negated, 9 fractional bits
     std::array<std::array<int, 3>, 4> light_color{};
@@ -547,7 +550,7 @@ int facing(const ClipVertex& a, const ClipVertex& b, const ClipVertex& c) {
 // The polygon `v` (n vertices, clipped) on the screen in the viewport (vx, vy, vw, vh), moved right by
 // `shift` pixels. False if it is left out (a 1-dot polygon too far away, W out of range).
 bool make_polygon(const ClipVertex* v, int n, int shift, Polygon3D& poly, int vx, int vy, int vw, int vh) {
-    const uint32_t attr = geo.attr;
+    const uint32_t attr = geo.tint && ((geo.attr >> 4) & 3) == 1 ? geo.attr & ~0x30u : geo.attr;  // tinted: decal drawn modulated
     poly.count = n;
     poly.attr = attr;
     poly.texparam = geo.texparam;
@@ -673,7 +676,7 @@ void submit_vertex() {
     const int64_t x = geo.vtx[0], y = geo.vtx[1], z = geo.vtx[2];
     ClipVertex cv;
     for (int j = 0; j < 4; ++j) cv.pos[j] = static_cast<int32_t>((x * m[j] + y * m[4 + j] + z * m[8 + j] + 0x1000 * int64_t{m[12 + j]}) >> 12);
-    for (int c = 0; c < 3; ++c) cv.color[c] = color9(geo.color[c]);
+    for (int c = 0; c < 3; ++c) cv.color[c] = geo.tint ? gpu3d_tint_channel(c, color9(geo.color[c])) : color9(geo.color[c]);
     if (geo.top_clip_ok) {  // the top view's clip position (W is 1.0 there)
         cv.top = top_position(x, y, z);
         cv.top_ok = true;
@@ -790,6 +793,8 @@ void run_command(uint8_t cmd, const uint32_t* p) {
         case kInternal:  // gpu3d_push_material: in the order of the commands around it
             if (p[0] == kSaveMaterial) {
                 geo.saved = {geo.texparam, geo.pltt, geo.color, geo.diffuse, geo.ambient, geo.specular, geo.emission, geo.shine_table_on};
+            } else if (p[0] == kTintOn || p[0] == kTintOff) {
+                geo.tint = p[0] == kTintOn;
             } else if (p[0] == kRestoreMaterial) {
                 const SavedMaterial& s = geo.saved;
                 geo.texparam = s.texparam, geo.pltt = s.pltt, geo.color = s.color, geo.diffuse = s.diffuse, geo.ambient = s.ambient;
@@ -986,6 +991,10 @@ void gpu3d_write_fifo(recomp::Cpu&, uint32_t value) {
 void gpu3d_write_port(recomp::Cpu&, uint8_t command, uint32_t value) { push_entry(command, value); }
 
 void gpu3d_push_material(bool restore) { push_entry(kInternal, restore ? kRestoreMaterial : kSaveMaterial); }
+
+void gpu3d_set_tint(bool on) { push_entry(kInternal, on ? kTintOn : kTintOff); }
+
+int32_t gpu3d_tint_channel(int channel, int32_t value) { return value * kTint[channel] / 256; }
 
 bool gpu3d_read(uint32_t off, uint32_t& value) {
     if (off == 0x600) {

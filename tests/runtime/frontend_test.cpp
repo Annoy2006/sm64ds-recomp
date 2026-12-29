@@ -14,6 +14,7 @@
 #include "analog.hpp"
 #include "auto_scale.hpp"
 #include "camera_stick.hpp"
+#include "challenge.hpp"
 #include "arm7.hpp"
 #include "fixtures.hpp"
 #include "config_json.hpp"
@@ -1351,6 +1352,102 @@ TEST(window_saves_into_config_json) {
 
 // Auto on a slow device: lowered while the scale holds the game up, tried higher after a calm while,
 // with longer waits when a try fails soon; slow seconds the scale did not cause change nothing.
+#ifdef RECOMP_HAVE_SDL3
+// The figure's challenge (challenge.hpp): its text box over the big picture; A (D) and B (S) answer it, pressed
+// after both were up once; the game sees no input meanwhile, nor the answer's press, nor any during the level
+// change.
+TEST(window_challenge_box) {
+    [[maybe_unused]] recomp::Cpu cpu = fresh();
+    ds::scene_reset();
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "sm64ds_challenge_window.txt";
+    std::ofstream(file, std::ios::binary) << "scale=2\n";
+    const std::filesystem::path stars = std::filesystem::temp_directory_path() / "sm64ds_challenge_window_stars.txt";
+    std::filesystem::remove(stars);
+    ds::FrontendOptions options;
+    options.scale = 2;
+    options.resolution = 1;
+    options.settings_file = file;
+    ds::screens.a_top = true;
+    if (!ds::frontend_open(options)) {
+        CHECK(false);
+        return;
+    }
+    ds::screens.top.fill(0xFF808080u);
+    ds::screens.bottom.fill(0xFF808080u);
+    ++ds::screens.frame;
+    CHECK(update());
+    auto greenish = [] {
+        int w = 0, h = 0;
+        int n = 0;
+        for (uint32_t p : ds::frontend_capture(w, h)) {
+            const int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF;
+            n += g > r + 12;
+        }
+        return n;
+    };
+    CHECK_EQ(greenish(), 0);
+    ds::Challenge& ch = ds::challenge();
+    ch.open(stars);
+    const std::array<int32_t, 3> pos{};
+
+    // The box opens while A is still held (the press that ended the game's own message): no answer yet.
+    push_key(SDL_SCANCODE_D, true);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu & ~0x0001u);
+    ch.talk_ended(ds::Challenge::kMainHall, pos, 0);
+    CHECK(update());
+    CHECK(ch.box().open);
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // the game sees nothing
+    CHECK(greenish() > 1000);              // the box
+    push_key(SDL_SCANCODE_W, true);           // X: hidden as well
+    CHECK(update());
+    CHECK(!ds::arm7_input.button_x);
+    push_key(SDL_SCANCODE_W, false);
+    push_key(SDL_SCANCODE_D, false);
+    CHECK(update());
+    CHECK(ch.box().open);
+    // B: no.
+    push_key(SDL_SCANCODE_S, true);
+    CHECK(update());
+    CHECK(!ch.box().open);
+    CHECK(ch.pending() == ds::ChallengeAction::None);
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);  // the answer's press is no B for the game
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
+    push_key(SDL_SCANCODE_S, false);
+    CHECK(update());
+    CHECK_EQ(greenish(), 0);
+    push_key(SDL_SCANCODE_S, true);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu & ~0x0002u);  // B again: the game's
+    push_key(SDL_SCANCODE_S, false);
+    CHECK(update());
+
+    // A: yes; during the level change no input, then the notice once the course is there.
+    ch.talk_ended(ds::Challenge::kMainHall, pos, 0);
+    CHECK(update());
+    push_key(SDL_SCANCODE_D, true);
+    CHECK(update());
+    CHECK(ch.pending() == ds::ChallengeAction::StartLevel);
+    ch.level_started(true);
+    push_key(SDL_SCANCODE_D, false);
+    push_key(SDL_SCANCODE_LEFT, true);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu);
+    ch.frame(ds::Challenge::kBobomb);
+    CHECK(update());
+    CHECK_EQ(ds::keypad.keyinput, 0x03FFu & ~0x0020u);
+    push_key(SDL_SCANCODE_LEFT, false);
+    CHECK(update());
+    ch.close();
+    ds::frontend_close();
+    ds::apply_input({});
+    std::filesystem::remove(file);
+    std::filesystem::remove(stars);
+}
+#endif
+
 TEST(auto_scale_follows_the_device) {
     ds::AutoScale a;
     ds::AutoScaleSample s;

@@ -58,6 +58,27 @@ What the program does
    asking, or not at all). Later you start it directly with Spielen.bat ("play", next to
    SM64DS-Recomp.exe), without translating and building.
 
+New in 0.27: a challenge at the figure in the main hall, with green stars.
+  - Talk to the Toad (or your own figure that replaces it) in the castle's main hall. When its text
+    is over, a text box opens: it offers you a challenge, beat King Bob-omb without taking damage.
+  - The DS's A (keyboard D) = "Yes, let's go!": the program sends you straight into Bob-omb
+    Battlefield, to the first star (King Bob-omb), without the star select. The DS's B (keyboard S)
+    = "No": nothing happens. The text box names the buttons as your gamepad has them: with the "DS"
+    layout the DS's A is the right button, "B" on Xbox pads and the ROG Ally.
+  - In Bob-omb Battlefield any damage (a hit, fire, a fall that costs health) ends the challenge; a
+    notice says so. Leaving the course before the win stops it.
+  - Beat King Bob-omb without damage and a notice says "Done!". Collect the game's star as always.
+    Back in the main hall, talk to the figure again: it gives you a green star. It appears above the
+    figure; collect it.
+  - The green stars are a collection of their own: the program counts them in
+    data\saves\green_stars.txt and shows the number in the main hall at the top in the middle. Your
+    save file (ASMP.sav) and your stars in the game stay as they are. On collecting it the game
+    shows its star message and asks about saving; that is harmless.
+  - Each challenge has one green star. So far there is one; you can play it again, but get its star
+    only once.
+  - If the game's code is not as expected (another version than the European one), the challenge
+    stays off; the log (data\logs) says so. The game then runs as before.
+
 New in 0.26: own figures with their pictures and bones, for example another Toad.
   - Put the figure and its picture into a folder named like the model it is to replace. Toad is
     called kinopio in the game:

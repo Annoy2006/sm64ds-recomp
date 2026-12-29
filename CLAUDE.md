@@ -5,12 +5,15 @@
 - Der Code liegt nur auf GitHub (`Annoy2006/sm64ds-recomp`, öffentlich) und in der Cloud-Sitzung, die
   daran arbeitet. Ein lokales Repo beim Nutzer gibt es nicht: nicht in Ordnern auf seinem PC arbeiten und
   keine zweite Kopie anlegen, die von GitHub abweicht.
-- Vor der Arbeit `git fetch origin` und von `origin/main` ausgehen. Jede fertige Version wird committet und
-  nach `main` gepusht. Keine Pull Requests, außer der Nutzer bittet darum.
-- Zweige: `main` hat alle Funktionen (Versionen 0.xx). `v1` ist die Linie für Veröffentlichungen
-  (1.0, 1.1, …): dieselben Funktionen wie `main`, aber ohne Werkzeuge für Texturen und eigene Modelle
-  (kein Export, kein Ersetzen, kein `tools/assets`, kein `texture_pack`/`model_pack`), und im Vollbild
-  als Voreinstellung. Neues aus `main` kommt per Merge nach `v1`, danach die Werkzeuge wieder heraus.
+- Vor der Arbeit `git fetch origin` und vom Zweig ausgehen, an dem gearbeitet wird (`origin/mods` für
+  die Versionen 0.xx). Jede fertige Version wird committet und dorthin gepusht. Keine Pull Requests, außer
+  der Nutzer bittet darum.
+- Zweige: `mods` hat alle Funktionen (Versionen 0.xx, ab 0.27; davor lag das auf `main`): Texturen,
+  eigene Modelle, die Challenge bei der Figur. `main` steht seit dem Merge von Pull Request 1 auf 1.1,
+  ohne Werkzeuge für Texturen und Modelle. `v1` ist die Linie für Veröffentlichungen (1.0, 1.1, …):
+  dieselben Funktionen wie `mods`, aber ohne Werkzeuge für Texturen und eigene Modelle (kein Export, kein
+  Ersetzen, kein `tools/assets`, kein `texture_pack`/`model_pack`), und im Vollbild als Voreinstellung.
+  Neues aus `mods` kommt per Merge nach `v1`, danach die Werkzeuge wieder heraus.
 - Tags und Releases legt der Nutzer selbst auf GitHub an; aus der Cloud-Sitzung lassen sich keine Tags
   pushen.
 - Commit-Nachrichten auf Deutsch, bei einer neuen Version „Version 0.xx: …“. Die Versionsnummer steht in

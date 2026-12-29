@@ -24,6 +24,7 @@
 #include "analog.hpp"
 #include "auto_scale.hpp"
 #include "camera_stick.hpp"
+#include "challenge.hpp"
 #include "gpu2d.hpp"
 #include "gpu3d.hpp"
 #include "render3d_gl.hpp"
@@ -154,6 +155,9 @@ struct Window {
     Rect choices[kRows][kMaxChoices];
     Clock::time_point hint_until{};
     std::string notice;  // shown instead of the hint while it lasts (F5's answer); empty: the hint
+    // The figure's challenge (challenge.hpp): its box seen open, A and B up since it opened, A and B hidden
+    // from the game after an answer until they are up again.
+    bool box_seen = false, box_armed = false, box_swallow = false;
     // The drawing time of the large 3D frames over the last second, for the panel.
     HiresStats last_stats;
     double draw_ms = 0, wait_ms = 0;
@@ -969,6 +973,57 @@ void draw_hint() {
     text(m.x + 12 * size, m.y + m.h - h - 4 * size + 4 * size, hint, size);
 }
 
+// What is printed on the gamepad's button that is the DS's A or B now (with the "ds" layout the DS's A is the
+// right button, "B" on Xbox pads and the ROG Ally); without a gamepad the keyboard's key (D, S).
+std::string button_name(int ds_button) {
+    if (win->pads.empty() || !win->pads.begin()->second.handle) return ds_button == kButtonA ? "D" : "S";
+    SDL_GamepadButton button = SDL_GAMEPAD_BUTTON_EAST;
+    for (SDL_GamepadButton b : {SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH})
+        if (pad_button(b) == ds_button) button = b;
+    switch (SDL_GetGamepadButtonLabel(win->pads.begin()->second.handle, button)) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return tr("Cross", "Kreuz");
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return tr("Circle", "Kreis");
+        default: return button == SDL_GAMEPAD_BUTTON_EAST ? tr("Right", "Rechts") : tr("Bottom", "Unten");
+    }
+}
+
+// The figure's challenge (challenge.hpp): its text box in the middle of the big picture, and in the
+// castle's main hall the green stars so far, at the top in the middle (the game's own counters are at the
+// sides).
+void draw_challenge() {
+    const Challenge& ch = challenge();
+    if (!ch.enabled()) return;
+    SDL_SetRenderDrawBlendMode(win->renderer, SDL_BLENDMODE_BLEND);
+    const Rect m = middle43(win->big);
+    const SDL_Color green{130, 235, 130, 255}, white{235, 235, 235, 255};
+    if (const ChallengeBox& b = ch.box(); b.open) {
+        const std::string a = button_name(kButtonA), no = button_name(kButtonB);
+        std::vector<std::string> lines = b.lines;
+        lines.push_back("");
+        lines.push_back(b.no.empty() ? a + ": " + b.yes : a + ": " + b.yes + "    " + no + ": " + b.no);
+        size_t chars = 0;
+        for (const std::string& l : lines) chars = std::max(chars, l.size());
+        const float fit = std::floor(m.w * 0.94f / ((static_cast<float>(chars) + 4) * 8));
+        const float size = std::max(1.0f, std::min(std::floor(win->unit / 2), fit));
+        const float lh = 12 * size, w = (static_cast<float>(chars) + 4) * 8 * size, h = (static_cast<float>(lines.size()) + 1) * lh;
+        const float x = m.x + (m.w - w) / 2, y = m.y + (m.h - h) / 2;  // the middle: clear of the hint and the small picture
+        fill(x - size, y - size, w + 2 * size, h + 2 * size, {110, 210, 110, 230});
+        fill(x, y, w, h, {14, 34, 20, 235});
+        for (size_t i = 0; i < lines.size(); ++i)
+            text(x + 16 * size, y + 0.5f * lh + 2 * size + static_cast<float>(i) * lh, lines[i], size,
+                 i == 0 || i + 1 == lines.size() ? green : white);
+    }
+    if (ch.sublevel() == Challenge::kMainHall && ch.record().green_stars > 0 && !win->touch_big && !win->panel) {
+        const float size = std::max(1.0f, std::floor(win->unit / 2));
+        const std::string s = tr("Green stars: ", "Gruene Sterne: ") + std::to_string(ch.record().green_stars);
+        const float w = (static_cast<float>(s.size()) + 2) * 8 * size, h = 16 * size;
+        fill(m.x + (m.w - w) / 2, m.y + 4 * size, w, h, {14, 34, 20, 200});
+        text(m.x + (m.w - w) / 2 + 8 * size, m.y + 8 * size, s, size, green);
+    }
+}
+
 // The window's picture: the screens as the layout puts them, the panel or the hint.
 void draw_window() {
     SDL_Renderer* r = win->renderer;
@@ -992,6 +1047,7 @@ void draw_window() {
             draw_screen(win->touch_big ? 0 : 1, win->small);
         }
     }
+    draw_challenge();
     if (win->panel) draw_panel();
     else if (Clock::now() < win->hint_until) draw_hint();
 }
@@ -1234,7 +1290,7 @@ void stick_to_dpad(const Pad& p, InputState& s, const std::array<bool, kButtonCo
         s.held[kButtonY] = true;
 }
 
-InputState gather() {
+InputState gather_raw() {
     InputState s;
     s.held = win->keys;
     constexpr int kTrigger = 8192;  // a quarter of the way
@@ -1264,6 +1320,39 @@ InputState gather() {
         s.touching = true;
         s.touch_x = static_cast<int>((win->mouse_x - t.x) / t.w * kScreenWidth);
         s.touch_y = static_cast<int>((win->mouse_y - t.y) / t.h * kScreenHeight);
+    }
+    return s;
+}
+
+// The figure's challenge (challenge.hpp): while its box is open, A and B answer it (pressed after both were
+// up once, so that the press that closed the game's own message does not answer it as well) and the game sees
+// no input; during its level change neither; after an answer A and B stay hidden from the game until they are
+// up again (the answer is no jump).
+InputState gather() {
+    InputState s = gather_raw();
+    Challenge& ch = challenge();
+    if (ch.box().open) {
+        if (!win->box_seen) {
+            win->box_seen = true;
+            win->box_armed = false;
+            win->redraw = true;
+        }
+        const bool a = s.held[kButtonA], b = s.held[kButtonB];
+        if (!a && !b) {
+            win->box_armed = true;
+        } else if (win->box_armed) {
+            ch.answer(a);
+            win->box_seen = false;
+            win->box_swallow = true;
+            win->redraw = true;
+        }
+        return {};
+    }
+    win->box_seen = false;
+    if (ch.blocks_input()) return {};
+    if (win->box_swallow) {
+        if (!s.held[kButtonA] && !s.held[kButtonB]) win->box_swallow = false;
+        else s.held[kButtonA] = s.held[kButtonB] = false;
     }
     return s;
 }
@@ -1506,6 +1595,11 @@ bool frontend_update() {
                 set_top_view(!win->top_view, true);
             }
         apply_input(gather());
+        if (std::string n = challenge().take_notice(); !n.empty()) {  // the figure's challenge
+            win->notice = n;
+            win->hint_until = now + std::chrono::seconds(5);
+            win->redraw = true;
+        }
     }
     if (screens.frame != win->shown_frame) {
         show_frame();

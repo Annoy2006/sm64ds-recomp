@@ -38,7 +38,7 @@ using toollang::tr;
 
 namespace {
 
-constexpr const char* kVersion = "0.26";
+constexpr const char* kVersion = "0.27";
 constexpr const char* kStampName = ".sm64ds-recomp-source";
 
 struct Options {
@@ -447,8 +447,8 @@ void recompile(Report& report, const fs::path& config, const fs::path& rom_confi
         if (hooks)
             r.line(tr("Functions the runtime watches:  ", "Von der Runtime beobachtete:       ") + std::to_string(hooks_found) +
                    tr(" of ", " von ") + std::to_string(hooks) +
-                   tr(" (scene changes for the layout, analog stick, camera, zoom, top view)",
-                      " (Szenenwechsel für die Bildaufteilung, Analogstick, Kamera, Zoom, Draufsicht)"));
+                   tr(" (scene changes for the layout, analog stick, camera, zoom, top view, challenge)",
+                      " (Szenenwechsel für die Bildaufteilung, Analogstick, Kamera, Zoom, Draufsicht, Challenge)"));
         for (const std::string& m : missing) r.line(tr("  not found: ", "  nicht gefunden: ") + m);
     }
     const std::vector<rc::LearnedEntry> entries = rc::read_learned_entries(learned);
@@ -1187,6 +1187,15 @@ int main(int argc, char** argv) {
                         {"        the right stick = swap the pictures, hold the right stick for half a second = top view",
                          "        wählt, A oder B schließt), rechten Stick drücken = Bilder tauschen, rechten Stick eine"},
                         {"        on/off.", "        halbe Sekunde halten = Draufsicht an/aus."},
+                        {"Challenge: Talk to the Toad (or your figure) in the castle's main hall: it offers a challenge,",
+                         "Challenge: Sprich den Toad (oder deine Figur) in der Eingangshalle des Schlosses an: Er schlägt"},
+                        {"        beat King Bob-omb without taking damage. A (D) = yes, straight into Bob-omb Battlefield,",
+                         "        eine Challenge vor, König Bob-omb ohne Schaden besiegen. A (D) = ja, direkt nach Bob-omb-"},
+                        {"        B (S) = no (the box names your gamepad's buttons). Won: back at the figure there is a",
+                         "        Schlacht, B (S) = nein (das Feld nennt die Knöpfe deines Gamepads). Gewonnen: Bei der Figur"},
+                        {"        green star for you. The green stars are counted in data\\saves\\green_stars.txt; the",
+                         "        wartet ein grüner Stern auf dich. Die grünen Sterne zählt data\\saves\\green_stars.txt;"},
+                        {"        game's save stays as it is.", "        der Spielstand des Spiels bleibt, wie er ist."},
                     };
                     for (const auto& [en, de] : help) report.line(tr(en, de));
                     report.line(tr("Settings: ", "Einstellungen: ") + rc::path_text(cfg.file) +
